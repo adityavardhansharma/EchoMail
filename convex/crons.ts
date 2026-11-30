@@ -1,0 +1,8 @@
+import { cronJobs } from "convex/server";
+import { internal } from "./_generated/api";
+
+const crons = cronJobs();
+crons.interval("reconcile received mail", { minutes: 10 }, internal.ingest.reconcile, {});
+crons.interval("refresh domains waiting on DNS", { minutes: 30 }, internal.domainActions.refreshUnverified, {});
+crons.daily("empty trash older than 30 days", { hourUTC: 3, minuteUTC: 17 }, internal.maintenance.purgeTrash, {});
+export default crons;
