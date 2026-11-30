@@ -1,0 +1,345 @@
+// Drafts: compose, reply, reply all, forward. Autosaved as you type; sent by sendActions.send.
+import { v } from "convex/values";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { addr, blobRef } from "./schema";
+import { fail, maybeUser, requireUser } from "./lib/auth";
+import { canSend } from "./lib/domainState";
+import {
+  buildSearchText,
+  forwardBlock,
+  forwardSubject,
+  formatAddress,
+  normalizeSubject,
+  participantsKey,
+  quoteText,
+  replyAllRecipients,
+  replySubject,
+  snippetOf,
+  type Addr,
+} from "./lib/mail";
+import { deleteBlobInMutation } from "./lib/storage";
+
+/** Resend accepts up to 40 MB per email after base64 encoding (≈ 30 MB of files). */
+export const ATTACH_LIMIT_BYTES = 30 * 1024 * 1024;
+
+const mode = v.union(v.literal("new"), v.literal("reply"), v.literal("replyAll"), v.literal("forward"));
+
+async function ownedDraft(ctx: MutationCtx, userId: Id<"users">, draftId: Id<"drafts">) {
+  const d = await ctx.db.get(draftId);
+  if (!d || d.userId !== userId) fail("That draft is gone.");
+  return d;
+}
+
+function view(d: Doc<"drafts">, atts: Doc<"attachments">[]) {
+  return {
+    id: d._id,
+    mode: d.mode,
+    threadId: d.threadId ?? null,
+    replyToMessageId: d.replyToMessageId ?? null,
+    fromAddressId: d.fromAddressId ?? null,
+    to: d.to,
+    cc: d.cc,
+    bcc: d.bcc,
+    subject: d.subject,
+    body: d.body,
+    sending: !!d.sending,
+    error: d.error ?? null,
+    updatedAt: d.updatedAt,
+    attachments: atts.map((a) => ({ id: a._id, filename: a.filename, size: a.size, contentType: a.contentType })),
+  };
+}
+
+export const list = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return [];
+    const ds = await ctx.db.query("drafts").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(200);
+    return ds.map((d) => ({ id: d._id, to: d.to, subject: d.subject, snippet: snippetOf(d.body, 120), updatedAt: d.updatedAt, mode: d.mode, error: d.error ?? null }));
+  },
+});
+
+export const get = query({
+  args: { sessionToken: v.string(), draftId: v.id("drafts") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const d = await ctx.db.get(a.draftId);
+    if (!d || d.userId !== userId) return null;
+    const atts = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
+    return view(d, atts);
+  },
+});
+
+const list2 = (as: Addr[]) => as.map(formatAddress).join(", ");
+
+/** Starts (or reopens) a draft, prefilled for reply / reply all / forward. */
+export const start = mutation({
+  args: { sessionToken: v.string(), mode, messageId: v.optional(v.id("messages")), to: v.optional(v.string()) },
+  handler: async (ctx, a): Promise<Id<"drafts">> => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const mine = await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
+    const now = Date.now();
+    if (a.mode === "new" || !a.messageId) {
+      return ctx.db.insert("drafts", { userId, mode: "new", fromAddressId: mine[0]?._id, to: a.to ?? "", cc: "", bcc: "", subject: "", body: "", updatedAt: now });
+    }
+    const m = await ctx.db.get(a.messageId);
+    if (!m || m.userId !== userId) fail("That message is gone.");
+    // One open reply per thread and mode: reopen it instead of starting another.
+    const existing = (await ctx.db.query("drafts").withIndex("by_thread", (i) => i.eq("threadId", m.threadId)).collect()).find(
+      (d) => d.mode === a.mode && d.replyToMessageId === m._id && !d.sending,
+    );
+    if (existing) return existing._id;
+
+    const fromAddressId = m.addressId ?? mine.find((x) => x.address === m.recipientAddress)?._id ?? mine[0]?._id;
+    const fromLabel = m.from.name ? `${m.from.name} <${m.from.address}>` : m.from.address;
+    const original = m.text ?? m.snippet;
+    let to = "";
+    let cc = "";
+    let subject = replySubject(m.subject);
+    let body = `\n\n${quoteText({ fromLabel, date: m.date, text: original })}`;
+    if (a.mode === "reply") {
+      to = list2(m.direction === "out" ? m.to : m.replyTo.length ? m.replyTo : [m.from]);
+    } else if (a.mode === "replyAll") {
+      const r = replyAllRecipients({ from: m.from, replyTo: m.replyTo, to: m.to, cc: m.cc, mine: mine.map((x) => x.address) });
+      to = list2(r.to);
+      cc = list2(r.cc);
+    } else {
+      subject = forwardSubject(m.subject);
+      body = `\n\n${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: original })}`;
+    }
+    const draftId = await ctx.db.insert("drafts", {
+      userId,
+      mode: a.mode,
+      threadId: m.threadId,
+      replyToMessageId: m._id,
+      fromAddressId,
+      to,
+      cc,
+      bcc: "",
+      subject,
+      body,
+      updatedAt: now,
+    });
+    if (a.mode === "forward") {
+      const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+      for (const at of atts) {
+        if (at.inline || at.status !== "stored" || !at.blob) continue;
+        await ctx.db.insert("attachments", {
+          userId,
+          draftId,
+          filename: at.filename,
+          contentType: at.contentType,
+          size: at.size,
+          inline: false,
+          blob: at.blob,
+          status: "stored",
+          copiedFrom: at.copiedFrom ?? at._id,
+          createdAt: now,
+        });
+      }
+    }
+    return draftId;
+  },
+});
+
+/** Autosave. Only the fields given change. */
+export const save = mutation({
+  args: {
+    sessionToken: v.string(),
+    draftId: v.id("drafts"),
+    fromAddressId: v.optional(v.id("addresses")),
+    to: v.optional(v.string()),
+    cc: v.optional(v.string()),
+    bcc: v.optional(v.string()),
+    subject: v.optional(v.string()),
+    body: v.optional(v.string()),
+  },
+  handler: async (ctx, { sessionToken, draftId, ...fields }) => {
+    const userId = await requireUser(ctx, sessionToken);
+    const d = await ownedDraft(ctx, userId, draftId);
+    if (d.sending) return;
+    if (fields.fromAddressId) {
+      const a = await ctx.db.get(fields.fromAddressId);
+      if (!a || a.userId !== userId) fail("You can't send from that address.");
+    }
+    for (const k of ["to", "cc", "bcc"] as const) if ((fields[k]?.length ?? 0) > 20_000) fail("That recipient list is too long.");
+    if ((fields.subject?.length ?? 0) > 998) fail("That subject is too long.");
+    if ((fields.body?.length ?? 0) > 400_000) fail("That message is too long.");
+    await ctx.db.patch(d._id, { ...fields, error: undefined, updatedAt: Date.now() });
+  },
+});
+
+async function removeDraftAttachment(ctx: MutationCtx, at: Doc<"attachments">): Promise<string | null> {
+  await ctx.db.delete(at._id);
+  if (at.copiedFrom || !at.blob) return null;
+  return deleteBlobInMutation(ctx, at.blob);
+}
+
+export const discard = mutation({
+  args: { sessionToken: v.string(), draftId: v.id("drafts") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const d = await ctx.db.get(a.draftId);
+    if (!d || d.userId !== userId || d.sending) return;
+    const keys: string[] = [];
+    for (const at of await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect()) {
+      const k = await removeDraftAttachment(ctx, at);
+      if (k) keys.push(k);
+    }
+    await ctx.db.delete(d._id);
+    if (keys.length) await ctx.scheduler.runAfter(0, internal.maintenance.deleteR2Keys, { keys });
+  },
+});
+
+/** After the app uploaded a file to the target from attachments.uploadTarget. */
+export const attach = mutation({
+  args: { sessionToken: v.string(), draftId: v.id("drafts"), blob: blobRef, filename: v.string(), size: v.number(), contentType: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const d = await ownedDraft(ctx, userId, a.draftId);
+    if (a.blob.kind === "r2" && !a.blob.key.startsWith(`up/${userId}/`)) fail("That upload isn't yours.");
+    const current = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
+    const total = current.reduce((s, x) => s + x.size, 0) + a.size;
+    if (total > ATTACH_LIMIT_BYTES) fail("Attachments can add up to 30 MB per email.");
+    const id = await ctx.db.insert("attachments", {
+      userId,
+      draftId: d._id,
+      filename: a.filename.replace(/[\\/\r\n]/g, "_").slice(0, 255) || "file",
+      contentType: a.contentType.slice(0, 200) || "application/octet-stream",
+      size: a.size,
+      inline: false,
+      blob: a.blob,
+      status: "stored",
+      createdAt: Date.now(),
+    });
+    await ctx.db.patch(d._id, { updatedAt: Date.now() });
+    return id;
+  },
+});
+
+export const detach = mutation({
+  args: { sessionToken: v.string(), attachmentId: v.id("attachments") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const at = await ctx.db.get(a.attachmentId);
+    if (!at || at.userId !== userId || !at.draftId) return;
+    const k = await removeDraftAttachment(ctx, at);
+    if (k) await ctx.scheduler.runAfter(0, internal.maintenance.deleteR2Keys, { keys: [k] });
+  },
+});
+
+// ---------- internal: sending ----------
+
+export const forSend = internalQuery({
+  args: { userId: v.id("users"), draftId: v.id("drafts") },
+  handler: async (ctx, { userId, draftId }) => {
+    const d = await ctx.db.get(draftId);
+    if (!d || d.userId !== userId) return null;
+    const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
+    const domain = from ? await ctx.db.get(from.domainId) : null;
+    const original = d.replyToMessageId ? await ctx.db.get(d.replyToMessageId) : null;
+    const atts = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
+    const user = await ctx.db.get(userId);
+    return {
+      draft: d,
+      from: from && from.userId === userId ? { id: from._id, address: from.address, displayName: from.displayName ?? null } : null,
+      domainName: domain?.name ?? null,
+      domainCanSend: domain ? canSend(domain) : false,
+      original: original && original.userId === userId ? { messageId: original.messageId, references: original.references, threadId: original.threadId } : null,
+      attachments: atts.map((x) => ({ id: x._id, filename: x.filename, contentType: x.contentType, size: x.size, blob: x.blob ?? null })),
+      username: user?.username ?? "",
+    };
+  },
+});
+
+export const setSending = internalMutation({
+  args: { draftId: v.id("drafts"), sending: v.boolean(), error: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    const d = await ctx.db.get(a.draftId);
+    if (!d) return false;
+    if (a.sending && d.sending) return false; // already on its way
+    await ctx.db.patch(d._id, { sending: a.sending, error: a.error });
+    return true;
+  },
+});
+
+/** The sent copy: stored and searchable like received mail. Moves the draft's attachments onto it. */
+export const insertSent = internalMutation({
+  args: {
+    userId: v.id("users"),
+    draftId: v.id("drafts"),
+    addressId: v.id("addresses"),
+    resendId: v.string(),
+    messageId: v.string(),
+    inReplyTo: v.optional(v.string()),
+    references: v.array(v.string()),
+    from: addr,
+    to: v.array(addr),
+    cc: v.array(addr),
+    bcc: v.array(addr),
+    subject: v.string(),
+    text: v.string(),
+    html: v.string(),
+  },
+  handler: async (ctx, m) => {
+    const now = Date.now();
+    const d = await ctx.db.get(m.draftId);
+    const atts = d ? await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect() : [];
+    let thread = d?.threadId ? await ctx.db.get(d.threadId) : null;
+    const snippet = snippetOf(m.text);
+    let threadId: Id<"threads">;
+    if (thread) {
+      threadId = thread._id;
+      await ctx.db.patch(thread._id, {
+        snippet,
+        participants: [m.from, ...thread.participants.filter((p) => p.address !== m.from.address)].slice(0, 6),
+        messageCount: thread.messageCount + 1,
+        attachmentCount: thread.attachmentCount + atts.length,
+        lastMessageAt: now,
+        lastSentAt: now,
+        unread: false,
+      });
+    } else {
+      // A new conversation is filed (not in the inbox) and shows under Sent.
+      threadId = await ctx.db.insert("threads", {
+        userId: m.userId,
+        addressId: m.addressId,
+        subject: m.subject || "(no subject)",
+        subjectKey: normalizeSubject(m.subject),
+        participantsKey: participantsKey([m.from, ...m.to, ...m.cc]),
+        participants: [m.from],
+        snippet,
+        kind: "person",
+        folder: "archive",
+        starred: false,
+        unread: false,
+        messageCount: 1,
+        attachmentCount: atts.length,
+        lastMessageAt: now,
+        lastSentAt: now,
+      });
+    }
+    thread = await ctx.db.get(threadId);
+    const { draftId: _d, ...rest } = m;
+    const msgId = await ctx.db.insert("messages", {
+      ...rest,
+      threadId,
+      direction: "out",
+      replyTo: [],
+      recipientAddress: m.from.address,
+      date: now,
+      snippet,
+      searchText: buildSearchText({ subject: m.subject, from: m.from, to: m.to, cc: m.cc, text: m.text, attachmentNames: atts.map((a) => a.filename) }),
+      hasAttachments: atts.length > 0,
+      folder: thread!.folder,
+      unread: false,
+      starred: thread!.starred,
+    });
+    for (const at of atts) await ctx.db.patch(at._id, { draftId: undefined, messageId: msgId });
+    if (d) await ctx.db.delete(d._id);
+    return threadId;
+  },
+});
