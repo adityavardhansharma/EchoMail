@@ -1,5 +1,6 @@
+import { canSend } from "./lib/domainState";
 import { v } from "convex/values";
-import { internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 export const ownedAttachments = internalQuery({
   args: { userId: v.id("users"), ids: v.array(v.id("attachments")) },
@@ -18,5 +19,42 @@ export const bodyBlob = internalQuery({
   handler: async (ctx, { userId, messageId }) => {
     const m = await ctx.db.get(messageId);
     return m && m.userId === userId ? (m.bodyBlob ?? null) : null;
+  },
+});
+
+/** What mailActions needs to act on a message: the message, its files, and an address to send from. */
+export const messageForAction = internalQuery({
+  args: { messageId: v.id("messages"), userId: v.optional(v.id("users")) },
+  handler: async (ctx, a) => {
+    const m = await ctx.db.get(a.messageId);
+    if (!m || (a.userId && m.userId !== a.userId)) return null;
+    const mine = await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect();
+    const addrDoc = mine.find((x) => x._id === m.addressId) ?? mine.find((x) => x.address === m.recipientAddress) ?? null;
+    const sendable = [];
+    for (const x of addrDoc ? [addrDoc, ...mine.filter((y) => y._id !== addrDoc._id)] : mine) {
+      const d = await ctx.db.get(x.domainId);
+      if (d && canSend(d)) sendable.push({ id: x._id, address: x.address, displayName: x.displayName ?? null });
+    }
+    const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+    return {
+      message: m,
+      from: sendable[0] ?? null,
+      attachments: atts.filter((x) => !x.inline && x.status === "stored").map((x) => ({ filename: x.filename, contentType: x.contentType, blob: x.blob ?? null })),
+    };
+  },
+});
+
+export const markUnsubscribed = internalMutation({
+  args: { messageId: v.id("messages") },
+  handler: async (ctx, { messageId }) => {
+    await ctx.db.patch(messageId, { unsubscribedAt: Date.now() });
+  },
+});
+
+export const setInviteResponse = internalMutation({
+  args: { messageId: v.id("messages"), response: v.string() },
+  handler: async (ctx, { messageId, response }) => {
+    const m = await ctx.db.get(messageId);
+    if (m?.invite) await ctx.db.patch(messageId, { invite: { ...m.invite, response } });
   },
 });

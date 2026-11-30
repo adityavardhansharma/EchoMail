@@ -1,0 +1,127 @@
+"use node";
+// Actions that send on the user's behalf from a message: rule forwards, one-click unsubscribe, invite answers.
+import { randomUUID } from "node:crypto";
+import { v } from "convex/values";
+import { action, internalAction, type ActionCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { caller } from "./lib/actionUser";
+import { buildReply, type Partstat } from "./lib/ics";
+import { forwardBlock, formatAddress, parseAddress } from "./lib/mail";
+import { explainResendError, sendEmail, type OutgoingAttachment, type OutgoingEmail } from "./lib/resend";
+import { withResend } from "./lib/resendAuth";
+import { base64FromBytes, getBlobBytes } from "./lib/storage";
+
+type Fail = { ok: false; error: string };
+
+async function sendFrom(ctx: ActionCtx, userId: Id<"users">, email: Omit<OutgoingEmail, "headers"> & { headers?: Record<string, string> }, key: string) {
+  const conn = await ctx.runQuery(internal.users.connectionByUser, { userId });
+  if (!conn) throw new Error("No Resend connection.");
+  const domain = parseAddress(email.from)?.address.split("@")[1] ?? "echomail.invalid";
+  return withResend(ctx, conn._id, (b) => sendEmail(b, { ...email, headers: { "Message-ID": `<${randomUUID()}@${domain}>`, ...(email.headers ?? {}) } }, key));
+}
+
+/** A rule's "forward to": sent from the address that received it, with the original files. */
+export const forwardByRule = internalAction({
+  args: { messageId: v.id("messages"), to: v.array(v.string()) },
+  handler: async (ctx, a) => {
+    const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId });
+    if (!info?.from) return "no sendable address";
+    const m = info.message;
+    const attachments: OutgoingAttachment[] = [];
+    for (const at of info.attachments) if (at.blob) attachments.push({ filename: at.filename, content: base64FromBytes(await getBlobBytes(ctx, at.blob)), content_type: at.contentType });
+    const text = `${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: m.text ?? m.snippet })}\n`;
+    for (const to of a.to) {
+      try {
+        await sendFrom(
+          ctx,
+          m.userId,
+          {
+            from: formatAddress({ name: info.from.displayName ?? undefined, address: info.from.address }),
+            to: [to],
+            subject: /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject}`,
+            text,
+            html: `<pre style="font:14px/1.5 system-ui,sans-serif;white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`,
+            ...(attachments.length ? { attachments } : {}),
+          },
+          `echomail-rule-${m._id}-${to}`,
+        );
+      } catch {
+        /* a failing forward never blocks the inbox */
+      }
+    }
+    return "forwarded";
+  },
+});
+
+/** One click: RFC 8058 POST when offered, else an email to the list's mailto, else hand back the page to open. */
+export const unsubscribe = action({
+  args: { sessionToken: v.string(), messageId: v.id("messages") },
+  handler: async (ctx, a): Promise<{ ok: true; how: "one-click" | "email"; } | { ok: true; how: "open"; url: string } | Fail> => {
+    const who = await caller(ctx, a.sessionToken);
+    if ("error" in who) return { ok: false, error: who.error };
+    const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
+    const u = info?.message.unsubscribe;
+    if (!info || !u) return { ok: false, error: "This sender didn't include an unsubscribe link." };
+    try {
+      if (u.http && u.oneClick) {
+        const res = await fetch(u.http, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click", redirect: "follow" });
+        if (!res.ok) throw new Error(`The sender's server answered ${res.status}.`);
+        await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
+        return { ok: true, how: "one-click" };
+      }
+      if (u.mailto && info.from) {
+        const mt = new URL(u.mailto);
+        const to = decodeURIComponent(mt.pathname);
+        await sendFrom(
+          ctx,
+          who.userId,
+          { from: info.from.address, to: [to], subject: mt.searchParams.get("subject") ?? "unsubscribe", text: mt.searchParams.get("body") ?? "unsubscribe", html: "<p>unsubscribe</p>" },
+          `echomail-unsub-${a.messageId}`,
+        );
+        await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
+        return { ok: true, how: "email" };
+      }
+      if (u.http) return { ok: true, how: "open", url: u.http };
+      return { ok: false, error: "Add an address you can send from to unsubscribe by email." };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? explainResendError(e) : "Unsubscribe failed." };
+    }
+  },
+});
+
+/** Accept / Tentative / Decline: a METHOD:REPLY to the organizer. */
+export const respondInvite = action({
+  args: { sessionToken: v.string(), messageId: v.id("messages"), answer: v.union(v.literal("ACCEPTED"), v.literal("TENTATIVE"), v.literal("DECLINED")) },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const who = await caller(ctx, a.sessionToken);
+    if ("error" in who) return { ok: false, error: who.error };
+    const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
+    const inv = info?.message.invite;
+    if (!info || !inv) return { ok: false, error: "This message has no invitation." };
+    if (!info.from) return { ok: false, error: "Add an address you can send from first." };
+    const organizer = inv.organizer ?? info.message.from.address;
+    const ics = buildReply({ invite: inv, attendee: info.message.recipientAddress ?? info.from.address, name: info.from.displayName ?? undefined, partstat: a.answer as Partstat });
+    const word = { ACCEPTED: "Accepted", TENTATIVE: "Tentative", DECLINED: "Declined" }[a.answer];
+    try {
+      await sendFrom(
+        ctx,
+        who.userId,
+        {
+          from: formatAddress({ name: info.from.displayName ?? undefined, address: info.from.address }),
+          to: [organizer],
+          subject: `${word}: ${inv.summary}`,
+          text: `${word}: ${inv.summary}\n`,
+          html: `<p>${word}: ${inv.summary.replace(/</g, "&lt;")}</p>`,
+          attachments: [{ filename: "invite.ics", content: Buffer.from(ics).toString("base64"), content_type: "text/calendar; method=REPLY; charset=utf-8" }],
+          headers: { "In-Reply-To": info.message.messageId, References: info.message.messageId },
+        },
+        `echomail-rsvp-${a.messageId}-${a.answer}`,
+      );
+      await ctx.runMutation(internal.fileData.setInviteResponse, { messageId: a.messageId, response: a.answer });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: explainResendError(e) };
+    }
+  },
+});

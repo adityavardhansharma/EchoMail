@@ -2,7 +2,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { dnsRecord } from "./schema";
+import { dnsRecord, viewMode } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { addressesUnlocked, canReceive, canSend, localPartProblem, recordsVerified } from "./lib/domainState";
 
@@ -54,7 +54,15 @@ export const addresses = query({
     const out = [];
     for (const a of all) {
       const d = await ctx.db.get(a.domainId);
-      out.push({ id: a._id, address: a.address, displayName: a.displayName ?? null, canSend: d ? canSend(d) : false });
+      out.push({
+        id: a._id,
+        address: a.address,
+        displayName: a.displayName ?? null,
+        canSend: d ? canSend(d) : false,
+        signature: a.signature ?? null,
+        screener: a.screener ?? null,
+        viewMode: a.viewMode ?? null,
+      });
     }
     return out;
   },
@@ -75,6 +83,30 @@ export const createAddress = mutation({
     if (taken) fail(taken.userId === userId ? `${address} already exists.` : `${address} belongs to another account.`);
     const displayName = a.displayName?.trim().slice(0, 80) || undefined;
     return await ctx.db.insert("addresses", { userId, domainId: domain._id, address, displayName, createdAt: Date.now() });
+  },
+});
+
+/** Name on sent mail, signature, and per-inbox overrides (Screener, view). */
+export const updateAddress = mutation({
+  args: {
+    sessionToken: v.string(),
+    addressId: v.id("addresses"),
+    displayName: v.optional(v.string()),
+    signature: v.optional(v.string()),
+    screener: v.optional(v.union(v.boolean(), v.null())),
+    viewMode: v.optional(v.union(viewMode, v.null())),
+  },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const addr = await ctx.db.get(a.addressId);
+    if (!addr || addr.userId !== userId) fail("That address isn't yours.");
+    if ((a.signature?.length ?? 0) > 4000) fail("Keep the signature under 4,000 characters.");
+    await ctx.db.patch(addr._id, {
+      ...(a.displayName !== undefined ? { displayName: a.displayName.trim().slice(0, 80) || undefined } : {}),
+      ...(a.signature !== undefined ? { signature: a.signature.replace(/\s+$/, "") || undefined } : {}),
+      ...(a.screener !== undefined ? { screener: a.screener ?? undefined } : {}),
+      ...(a.viewMode !== undefined ? { viewMode: a.viewMode ?? undefined } : {}),
+    });
   },
 });
 
