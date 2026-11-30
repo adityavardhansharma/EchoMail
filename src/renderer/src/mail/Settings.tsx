@@ -459,7 +459,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
   useKeys(keys);
   return (
     <div className="panes">
-      <nav className="pane list settings-nav p-2" style={{ width: 220 }} aria-label="Settings sections">
+      <nav className="pane settings-nav p-2" aria-label="Settings sections">
         <div className="ph -mx-2 -mt-2 mb-2">
           <span className="pt">Settings</span>
         </div>

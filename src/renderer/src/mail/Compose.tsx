@@ -70,7 +70,7 @@ function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | 
   const shown = all.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog flex flex-col gap-3" style={{ width: 440 }} role="dialog" aria-label="Templates">
+      <div className="dialog flex flex-col gap-3" style={{ width: "min(440px, 100%)" }} role="dialog" aria-label="Templates">
         <b className="font-semibold">Templates and snippets</b>
         <div className="inp">
           <input

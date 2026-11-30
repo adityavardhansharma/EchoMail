@@ -6,8 +6,8 @@ export function AuthFrame({ mode, say, hints, children }: { mode: string; say?: 
   return (
     <div className="app">
       <TitleBar />
-      <div className="flex min-h-0 pr-2">
-        <div className="sheet relative flex flex-1 items-end overflow-hidden p-12">
+      <div className="flex min-h-0 px-2 md:pl-0 md:pr-2">
+        <div className="sheet relative hidden flex-1 items-end overflow-hidden p-12 md:flex">
           <div className="rings pointer-events-none absolute -inset-32" aria-hidden />
           <div className="relative">
             <span
@@ -21,7 +21,7 @@ export function AuthFrame({ mode, say, hints, children }: { mode: string; say?: 
             </h1>
           </div>
         </div>
-        <main className="flex w-[460px] flex-none flex-col justify-center gap-5 overflow-y-auto px-14 py-10">{children}</main>
+        <main className="mx-auto flex w-full max-w-[460px] flex-none flex-col justify-center gap-5 overflow-y-auto px-6 py-8 sm:px-12 md:mx-0 md:w-[460px] md:px-14 md:py-10">{children}</main>
       </div>
       <EchoLine mode={mode} say={say} hints={hints} />
     </div>

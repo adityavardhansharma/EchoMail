@@ -15,7 +15,7 @@ export const KINDS: { kind: Kind; label: string; key: string }[] = [
 function Dialog({ title, onClose, children, width = 420 }: { title: string; onClose: () => void; children: React.ReactNode; width?: number }) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog flex flex-col gap-3" style={{ width }} role="dialog" aria-label={title}>
+      <div className="dialog flex flex-col gap-3" style={{ width: `min(${width}px, 100%)` }} role="dialog" aria-label={title}>
         <div className="flex items-center gap-3">
           <b className="flex-1 font-semibold">{title}</b>
           <span className="k">Esc</span>

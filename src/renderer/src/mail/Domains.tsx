@@ -353,7 +353,7 @@ export function Domains() {
   const current = domains?.find((d) => d.id === selected);
   return (
     <div className="panes">
-      <div className="pane list" style={{ width: 300 }}>
+      <div className="pane domains-list">
         <div className="ph">
           <span className="pt">Domains</span>
           {syncing && <span className="spinner d3" aria-label="Syncing with Resend" />}

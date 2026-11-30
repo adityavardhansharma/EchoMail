@@ -149,7 +149,7 @@ export function NewAliasSheet({ onClose, onCreated }: { onClose: () => void; onC
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog flex flex-col gap-4" style={{ width: 520 }} role="dialog" aria-label="New alias">
+      <div className="dialog flex flex-col gap-4" style={{ width: "min(520px, 100%)" }} role="dialog" aria-label="New alias">
         <div className="flex items-center gap-3">
           <span className="mono d3 flex-1">Any app · Ctrl Shift A</span>
           <span className="k">Esc</span>
@@ -368,9 +368,9 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
           </Button>
         </div>
         {leaky?.leak && (
-          <div className="mx-4 mt-3 flex items-center gap-3 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
+          <div className="mx-4 mt-3 flex flex-wrap items-center gap-2.5 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
             <span className="h-2 w-2 rotate-45 bg-ink" aria-hidden />
-            <span className="flex-1 text-[12.5px]">
+            <span className="min-w-[200px] flex-1 text-[12.5px]">
               <b className="mono font-semibold">{leaky.local}</b> was made for {leaky.label} · {plural(leaky.leak.messages, "message")} from{" "}
               {plural(leaky.leak.domains.length, "unrelated sender", "unrelated senders")} ({leaky.leak.domains.slice(0, 3).join(", ")}). It may have leaked.
             </span>
@@ -439,7 +439,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
           )}
         </div>
       </div>
-      <div className="pane flex-none border-l border-line" style={{ width: 360 }} data-delivery>
+      <div className="pane detail" data-delivery>
         {cur ? <AliasDetail key={cur.id} a={cur} onDelete={() => setCursor(0)} onViewMail={() => onSearch(`alias:${cur.address} in:all`)} /> : <div className="empty d3">Pick an alias.</div>}
       </div>
     </div>
