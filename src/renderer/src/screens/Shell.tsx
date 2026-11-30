@@ -3,7 +3,7 @@ import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/reac
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useSession } from "../lib/session";
-import { MailProvider, useMail, type Box, type ThreadRow } from "../lib/mail";
+import { MailProvider, useMail, type Box, type Folder, type ThreadRow } from "../lib/mail";
 import { useKeys } from "../lib/keys";
 import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
@@ -13,17 +13,56 @@ import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/Th
 import { Compose } from "../mail/Compose";
 import { Domains } from "../mail/Domains";
 import { KeyMap, Palette, type Command } from "../mail/Overlays";
+import { KindPicker, LabelPicker, WhenPicker } from "../mail/Pickers";
+import { FeedView, groupSections, ModeTabs, SectionsList, specsFor, VIEW_LABEL, type Section, type ViewMode } from "../mail/Views";
+import { Screener } from "../mail/Screener";
+import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
+import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
+import { Onboarding } from "../mail/Onboarding";
 
-type Route = { view: "mail"; box: Box; addressId?: Id<"addresses"> } | { view: "search" } | { view: "drafts" } | { view: "domains" };
+type Route =
+  | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
+  | { view: "sender"; id: Id<"senderInboxes"> }
+  | { view: "search" }
+  | { view: "drafts" }
+  | { view: "domains" }
+  | { view: "settings" };
+
+type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | null;
 
 const BOXES: { box: Box; label: string; keys: string[] }[] = [
   { box: "inbox", label: "Inbox", keys: ["G", "I"] },
-  { box: "starred", label: "Starred", keys: ["G", "S"] },
+  { box: "later", label: "Reply later", keys: ["G", "L"] },
+  { box: "aside", label: "Set aside", keys: ["G", "X"] },
+  { box: "snoozed", label: "Snoozed", keys: ["G", "Z"] },
+  { box: "screener", label: "Screener", keys: ["G", "R"] },
+  { box: "starred", label: "Pinned", keys: ["G", "S"] },
+];
+const MORE: { box: Box; label: string; keys: string[] }[] = [
   { box: "sent", label: "Sent", keys: ["G", "T"] },
   { box: "archive", label: "Done", keys: ["G", "A"] },
+  { box: "spam", label: "Spam", keys: ["G", "!"] },
   { box: "trash", label: "Trash", keys: ["G", "#"] },
 ];
-const BOX_LABEL: Record<Box, string> = { inbox: "Inbox", starred: "Starred", sent: "Sent", archive: "Done", trash: "Trash" };
+const BOX_LABEL: Record<Box, string> = {
+  inbox: "Inbox",
+  later: "Reply later",
+  aside: "Set aside",
+  snoozed: "Snoozed",
+  screener: "Screener",
+  starred: "Pinned",
+  sent: "Sent",
+  archive: "Done",
+  spam: "Spam",
+  trash: "Trash",
+};
+const BOX_NOTE: Partial<Record<Box, string>> = {
+  later: "answer these in one pass · replying clears them",
+  aside: "kept for reference",
+  snoozed: "they come back on their own",
+  trash: "emptied after 30 days",
+  spam: "images stay off here",
+};
 
 export function Shell() {
   return (
@@ -33,7 +72,6 @@ export function Shell() {
   );
 }
 
-/** Words to highlight from a search query (operators excluded). */
 function searchWords(q: string): string[] {
   return q
     .split(/\s+/)
@@ -42,60 +80,109 @@ function searchWords(q: string): string[] {
     .filter((w) => w.length > 1);
 }
 
+const readFolded = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem("echomail.folded") ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+};
+
 function Window() {
   const { state, signOut, persisted } = useSession();
   const mail = useMail();
-  const { token, echo, say, move, star, setUnread, attempt } = mail;
+  const { token, echo, say, move, star, setUnread, attempt, snooze, setKind, labels, spam, setCoach } = mail;
   const me = state.status === "signedIn" ? state.me : undefined;
 
   const [route, setRoute] = useState<Route>({ view: "mail", box: "inbox" });
   const [cursor, setCursor] = useState(0);
   const [composeId, setComposeId] = useState<Id<"drafts"> | null>(null);
-  const [overlay, setOverlay] = useState<"palette" | "keys" | "reconnect" | null>(null);
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [focus, setFocus] = useState(false);
+  const [focusDone, setFocusDone] = useState(0);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [loadImagesKey, setLoadImagesKey] = useState(0);
+  const [specIndex, setSpecIndex] = useState(0);
+  const [folded, setFolded] = useState<Set<string>>(readFolded);
+  const [settingsAt, setSettingsAt] = useState<{ section?: SectionName; rule?: RuleDraft | null }>({});
+  const [splitDraft, setSplitDraft] = useState({ name: "", query: "" });
   const searchInput = useRef<HTMLInputElement>(null);
 
+  const settings = useQuery(api.settings.get, { sessionToken: token });
+  const updateSettings = useMutation(api.settings.update);
   const counts = useQuery(api.mail.counts, { sessionToken: token });
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
+  const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
   const drafts = useQuery(api.drafts.list, route.view === "drafts" ? { sessionToken: token } : "skip");
   const startDraft = useMutation(api.drafts.start);
+  const cancelSend = useMutation(api.drafts.cancelSend);
   const deleteForever = useMutation(api.mail.deleteForever);
+  const reorderSenders = useMutation(api.senderInboxes.reorder);
+  const createSplit = useMutation(api.splits.create);
+  const removeSplit = useMutation(api.splits.remove);
   const reconnect = useAction(api.account.reconnectResend);
 
-  const mailArgs = route.view === "mail" ? { sessionToken: token, box: route.box, ...(route.addressId ? { addressId: route.addressId } : {}) } : "skip";
-  const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: 60 });
+  useEffect(() => {
+    if (settings) setCoach(settings.coach);
+  }, [settings, setCoach]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("echomail.folded", JSON.stringify([...folded]));
+    } catch {
+      /* per-viewer convenience only */
+    }
+  }, [folded]);
+
+  // ---------- which list is showing ----------
+  const address = route.view === "mail" && route.addressId ? addresses.find((a) => a.id === route.addressId) : undefined;
+  const viewMode: ViewMode = route.view === "mail" && route.box === "inbox" ? ((address?.viewMode as ViewMode | null) ?? settings?.viewMode ?? "classic") : "classic";
+  const specs = useMemo(() => specsFor(viewMode, splits), [viewMode, splits]);
+  const spec = specs[Math.min(specIndex, specs.length - 1)];
+  const isScreener = route.view === "mail" && route.box === "screener";
+
+  const mailArgs =
+    route.view === "mail" && !isScreener && !spec.query
+      ? { sessionToken: token, box: route.box, ...(route.addressId ? { addressId: route.addressId } : {}), ...(spec.kinds ? { kinds: spec.kinds } : {}) }
+      : "skip";
+  const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: viewMode === "sections" ? 200 : 60 });
+  const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(query.trim()), 120);
     return () => clearTimeout(t);
   }, [query]);
+  const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
+  const search = useQuery(api.mail.search, searchQ ? { sessionToken: token, q: searchQ } : "skip");
   const searchStarted = useRef(0);
-  const search = useQuery(api.mail.search, route.view === "search" && debounced ? { sessionToken: token, q: debounced } : "skip");
   const [searchMs, setSearchMs] = useState<number | null>(null);
   useEffect(() => {
     searchStarted.current = performance.now();
-  }, [debounced]);
+  }, [searchQ]);
   useEffect(() => {
     if (search) setSearchMs(Math.round(performance.now() - searchStarted.current));
   }, [search]);
 
+  const sections: Section[] = useMemo(() => (viewMode === "sections" ? groupSections(list.results) : []), [viewMode, list.results]);
   const rows: (ThreadRow & { matchSnippet?: string })[] = useMemo(() => {
-    if (route.view === "mail") return list.results;
-    if (route.view === "search") return search?.results ?? [];
-    return [];
-  }, [route.view, list.results, search]);
+    if (route.view === "sender") return senderRows ?? [];
+    if (route.view === "search" || spec.query) return search?.results ?? [];
+    if (route.view !== "mail" || isScreener) return [];
+    if (viewMode === "sections") return sections.flatMap((s) => (folded.has(s.key) ? [] : s.rows));
+    return list.results;
+  }, [route.view, senderRows, spec.query, search, isScreener, viewMode, sections, folded, list.results]);
 
   const cur = Math.min(cursor, Math.max(0, rows.length - 1));
   const openRow = rows[cur] ?? null;
   const openId = openRow?.id ?? null;
   const openThread = useThread(openId);
   const box: Box = route.view === "mail" ? route.box : "inbox";
+  const isFeed = !!spec.feed && route.view === "mail";
 
-  // Reset the cursor when the list changes identity.
-  const listKey = route.view === "mail" ? `${route.box}:${route.addressId ?? ""}` : route.view;
+  const listKey = route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : route.view === "sender" ? `s:${route.id}` : route.view;
   useEffect(() => setCursor(0), [listKey]);
+  useEffect(() => setSpecIndex(0), [viewMode]);
 
   // ---------- notifications and badge ----------
   const latest = useQuery(api.mail.latestInbound, { sessionToken: token });
@@ -109,6 +196,7 @@ function Window() {
     for (const m of [...latest].reverse()) {
       if (seen.current.has(m.id)) continue;
       seen.current.add(m.id);
+      if (m.folder === "spam" || m.folder === "screener" || m.folder === "archive" || m.folder === "trash") continue;
       if (Date.now() - m.date < 15 * 60_000) window.echo.mail.notify({ title: who(m.from), body: m.subject || "(no subject)", threadId: m.threadId });
     }
   }, [latest]);
@@ -129,9 +217,17 @@ function Window() {
   // ---------- actions ----------
   const go = useCallback((r: Route) => {
     setComposeId(null);
+    setFocus(false);
     setRoute(r);
     if (r.view === "search") requestAnimationFrame(() => searchInput.current?.focus());
   }, []);
+  const searchFor = useCallback(
+    (q: string) => {
+      setQuery(q);
+      go({ view: "search" });
+    },
+    [go],
+  );
 
   const compose = useCallback(
     async (mode: "new" | ReplyMode, messageId?: Id<"messages"> | null) => {
@@ -143,88 +239,178 @@ function Window() {
   );
 
   const ids = openId ? [openId] : [];
+  const fromFolder = (openRow?.folder ?? "inbox") as Folder;
+  const bump = () => focus && setFocusDone((n) => n + 1);
   const done = (mouse?: string) => {
     if (!openRow) return;
-    if (openRow.folder === "inbox") void move(ids, "archive", { from: "inbox", mouse });
-    else void move(ids, "inbox", { from: openRow.folder, label: "Moved to the inbox", mouse });
+    bump();
+    if (openRow.folder === "archive" || openRow.folder === "trash" || openRow.folder === "spam") void move(ids, "inbox", { from: fromFolder, label: "Moved to the inbox", mouse });
+    else void move(ids, "archive", { from: fromFolder, mouse });
   };
-  const trash = (mouse?: string) => openRow && openRow.folder !== "trash" && void move(ids, "trash", { from: openRow.folder, mouse });
+  const later = (mouse?: string) => openRow && openRow.folder !== "later" && (bump(), void move(ids, "later", { from: fromFolder, mouse }));
+  const aside = (mouse?: string) => openRow && openRow.folder !== "aside" && (bump(), void move(ids, "aside", { from: fromFolder, mouse }));
+  const trash = (mouse?: string) => openRow && openRow.folder !== "trash" && void move(ids, "trash", { from: fromFolder, mouse });
   const toggleStar = (mouse?: string) => openRow && void star(ids, !openRow.starred, mouse);
   const markUnread = () => {
     if (!openRow) return;
     void setUnread(ids, true);
     say("Marked unread");
   };
+  const toggleSpam = () => openRow && void spam(ids, openRow.folder !== "spam");
   const purge = () =>
     openRow?.folder === "trash" &&
     void attempt(async () => {
       await deleteForever({ sessionToken: token, threadIds: ids });
       say("Deleted for good");
     });
+  const clearSection = (s: Section) => {
+    const sIds = s.rows.map((r) => r.id);
+    if (sIds.length) void move(sIds, "archive", { from: "inbox", label: `Cleared ${s.label}` });
+  };
+  const markAllRead = () => {
+    const unread = rows.filter((r) => r.unread).map((r) => r.id);
+    if (unread.length) void setUnread(unread, false).then(() => say(`Marked ${plural(unread.length, "issue")} read`));
+  };
+  const sectionOfCursor = () => sections.find((s) => s.rows.some((r) => r.id === openId));
   const last = lastMessageId(openThread);
+  const senderAddress = openThread?.messages.filter((m) => m.direction === "in").at(-1)?.from.address ?? null;
 
-  const step = (d: number) => setCursor((c) => Math.max(0, Math.min(rows.length - 1, c + d)));
+  const step = (d: number) => {
+    setCursor((c) => {
+      const next = Math.max(0, Math.min(rows.length - 1, c + d));
+      if (isFeed && next !== c && rows[c]?.unread) void setUnread([rows[c].id], false);
+      return next;
+    });
+  };
+  const nextSpec = () => setSpecIndex((i) => (i + 1) % specs.length);
+
+  const ruleFromMessage = () => {
+    if (!senderAddress) return;
+    setSettingsAt({ section: "Rules", rule: { ...emptyRule(), from: senderAddress, name: `From ${senderAddress}` } });
+    go({ view: "settings" });
+  };
+
+  const onQueued = useCallback(
+    ({ draftId, sendAt, kind }: { draftId: Id<"drafts">; sendAt: number; kind: "undo" | "later" }) => {
+      setComposeId(null);
+      const undo = () =>
+        void cancelSend({ sessionToken: token, draftId }).then((r) => {
+          if (r.ok) {
+            setComposeId(draftId);
+            say("Back to a draft. Nothing was sent");
+          } else say(r.error);
+        });
+      if (kind === "later") say(`Scheduled for ${new Date(sendAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`, undo);
+      else say(`Sending in ${Math.max(1, Math.round((sendAt - Date.now()) / 1000))}s`, undo);
+    },
+    [cancelSend, say, token],
+  );
 
   const commands: Command[] = [
     { group: "Write", label: "Compose", keys: ["C"], run: () => void compose("new") },
     { group: "Write", label: "Reply", keys: ["R"], run: () => void compose("reply", last), hidden: !last },
-    { group: "Write", label: "Reply all", keys: ["A"], run: () => void compose("replyAll", last), hidden: !last },
+    { group: "Write", label: "Reply all", keys: ["Shift", "R"], run: () => void compose("replyAll", last), hidden: !last },
     { group: "Write", label: "Forward", keys: ["F"], run: () => void compose("forward", last), hidden: !last },
-    { group: "Thread", label: openRow?.folder === "inbox" ? "Done" : "Move to inbox", keys: ["E"], run: () => done(), hidden: !openRow },
+    { group: "Triage", label: openRow?.folder === "archive" ? "Move to inbox" : "Done", keys: ["E"], run: () => done(), hidden: !openRow },
+    { group: "Triage", label: "Reply later", keys: ["L"], run: () => later(), hidden: !openRow },
+    { group: "Triage", label: "Set aside", keys: ["A"], run: () => aside(), hidden: !openRow },
+    { group: "Triage", label: "Snooze", keys: ["H"], run: () => setOverlay("snooze"), hidden: !openRow },
+    { group: "Triage", label: openRow?.starred ? "Unpin" : "Pin", keys: ["P"], run: () => toggleStar(), hidden: !openRow },
+    { group: "Triage", label: "Focus mode", keys: ["Shift", "F"], run: () => setFocus(true), hidden: !openRow },
     { group: "Thread", label: "Move to trash", keys: ["#"], run: () => trash(), hidden: !openRow || openRow.folder === "trash" },
     { group: "Thread", label: "Delete for good", run: purge, hidden: openRow?.folder !== "trash" },
-    { group: "Thread", label: openRow?.starred ? "Unstar" : "Star", keys: ["S"], run: () => toggleStar(), hidden: !openRow },
+    { group: "Thread", label: openRow?.folder === "spam" ? "Not spam" : "Mark as spam", keys: ["!"], run: toggleSpam, hidden: !openRow },
     { group: "Thread", label: "Mark unread", keys: ["U"], run: markUnread, hidden: !openRow },
+    { group: "Thread", label: "Move to category", keys: ["M"], run: () => setOverlay("kind"), hidden: !openRow },
+    { group: "Thread", label: "Label", keys: ["T"], run: () => setOverlay("label"), hidden: !openRow },
     { group: "Thread", label: "Load images", keys: ["I"], run: () => setLoadImagesKey((k) => k + 1), hidden: !openRow },
-    ...BOXES.map((b) => ({ group: "Go to", label: b.label, keys: b.keys, run: () => go({ view: "mail", box: b.box }) })),
+    { group: "Thread", label: "New inbox from sender", keys: ["B"], run: () => setOverlay("sender"), hidden: !senderAddress },
+    { group: "Thread", label: "Create rule from this message", run: ruleFromMessage, hidden: !senderAddress },
+    { group: "Thread", label: "All mail with this person", run: () => senderAddress && searchFor(`with:${senderAddress} in:all`), hidden: !senderAddress },
+    ...[...BOXES, ...MORE].map((b) => ({ group: "Go to", label: b.label, keys: b.keys, run: () => go({ view: "mail", box: b.box }) })),
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
+    { group: "Go to", label: "Settings", keys: ["Ctrl", ","], run: () => go({ view: "settings" }) },
     ...addresses.map((a) => ({ group: "Inbox", label: a.address, run: () => go({ view: "mail", box: "inbox", addressId: a.id }) })),
+    ...senderInboxes.map((s) => ({ group: "Sender", label: s.name, run: () => go({ view: "sender", id: s.id }) })),
+    ...(Object.keys(VIEW_LABEL) as ViewMode[]).map((v) => ({
+      group: "View",
+      label: `${VIEW_LABEL[v]} view`,
+      run: () => void attempt(() => updateSettings({ sessionToken: token, viewMode: v })).then(() => say(`${VIEW_LABEL[v]} view`)),
+    })),
+    { group: "View", label: "New split from a search", run: () => (setSplitDraft({ name: "", query: route.view === "search" ? query : "" }), setOverlay("split")) },
+    ...splits.map((s) => ({ group: "View", label: `Remove split ${s.name}`, run: () => void attempt(() => removeSplit({ sessionToken: token, id: s.id as Id<"splits"> })) })),
     { group: "Search", label: "Search mail", keys: ["/"], run: () => go({ view: "search" }) },
     { group: "Help", label: "Keyboard shortcuts", keys: ["?"], run: () => setOverlay("keys") },
+    { group: "Help", label: "Keyboard lessons", run: () => void updateSettings({ sessionToken: token, onboarded: false }) },
     { group: "Account", label: "Reconnect Resend", run: () => setOverlay("reconnect") },
     { group: "Account", label: "Sign out", keys: ["Ctrl", "Q"], run: () => void signOut() },
     { group: "Account", label: "Sign out everywhere", run: () => void signOut(true) },
   ];
 
-  const listView = route.view === "mail" || route.view === "search";
+  const listView = (route.view === "mail" && !isScreener) || route.view === "search" || route.view === "sender";
+  const numberKeys: Record<string, () => void> = {};
+  if (listView && route.view === "mail" && specs.length > 1) specs.slice(0, 9).forEach((_, i) => (numberKeys[String(i + 1)] = () => setSpecIndex(i)));
   useKeys(
     {
       "mod+k": () => setOverlay("palette"),
       "mod+q": () => void signOut(),
+      "mod+,": () => go({ view: "settings" }),
       "?": () => setOverlay("keys"),
       c: () => void compose("new"),
       "/": () => go({ view: "search" }),
       "g i": () => go({ view: "mail", box: "inbox" }),
+      "g l": () => go({ view: "mail", box: "later" }),
+      "g x": () => go({ view: "mail", box: "aside" }),
+      "g z": () => go({ view: "mail", box: "snoozed" }),
+      "g r": () => go({ view: "mail", box: "screener" }),
       "g s": () => go({ view: "mail", box: "starred" }),
       "g t": () => go({ view: "mail", box: "sent" }),
       "g a": () => go({ view: "mail", box: "archive" }),
+      "g !": () => go({ view: "mail", box: "spam" }),
       "g #": () => go({ view: "mail", box: "trash" }),
       "g d": () => go({ view: "drafts" }),
       z: () => echo?.undo?.(),
       ...(listView
         ? {
+            ...numberKeys,
             j: () => step(1),
             k: () => step(-1),
             ArrowDown: () => step(1),
             ArrowUp: () => step(-1),
-            o: () => undefined,
-            Enter: () => undefined,
+            " ": () => isFeed && step(1),
+            Tab: () => specs.length > 1 && nextSpec(),
+            o: () => isFeed && setFocus(true),
+            Enter: () => (focus ? void compose("reply", last) : isFeed ? setFocus(true) : undefined),
             e: () => done(),
+            l: () => later(),
+            a: () => aside(),
+            h: () => openRow && setOverlay("snooze"),
             "#": () => trash(),
+            "!": toggleSpam,
             s: () => toggleStar(),
-            u: markUnread,
+            p: () => toggleStar(),
+            u: () => (isFeed ? (document.querySelector("[data-unsubscribe]") as HTMLButtonElement | null)?.click() : markUnread()),
             i: () => setLoadImagesKey((k) => k + 1),
+            m: () => openRow && setOverlay("kind"),
+            t: () => openRow && setOverlay("label"),
+            b: () => senderAddress && setOverlay("sender"),
             r: () => void compose("reply", last),
-            a: () => void compose("replyAll", last),
+            "shift+r": () => void compose("replyAll", last),
             f: () => void compose("forward", last),
-            Escape: () => route.view === "search" && go({ view: "mail", box: "inbox" }),
+            "shift+f": () => openRow && setFocus((x) => !x),
+            "shift+e": () => (viewMode === "sections" ? sectionOfCursor() && clearSection(sectionOfCursor()!) : isFeed ? markAllRead() : undefined),
+            "[": () => viewMode === "sections" && sectionOfCursor() && setFolded((f) => new Set(f).add(sectionOfCursor()!.key)),
+            "]": () => viewMode === "sections" && setFolded(new Set()),
+            Escape: () => (focus ? setFocus(false) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined),
           }
         : { Escape: () => route.view !== "domains" && go({ view: "mail", box: "inbox" }) }),
     },
-    { enabled: !composeId && overlay === null },
+    // Onboarding takes the keyboard while it's showing.
+    { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
   );
-  useKeys({ Escape: () => setOverlay(null) }, { enabled: overlay !== null && overlay !== "palette", inFields: ["Escape"] });
+  useKeys({ Escape: () => setOverlay(null) }, { enabled: overlay === "keys" || overlay === "reconnect" || overlay === "split", inFields: ["Escape"] });
+  useKeys({ "mod+s": () => (setSplitDraft({ name: "", query }), setOverlay("split")) }, { enabled: route.view === "search" && !!query, inFields: ["mod+s"] });
 
   const onReconnect = useCallback(
     async (grant: Grant) => {
@@ -239,52 +425,88 @@ function Window() {
 
   // ---------- layout ----------
   const needsReconnect = me?.resend?.status === "reconnect";
+  const sender = route.view === "sender" ? senderInboxes.find((s) => s.id === route.id) : undefined;
   const crumb =
     route.view === "mail"
-      ? `/ ${BOX_LABEL[route.box].toLowerCase()} / ${route.addressId ? (addresses.find((a) => a.id === route.addressId)?.address ?? "") : "all"}`
-      : `/ ${route.view}`;
+      ? `/ ${BOX_LABEL[route.box].toLowerCase()} / ${route.addressId ? (address?.address ?? "") : viewMode !== "classic" ? `${viewMode} / ${spec.label.toLowerCase()}` : "all"}`
+      : route.view === "sender"
+        ? `/ senders / ${sender?.name ?? ""}`
+        : `/ ${route.view}`;
+
   const threadActions = openRow && (
     <>
       <Button className="s" keys={["E"]} onClick={() => done("E")}>
-        {openRow.folder === "inbox" ? "Done" : "Move to inbox"}
+        {openRow.folder === "archive" || openRow.folder === "trash" || openRow.folder === "spam" ? "To inbox" : "Done"}
       </Button>
-      {openRow.folder !== "trash" ? (
-        <Button className="s" keys={["#"]} onClick={() => trash("#")}>
-          Trash
+      {openRow.folder !== "later" && (
+        <Button className="s" keys={["L"]} onClick={() => later("L")}>
+          Later
         </Button>
-      ) : (
+      )}
+      <Button className="s" keys={["H"]} onClick={() => setOverlay("snooze")}>
+        Snooze
+      </Button>
+      {openRow.folder !== "aside" && (
+        <Button className="s" keys={["A"]} onClick={() => aside("A")}>
+          Aside
+        </Button>
+      )}
+      {openRow.folder === "trash" ? (
         <Button className="s" onClick={purge}>
           Delete for good
         </Button>
+      ) : (
+        <Button className="s ghost" keys={["#"]} onClick={() => trash("#")}>
+          Trash
+        </Button>
       )}
-      <Button className="s" keys={["S"]} onClick={() => toggleStar("S")}>
-        {openRow.starred ? "Unstar" : "Star"}
-      </Button>
     </>
   );
+
+  const threadView = openId ? (
+    <ThreadView
+      threadId={openId}
+      position={`${cur + 1} / ${rows.length}${route.view === "mail" && list.status === "CanLoadMore" ? "+" : ""}`}
+      onReply={(m, id) => void compose(m, id)}
+      actions={threadActions}
+      loadImagesKey={loadImagesKey}
+      onKind={() => setOverlay("kind")}
+      onSearch={searchFor}
+    />
+  ) : null;
 
   const rightPane = composeId ? (
     <Compose
       key={composeId}
       draftId={composeId}
       onClose={() => setComposeId(null)}
+      onQueued={onQueued}
       onSent={(threadId) => {
         setComposeId(null);
         const i = rows.findIndex((r) => r.id === threadId);
         if (i >= 0) setCursor(i);
       }}
     />
-  ) : openId ? (
-    <ThreadView threadId={openId} position={`${cur + 1} / ${rows.length}${route.view === "mail" && !list.isLoading && list.status !== "Exhausted" ? "+" : ""}`} onReply={(m, id) => void compose(m, id)} actions={threadActions} loadImagesKey={loadImagesKey} />
   ) : (
-    <div className="pane empty d3">{route.view === "search" ? "Pick a result to read it." : "Nothing selected."}</div>
+    (threadView ?? <div className="pane empty d3">{route.view === "search" ? "Pick a result to read it." : "Nothing selected."}</div>)
   );
 
   const noAddresses = addresses.length === 0;
-  const inboxZero = route.view === "mail" && route.box === "inbox" && !route.addressId && list.status !== "LoadingFirstPage" && rows.length === 0;
+  const inboxZero =
+    route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
+  const doneToday = settings?.doneToday;
 
   let body: React.ReactNode;
   if (route.view === "domains") body = <Domains />;
+  else if (route.view === "settings")
+    body = (
+      <SettingsScreen
+        onReconnect={() => setOverlay("reconnect")}
+        initial={settingsAt.section}
+        rulePrefill={settingsAt.rule}
+      />
+    );
+  else if (isScreener && !composeId) body = <Screener onOpen={(sender) => searchFor(`in:screener from:${sender}`)} />;
   else if (inboxZero && !composeId)
     body = (
       <div className="pane relative grid place-items-center">
@@ -304,15 +526,27 @@ function Window() {
           ) : (
             <>
               <h1 className="m-0 text-[64px] leading-[60px] font-semibold tracking-[-0.04em]">Nothing left</h1>
-              <p className="m-0 text-[14px] text-ink-soft">Every thread is done. New mail shows up here live.</p>
+              <p className="m-0 text-[14px] text-ink-soft">
+                {doneToday?.count
+                  ? `${plural(doneToday.count, "thread")} cleared today${doneToday.lastAt - doneToday.firstAt > 60_000 ? ` in ${Math.round((doneToday.lastAt - doneToday.firstAt) / 60_000)} minutes` : ""}.`
+                  : "Every thread is done. New mail shows up here live."}
+              </p>
               <div className="mt-5 flex gap-2.5">
-                <Button keys={["G", "S"]} onClick={() => go({ view: "mail", box: "starred" })}>
-                  Starred
-                </Button>
+                {!!counts?.later && (
+                  <Button keys={["G", "L"]} onClick={() => go({ view: "mail", box: "later" })}>
+                    Reply later · {counts.later}
+                  </Button>
+                )}
+                {!!counts?.screener && (
+                  <Button keys={["G", "R"]} onClick={() => go({ view: "mail", box: "screener" })}>
+                    Screener · {counts.screener}
+                  </Button>
+                )}
                 <Button keys={["C"]} onClick={() => void compose("new")}>
                   Compose
                 </Button>
               </div>
+              {!!counts?.snoozed && <span className="d3 mt-4">{plural(counts.snoozed, "snoozed thread")} will come back on their own</span>}
             </>
           )}
         </div>
@@ -324,7 +558,7 @@ function Window() {
         <div className="pane list">
           <div className="ph">
             <span className="pt">Drafts</span>
-            <span className="mono d3">{drafts ? plural(drafts.length, "draft") : ""}</span>
+            <span className="mono d3">{drafts ? `${plural(drafts.filter((d) => !d.sendAt).length, "draft")} · ${drafts.filter((d) => d.sendAt).length} scheduled` : ""}</span>
           </div>
           <div className="scroll pt-1.5">
             {(drafts ?? []).map((d) => (
@@ -333,10 +567,11 @@ function Window() {
                 <div className="a">
                   <span className="f">{d.to || "(no recipients)"}</span>
                   {d.error && <span className="tg h">not sent</span>}
+                  {d.sendAt && <span className="tg h">{d.sendKind === "later" ? `sends ${shortTime(d.sendAt)}` : "sending"}</span>}
                   <span className="mono d3 t">{shortTime(d.updatedAt)}</span>
                 </div>
                 <div className="b">
-                  <b>{d.subject || "(no subject)"}</b> <span>— {d.snippet}</span>
+                  <b>{d.subject || "(no subject)"}</b> <span>— {d.error ?? d.snippet}</span>
                 </div>
               </button>
             ))}
@@ -344,6 +579,13 @@ function Window() {
           </div>
         </div>
         {composeId ? rightPane : <div className="pane empty d3">Pick a draft to keep writing.</div>}
+      </div>
+    );
+  else if (isFeed && !composeId)
+    body = (
+      <div className="pane">
+        <ModeTabs specs={specs} current={specIndex} byKind={counts?.byKind} mode={viewMode} onPick={setSpecIndex} />
+        <FeedView rows={rows} cursor={cur} onPick={(i) => setCursor(i)} onOpen={() => setFocus(true)} />
       </div>
     );
   else
@@ -367,22 +609,56 @@ function Window() {
               />
               {search && <span className="mono d3">{`${search.results.length}${search.results.length >= 60 ? "+" : ""} · ${searchMs ?? 0} ms`}</span>}
             </div>
+          ) : route.view === "sender" && sender ? (
+            <SenderInboxHeader inbox={sender} count={rows.length} onDeleted={() => go({ view: "mail", box: "inbox" })} />
+          ) : viewMode !== "classic" && viewMode !== "sections" ? (
+            <ModeTabs
+              specs={specs}
+              current={specIndex}
+              byKind={counts?.byKind}
+              mode={viewMode}
+              onPick={setSpecIndex}
+              onAddSplit={() => (setSplitDraft({ name: "", query: "" }), setOverlay("split"))}
+              onRemoveSplit={(id) => void attempt(() => removeSplit({ sessionToken: token, id: id as Id<"splits"> })).then(() => say("Split removed"))}
+            />
           ) : (
             <div className="ph">
-              <span className="pt">{route.addressId ? (addresses.find((a) => a.id === route.addressId)?.address ?? "Inbox") : BOX_LABEL[box]}</span>
-              {box === "inbox" && counts && <span className="mono d3">{route.addressId ? (counts.byAddress[route.addressId] ?? 0) : counts.inbox} unread</span>}
-              {box === "trash" && <span className="mono d3">emptied after 30 days</span>}
+              <span className="pt">{address ? address.address : BOX_LABEL[box]}</span>
+              {box === "inbox" && counts && <span className="mono d3">{address ? (counts.byAddress[address.id] ?? 0) : counts.inbox} unread</span>}
+              {BOX_NOTE[box] && <span className="mono d3 truncate">{BOX_NOTE[box]}</span>}
+              {viewMode === "sections" && (
+                <span className="echo-hint mono d3 ml-auto">
+                  <Kbd keys={["["]} />
+                  <Kbd keys={["]"]} /> fold
+                </span>
+              )}
             </div>
           )}
-          {route.view === "search" && search?.errors.length ? <div className="note mx-3 mt-3">{search.errors[0]}</div> : null}
+          {(route.view === "search" || spec.query) && search?.errors.length ? <div className="note mx-3 mt-3">{search.errors[0]}</div> : null}
           {route.view === "search" && !debounced ? (
             <div className="flex flex-col gap-1.5 p-5 text-[12.5px] text-ink-soft">
               <span className="d3 mb-1">Operators</span>
-              <span className="mono">from: to: subject: alias:</span>
+              <span className="mono">from: to: with: subject: alias: label:</span>
               <span className="mono">has:attachment is:unread is:starred</span>
-              <span className="mono">in:inbox in:done in:sent in:trash</span>
+              <span className="mono">in:inbox in:later in:done in:sent in:spam in:all</span>
               <span className="mono">before:2026-11-01 after:30d</span>
+              <span className="mt-3">
+                <Kbd keys={["Ctrl", "S"]} /> saves a search as a split
+              </span>
             </div>
+          ) : viewMode === "sections" && route.view === "mail" ? (
+            <SectionsList
+              sections={sections}
+              folded={folded}
+              onToggle={(k) => setFolded((f) => (f.has(k) ? new Set([...f].filter((x) => x !== k)) : new Set(f).add(k)))}
+              cursorId={openId}
+              openId={composeId ? null : openId}
+              onPick={(id) => {
+                setComposeId(null);
+                setCursor(rows.findIndex((r) => r.id === id));
+              }}
+              onClear={clearSection}
+            />
           ) : (
             <ThreadList
               rows={rows}
@@ -395,10 +671,10 @@ function Window() {
               }}
               onEndReached={route.view === "mail" && list.status === "CanLoadMore" ? () => list.loadMore(100) : undefined}
               footer={
-                route.view === "search" && search && search.results.length === 0 ? (
+                (route.view === "search" || spec.query) && search && search.results.length === 0 ? (
                   <div className="p-6 d3">No mail matches. Try fewer words or another operator.</div>
                 ) : rows.length === 0 && list.status !== "LoadingFirstPage" ? (
-                  <div className="p-6 d3">Nothing in {BOX_LABEL[box].toLowerCase()}.</div>
+                  <div className="p-6 d3">Nothing in {spec.kinds ? spec.label.toLowerCase() : route.view === "sender" ? "this inbox yet" : BOX_LABEL[box].toLowerCase()}.</div>
                 ) : null
               }
             />
@@ -408,74 +684,139 @@ function Window() {
       </div>
     );
 
-  const mode = composeId ? "Write" : route.view === "search" ? "Search" : route.view === "domains" ? "Domains" : route.view === "drafts" ? "Drafts" : BOX_LABEL[box];
+  const mode = focus
+    ? "Focus"
+    : composeId
+      ? "Write"
+      : route.view === "search"
+        ? "Search"
+        : route.view === "domains"
+          ? "Domains"
+          : route.view === "settings"
+            ? "Settings"
+            : route.view === "drafts"
+              ? "Drafts"
+              : route.view === "sender"
+                ? (sender?.name ?? "Sender")
+                : viewMode !== "classic"
+                  ? `${VIEW_LABEL[viewMode]}${specs.length > 1 ? ` · ${spec.label}` : ""}`
+                  : BOX_LABEL[box];
   const hints: [string[], string][] = composeId
-    ? [[["Ctrl", "↵"], "send"], [["Ctrl", "U"], "attach"], [["Esc"], "keep as draft"]]
-    : route.view === "domains"
-      ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
-      : listView
-        ? [[["E"], openRow?.folder === "inbox" ? "done" : "to inbox"], [["R"], "reply"], [["#"], "trash"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
-        : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
+    ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
+    : focus
+      ? [[["↵"], "reply"], [["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["A"], "aside"], [["Esc"], "leave focus"]]
+      : isScreener
+        ? [[["Y"], "approve"], [["N"], "block"], [["F"], "into Feed"], [["R"], "into Records"]]
+        : isFeed
+          ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
+          : route.view === "domains"
+            ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
+            : route.view === "settings"
+              ? [[["1"], "…5 sections"], [["Esc"], "close"]]
+              : listView
+                ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
+                : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
 
   return (
     <div className="app relative">
-      <TitleBar crumb={crumb} />
+      <TitleBar crumb={focus ? "/ focus" : crumb} />
       <div className="flex min-h-0 pr-2">
-        <nav className="side" aria-label="Mailboxes">
-          <div className="mb-2 flex h-8 flex-none items-center gap-2 px-1.5 font-semibold">
-            <span className="av">{me?.username.slice(0, 2) ?? "··"}</span>
-            <span className="truncate">{me?.username ?? "…"}</span>
-          </div>
-          <Button variant="primary" block keys={["C"]} onClick={() => void compose("new")}>
-            Compose
-          </Button>
-          <div className="h-2 flex-none" />
-          {BOXES.map((b) => {
-            const on = route.view === "mail" && route.box === b.box && !route.addressId;
-            return (
-              <button key={b.box} className={on ? "si on" : "si"} aria-current={on ? "page" : undefined} onClick={() => go({ view: "mail", box: b.box })}>
-                {b.label}
-                {b.box === "inbox" && !!counts?.inbox && <span className="n">{counts.inbox}</span>}
-              </button>
-            );
-          })}
-          <button className={route.view === "drafts" ? "si on" : "si"} onClick={() => go({ view: "drafts" })}>
-            Drafts
-            {!!counts?.drafts && <span className="n">{counts.drafts}</span>}
-          </button>
-          <button className={route.view === "search" ? "si on" : "si"} onClick={() => go({ view: "search" })}>
-            Search <span className="n">/</span>
-          </button>
-          {addresses.length > 0 && <div className="side-label">Inboxes</div>}
-          {addresses.map((a) => {
-            const on = route.view === "mail" && route.addressId === a.id;
-            const n = counts?.byAddress[a.id] ?? 0;
-            return (
-              <button key={a.id} className={`si ad ${on ? "on" : ""}`} title={a.address} onClick={() => go({ view: "mail", box: "inbox", addressId: a.id })}>
-                <span className="trunc">{a.address}</span>
-                {n > 0 && <span className="n">{n}</span>}
-              </button>
-            );
-          })}
-          <div className="side-label">Setup</div>
-          <button className={route.view === "domains" ? "si on" : "si"} onClick={() => go({ view: "domains" })}>
-            Domains
-          </button>
-          <span className="flex-1" />
-          <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">
-            <button className="si" onClick={() => (needsReconnect ? setOverlay("reconnect") : undefined)}>
-              Resend
-              <span className="n">{needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}</span>
+        {!focus && (
+          <nav className="side" aria-label="Mailboxes">
+            <div className="mb-2 flex h-8 flex-none items-center gap-2 px-1.5 font-semibold">
+              <span className="av">{me?.username.slice(0, 2) ?? "··"}</span>
+              <span className="truncate">{me?.username ?? "…"}</span>
+            </div>
+            <Button variant="primary" block keys={["C"]} onClick={() => void compose("new")}>
+              Compose
+            </Button>
+            <div className="h-2 flex-none" />
+            {BOXES.filter((b) => b.box !== "screener" || settings?.screener || !!counts?.screener).map((b) => {
+              const on = route.view === "mail" && route.box === b.box && !route.addressId;
+              const n = b.box === "inbox" ? counts?.inbox : b.box === "later" ? counts?.later : b.box === "aside" ? counts?.aside : b.box === "snoozed" ? counts?.snoozed : b.box === "screener" ? counts?.screener : 0;
+              return (
+                <button key={b.box} className={on ? "si on" : "si"} aria-current={on ? "page" : undefined} onClick={() => go({ view: "mail", box: b.box })}>
+                  {b.label}
+                  {!!n && <span className="n">{n}</span>}
+                </button>
+              );
+            })}
+            <button className={route.view === "drafts" ? "si on" : "si"} onClick={() => go({ view: "drafts" })}>
+              Drafts
+              {!!(counts?.drafts || counts?.scheduled) && <span className="n">{counts!.drafts + counts!.scheduled}</span>}
             </button>
-            <button className="si" onClick={() => void signOut()}>
-              Sign out
-              <span className="n inline-flex gap-1">
-                <Kbd keys={["Ctrl", "Q"]} />
-              </span>
+            {MORE.map((b) => {
+              const on = route.view === "mail" && route.box === b.box && !route.addressId;
+              return (
+                <button key={b.box} className={on ? "si on" : "si"} onClick={() => go({ view: "mail", box: b.box })}>
+                  {b.label}
+                  {b.box === "spam" && !!counts?.spam && <span className="n">{counts.spam}</span>}
+                </button>
+              );
+            })}
+            {addresses.length > 0 && <div className="side-label">Inboxes</div>}
+            {addresses.map((a) => {
+              const on = route.view === "mail" && route.addressId === a.id;
+              const n = counts?.byAddress[a.id] ?? 0;
+              return (
+                <button key={a.id} className={`si ad ${on ? "on" : ""}`} title={a.address} onClick={() => go({ view: "mail", box: "inbox", addressId: a.id })}>
+                  <span className="trunc">{a.address}</span>
+                  {n > 0 && <span className="n">{n}</span>}
+                </button>
+              );
+            })}
+            {senderInboxes.length > 0 && <div className="side-label">Senders</div>}
+            {senderInboxes.map((s, i) => (
+              <button
+                key={s.id}
+                draggable
+                className={route.view === "sender" && route.id === s.id ? "si on" : "si"}
+                onClick={() => go({ view: "sender", id: s.id })}
+                onDragStart={(e) => e.dataTransfer.setData("text/echomail-sender", String(i))}
+                onDragOver={(e) => e.dataTransfer.types.includes("text/echomail-sender") && e.preventDefault()}
+                onDrop={(e) => {
+                  const from = Number(e.dataTransfer.getData("text/echomail-sender"));
+                  if (!Number.isFinite(from) || from === i) return;
+                  const order = senderInboxes.map((x) => x.id);
+                  const [moved] = order.splice(from, 1);
+                  order.splice(i, 0, moved);
+                  void reorderSenders({ sessionToken: token, ids: order });
+                }}
+                title="Drag to reorder"
+              >
+                <span className="trunc">{s.name}</span>
+                {s.unread > 0 && <span className="n">{s.unread}</span>}
+              </button>
+            ))}
+            {!!counts?.labels.length && <div className="side-label">Labels</div>}
+            {counts?.labels.map((l) => (
+              <button key={l} className="si" onClick={() => searchFor(`label:"${l}" in:all`)}>
+                <span className="trunc">{l}</span>
+              </button>
+            ))}
+            <div className="side-label">Setup</div>
+            <button className={route.view === "domains" ? "si on" : "si"} onClick={() => go({ view: "domains" })}>
+              Domains
             </button>
-          </div>
-        </nav>
-        <main className="sheet relative flex min-w-0 flex-1 flex-col">
+            <button className={route.view === "settings" ? "si on" : "si"} onClick={() => go({ view: "settings" })}>
+              Settings <span className="n">,</span>
+            </button>
+            <span className="flex-1" />
+            <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">
+              <button className="si" onClick={() => (needsReconnect ? setOverlay("reconnect") : undefined)}>
+                Resend
+                <span className="n">{needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}</span>
+              </button>
+              <button className="si" onClick={() => void signOut()}>
+                Sign out
+                <span className="n inline-flex gap-1">
+                  <Kbd keys={["Ctrl", "Q"]} />
+                </span>
+              </button>
+            </div>
+          </nav>
+        )}
+        <main className={`sheet relative flex min-w-0 flex-1 flex-col ${focus ? "ml-2" : ""}`}>
           {needsReconnect && (
             <div className="flex flex-none items-center gap-3 border-b border-line bg-raised px-4 py-3">
               <span className="h-2 w-2 rotate-45 bg-ink" aria-hidden />
@@ -492,7 +833,39 @@ function Window() {
               This computer has no keychain available, so you'll be asked to sign in again next time.
             </div>
           )}
-          {body}
+          {focus && !composeId ? (
+            openId ? (
+              <div className="pane">
+                <ThreadView
+                  threadId={openId}
+                  position={`${cur + 1} / ${rows.length}`}
+                  onReply={(m, id) => void compose(m, id)}
+                  actions={
+                    <>
+                      <Button className="s" variant="primary" keys={["↵"]} onClick={() => void compose("reply", last)}>
+                        Reply
+                      </Button>
+                      {threadActions}
+                    </>
+                  }
+                  loadImagesKey={loadImagesKey}
+                  onKind={() => setOverlay("kind")}
+                  onSearch={searchFor}
+                />
+              </div>
+            ) : (
+              <div className="pane empty">
+                <div className="flex flex-col items-center gap-3">
+                  <h1 className="m-0 text-[40px] font-semibold tracking-[-0.04em]">All clear</h1>
+                  <Button onClick={() => setFocus(false)} keys={["Esc"]}>
+                    Leave focus
+                  </Button>
+                </div>
+              </div>
+            )
+          ) : (
+            body
+          )}
         </main>
       </div>
       <footer className="echo" role="status" aria-live="polite">
@@ -507,11 +880,15 @@ function Window() {
               </span>
             )}
           </span>
+        ) : focus ? (
+          <span>
+            {focusDone} done · {counts?.later ?? 0} left for later
+          </span>
         ) : (
           listView &&
           rows.length > 0 && (
             <span>
-              thread {cur + 1} of {rows.length}
+              {isFeed ? "issue" : "thread"} {cur + 1} of {rows.length}
             </span>
           )
         )}
@@ -529,6 +906,49 @@ function Window() {
       </footer>
       {overlay === "palette" && <Palette commands={commands} onClose={() => setOverlay(null)} />}
       {overlay === "keys" && <KeyMap onClose={() => setOverlay(null)} />}
+      {overlay === "snooze" && openRow && (
+        <WhenPicker title="Snooze until" onClose={() => setOverlay(null)} onPick={(at, label) => (bump(), void snooze(ids, at, fromFolder, label))} />
+      )}
+      {overlay === "kind" && openRow && <KindPicker current={openRow.kind} onClose={() => setOverlay(null)} onPick={(k, forSender) => void setKind(ids, k, forSender)} />}
+      {overlay === "label" && openRow && (
+        <LabelPicker current={openRow.labels} known={counts?.labels ?? []} onClose={() => setOverlay(null)} onDone={(add, remove) => void labels(ids, add, remove)} />
+      )}
+      {overlay === "sender" && senderAddress && (
+        <NewSenderInbox address={senderAddress} onClose={() => setOverlay(null)} onCreated={(id) => (setOverlay(null), go({ view: "sender", id }))} />
+      )}
+      {overlay === "split" && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setOverlay(null)}>
+          <form
+            className="dialog flex flex-col gap-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const ok = await attempt(() => createSplit({ sessionToken: token, name: splitDraft.name, query: splitDraft.query }));
+              if (!ok) return;
+              setOverlay(null);
+              await attempt(() => updateSettings({ sessionToken: token, viewMode: "split" }));
+              go({ view: "mail", box: "inbox" });
+              say(`Split “${splitDraft.name}” added. Tab cycles splits`);
+            }}
+          >
+            <b className="font-semibold">New split</b>
+            <p className="m-0 text-[12.5px] text-ink-soft">A split shows inbox mail that matches a search, as its own tab in the Split view.</p>
+            <div className="inp">
+              <input autoFocus placeholder="Name, e.g. Clients" value={splitDraft.name} onChange={(e) => setSplitDraft((s) => ({ ...s, name: e.target.value }))} aria-label="Split name" />
+            </div>
+            <div className="inp mono">
+              <input placeholder="from:@northwind.studio" value={splitDraft.query} onChange={(e) => setSplitDraft((s) => ({ ...s, query: e.target.value }))} aria-label="Split search" />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" keys={["↵"]} disabled={!splitDraft.name.trim() || !splitDraft.query.trim()}>
+                Add split
+              </Button>
+              <Button variant="ghost" onClick={() => setOverlay(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
       {overlay === "reconnect" && (
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setOverlay(null)}>
           <div className="dialog flex flex-col gap-4" role="dialog" aria-label="Reconnect Resend">
@@ -542,6 +962,15 @@ function Window() {
           </div>
         </div>
       )}
+      {settings && !settings.onboarded && (
+        <Onboarding
+          onDone={() => {
+            void updateSettings({ sessionToken: token, onboarded: true });
+            say("Lessons done. Press ? any time for the full keyboard map");
+          }}
+        />
+      )}
     </div>
   );
 }
+

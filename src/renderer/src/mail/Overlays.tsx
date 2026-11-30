@@ -89,10 +89,11 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
 }
 
 const MAP: [string, string[][]][] = [
-  ["Move", [["J", "next thread"], ["K", "previous thread"], ["O", "open"], ["↵", "open"], ["G I", "inbox"], ["G S", "starred"], ["G T", "sent"], ["G D", "drafts"], ["G A", "done (archive)"], ["G #", "trash"]]],
-  ["Triage", [["E", "done"], ["#", "trash"], ["S", "star"], ["U", "mark unread"], ["Z", "undo"], ["I", "load images"]]],
-  ["Write", [["C", "compose"], ["R", "reply"], ["A", "reply all"], ["F", "forward"], ["Ctrl ↵", "send"], ["Ctrl U", "attach"], ["Esc", "keep as draft"]]],
-  ["Everything else", [["/", "search"], ["Ctrl K", "commands"], ["?", "this map"]]],
+  ["Move", [["J", "next thread"], ["K", "previous thread"], ["1…4", "switch tab or split"], ["Tab", "next stream or split"], ["Shift F", "focus mode"], ["G I", "inbox"], ["G L", "reply later"], ["G X", "set aside"], ["G Z", "snoozed"], ["G R", "Screener"], ["G S", "pinned"], ["G T", "sent"], ["G D", "drafts"], ["G A", "done"], ["G !", "spam"], ["G #", "trash"]]],
+  ["Triage", [["E", "done"], ["L", "reply later"], ["A", "set aside"], ["H", "snooze"], ["P", "pin"], ["#", "trash"], ["!", "spam"], ["U", "mark unread"], ["M", "move to category"], ["T", "label"], ["B", "inbox from sender"], ["Z", "undo"], ["I", "load images"], ["Shift E", "clear section"], ["[ ]", "fold sections"]]],
+  ["Screener", [["Y", "approve"], ["N", "block"], ["F", "into Feed"], ["R", "into Records"]]],
+  ["Write", [["C", "compose"], ["R", "reply"], ["Shift R", "reply all"], ["F", "forward"], ["Ctrl ↵", "send"], ["Ctrl ⇧ ↵", "send later"], ["Ctrl ;", "template"], ["Ctrl U", "attach"], ["Esc", "keep as draft"]]],
+  ["Everything else", [["/", "search"], ["Ctrl S", "save search as split"], ["Space", "next issue in Feed"], ["Ctrl K", "commands"], ["Ctrl ,", "settings"], ["?", "this map"]]],
 ];
 
 export function KeyMap({ onClose }: { onClose: () => void }) {
