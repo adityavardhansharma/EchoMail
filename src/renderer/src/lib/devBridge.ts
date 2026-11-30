@@ -29,6 +29,7 @@ export function installDevBridge() {
     },
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",
+    onQuickAlias: () => () => {},
   };
   window.echo = bridge;
 }

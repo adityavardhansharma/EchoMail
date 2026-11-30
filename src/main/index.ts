@@ -5,6 +5,7 @@ import { connectResend } from "./oauth";
 import { clearSession, getSession, setSession } from "./sessionStore";
 import { isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
+import { setupQuickAlias } from "./tray";
 
 registerImageScheme();
 
@@ -124,6 +125,7 @@ app.whenReady().then(() => {
   handleImageScheme();
   registerIpc();
   createWindow();
+  setupQuickAlias(() => BrowserWindow.getAllWindows()[0] ?? null);
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

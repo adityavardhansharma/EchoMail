@@ -36,6 +36,8 @@ export interface EchoBridge {
     prepareDrag(url: string, filename: string): Promise<string | null>;
     startDrag(token: string): void;
   };
+  /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
+  onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
   imageProxy: string;
 }
@@ -56,4 +58,5 @@ export const IPC = {
   saveAs: "files:save-as",
   prepareDrag: "files:prepare-drag",
   startDrag: "files:start-drag",
+  quickAlias: "alias:quick",
 } as const;
