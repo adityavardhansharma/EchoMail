@@ -69,7 +69,8 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
     const threadId = await ctx.runMutation(internal.drafts.insertSent, {
       userId,
       draftId: draft._id,
-      addressId: s.from.id,
+      ...(s.from.addressId ? { addressId: s.from.addressId } : {}),
+      ...(s.from.aliasId ? { aliasId: s.from.aliasId } : {}),
       resendId: sent.id,
       messageId,
       inReplyTo: s.original?.messageId,

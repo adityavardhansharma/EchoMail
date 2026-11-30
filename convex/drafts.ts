@@ -1,6 +1,6 @@
 // Drafts: compose, reply, reply all, forward. Autosaved as you type; sent by sendActions.send.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { addr, blobRef } from "./schema";
@@ -43,6 +43,7 @@ function view(d: Doc<"drafts">, atts: Doc<"attachments">[]) {
     threadId: d.threadId ?? null,
     replyToMessageId: d.replyToMessageId ?? null,
     fromAddressId: d.fromAddressId ?? null,
+    fromAliasId: d.fromAliasId ?? null,
     to: d.to,
     cc: d.cc,
     bcc: d.bcc,
@@ -82,6 +83,20 @@ export const get = query({
 
 const list2 = (as: Addr[]) => as.map(formatAddress).join(", ");
 
+/** Who a draft is sent as: one of the user's addresses, or an alias (whose own name is never shown). */
+async function senderOf(ctx: QueryCtx, userId: Id<"users">, d: Doc<"drafts">) {
+  if (d.fromAliasId) {
+    const al = await ctx.db.get(d.fromAliasId);
+    if (!al || al.userId !== userId || al.status !== "on") return null;
+    const domain = await ctx.db.get(al.domainId);
+    return { kind: "alias" as const, aliasId: al._id, addressId: al.toAddressId ?? null, address: al.address, displayName: null as string | null, domain };
+  }
+  const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
+  if (!from || from.userId !== userId) return null;
+  const domain = await ctx.db.get(from.domainId);
+  return { kind: "address" as const, aliasId: null, addressId: from._id, address: from.address, displayName: from.displayName ?? null, domain };
+}
+
 /** Starts (or reopens) a draft, prefilled for reply / reply all / forward. */
 export const start = mutation({
   args: { sessionToken: v.string(), mode, messageId: v.optional(v.id("messages")), to: v.optional(v.string()) },
@@ -120,13 +135,17 @@ export const start = mutation({
       subject = forwardSubject(m.subject);
       body = `\n\n${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: original })}`;
     }
-    const sig = mine.find((x) => x._id === fromAddressId)?.signature;
+    // Mail that came in on an alias is answered from that alias.
+    const viaAlias = m.aliasId ? await ctx.db.get(m.aliasId) : null;
+    const fromAliasId = viaAlias && viaAlias.status === "on" ? viaAlias._id : undefined;
+    const sig = fromAliasId ? undefined : mine.find((x) => x._id === fromAddressId)?.signature;
     const draftId = await ctx.db.insert("drafts", {
       userId,
       mode: a.mode,
       threadId: m.threadId,
       replyToMessageId: m._id,
       fromAddressId,
+      fromAliasId,
       to,
       cc,
       bcc: "",
@@ -163,6 +182,7 @@ export const save = mutation({
     sessionToken: v.string(),
     draftId: v.id("drafts"),
     fromAddressId: v.optional(v.id("addresses")),
+    fromAliasId: v.optional(v.union(v.id("aliases"), v.null())),
     to: v.optional(v.string()),
     cc: v.optional(v.string()),
     bcc: v.optional(v.string()),
@@ -178,11 +198,18 @@ export const save = mutation({
       const a = await ctx.db.get(fields.fromAddressId);
       if (!a || a.userId !== userId) fail("You can't send from that address.");
     }
+    if (fields.fromAliasId) {
+      const al = await ctx.db.get(fields.fromAliasId);
+      if (!al || al.userId !== userId || al.status !== "on") fail("You can't send from that alias.");
+    }
+    // Picking an address clears the alias; picking an alias keeps the address for the signature fallback.
+    const fromAliasId = fields.fromAliasId === null ? undefined : (fields.fromAliasId ?? (fields.fromAddressId ? undefined : d.fromAliasId));
+    delete (fields as { fromAliasId?: unknown }).fromAliasId;
     if (fields.followUpDays !== undefined) fields.followUpDays = Math.max(0, Math.min(60, Math.round(fields.followUpDays)));
     for (const k of ["to", "cc", "bcc"] as const) if ((fields[k]?.length ?? 0) > 20_000) fail("That recipient list is too long.");
     if ((fields.subject?.length ?? 0) > 998) fail("That subject is too long.");
     if ((fields.body?.length ?? 0) > 400_000) fail("That message is too long.");
-    await ctx.db.patch(d._id, { ...fields, error: undefined, updatedAt: Date.now() });
+    await ctx.db.patch(d._id, { ...fields, fromAliasId, error: undefined, updatedAt: Date.now() });
   },
 });
 
@@ -253,14 +280,14 @@ export const forSend = internalQuery({
   handler: async (ctx, { userId, draftId }) => {
     const d = await ctx.db.get(draftId);
     if (!d || d.userId !== userId) return null;
-    const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
-    const domain = from ? await ctx.db.get(from.domainId) : null;
+    const sender = await senderOf(ctx, userId, d);
+    const domain = sender?.domain ?? null;
     const original = d.replyToMessageId ? await ctx.db.get(d.replyToMessageId) : null;
     const atts = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
     const user = await ctx.db.get(userId);
     return {
       draft: d,
-      from: from && from.userId === userId ? { id: from._id, address: from.address, displayName: from.displayName ?? null } : null,
+      from: sender ? { addressId: sender.addressId, aliasId: sender.aliasId, address: sender.address, displayName: sender.displayName } : null,
       domainName: domain?.name ?? null,
       domainCanSend: domain ? canSend(domain) : false,
       original: original && original.userId === userId ? { messageId: original.messageId, references: original.references, threadId: original.threadId } : null,
@@ -306,9 +333,9 @@ export const queueSend = mutation({
     const userId = await requireUser(ctx, a.sessionToken);
     const d = await ownedDraft(ctx, userId, a.draftId);
     if (d.sending) fail("This message is already sending.");
-    const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
-    if (!from || from.userId !== userId) fail("Pick an address to send from.");
-    const domain = await ctx.db.get(from.domainId);
+    const from = await senderOf(ctx, userId, d);
+    if (!from) fail("Pick an address to send from.");
+    const domain = from.domain;
     if (!domain || !canSend(domain)) fail(`${domain?.name ?? "That domain"} can't send yet. Finish its DNS records under Domains.`);
     const problem = recipientsProblem(d.to, d.cc, d.bcc);
     if (problem) fail(problem);
@@ -342,7 +369,8 @@ export const insertSent = internalMutation({
   args: {
     userId: v.id("users"),
     draftId: v.id("drafts"),
-    addressId: v.id("addresses"),
+    addressId: v.optional(v.id("addresses")),
+    aliasId: v.optional(v.id("aliases")),
     resendId: v.string(),
     messageId: v.string(),
     inReplyTo: v.optional(v.string()),
@@ -402,9 +430,14 @@ export const insertSent = internalMutation({
         lastMessageAt: now,
         lastSentAt: now,
         followUpAt,
+        ...(m.aliasId ? { aliasId: m.aliasId } : {}),
       });
     }
     thread = await ctx.db.get(threadId);
+    if (m.aliasId) {
+      const al = await ctx.db.get(m.aliasId);
+      if (al) await ctx.db.patch(al._id, { sent: al.sent + 1, lastAt: now });
+    }
     const { draftId: _d, followUpDays: _f, ...rest } = m;
     const msgId = await ctx.db.insert("messages", {
       ...rest,
