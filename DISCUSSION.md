@@ -79,3 +79,108 @@
 
 ---
 
+## Phase 0 — Foundations
+
+### 0.1 Design System
+* EchoMail design system: tokens (color, type, spacing, radius, shadow, motion), shadcn-based components, and every app screen, in light and dark.
+
+### 0.2 Create Account
+1. **Connect Resend**: system browser opens Resend OAuth 2.1 (PKCE) requesting `full_access`, redirecting back via loopback (`http://127.0.0.1:<port>/callback`) or `echomail://oauth/callback`. API-key paste as fallback.
+2. Code exchanged **server-side** in a Convex action; Resend tokens never reach the device.
+3. Reject a Resend account already linked to another user (offer sign-in).
+4. Choose **username + password**.
+5. Provision:
+   * Password hashed (`scrypt` / `Argon2id`).
+   * Resend tokens / API key encrypted with **AES-256-GCM**.
+   * Webhook (`email.received`, `domain.updated`) registered at `/webhooks/resend/{webhookId}`; Svix secret stored encrypted.
+   * **Recovery codes** shown once.
+
+### 0.3 Login
+* Username + password on any device; Resend credentials refresh server-side in the background.
+
+### 0.4 Sessions
+* Convex auth token held directly by the app, stored with Electron **`safeStorage`** (OS keychain).
+* Convex Auth or custom short-lived JWT + refresh token (decide before building).
+* Logout deletes the local token and revokes the session.
+
+### 0.5 Hardening
+* Rate limiting and lockout on login and password reset.
+* Every encrypted value carries a **`keyVersion`** so `ENCRYPTION_KEY` can rotate without a migration.
+
+### 0.6 Password Recovery
+* **Verify with Resend** (OAuth): matching Resend account may set a new password.
+* **Recovery codes**: reset without Resend.
+* **Risk:** someone who takes over the user's Resend account could reset the EchoMail password and read the full archive. Optional **2FA** (Phase 4) is required even after a Resend-based reset, closing this gap.
+
+### 0.7 Revoked Access
+* A `401` from Resend shows **Reconnect Resend**; no mail is lost.
+
+---
+
+## Phase 1 — Core Mail (MVP)
+
+### 1.1 Domains
+1. List domains (`GET /domains`).
+2. Add domain + region (`POST /domains`, sending + receiving enabled); suggest a subdomain if the root already receives mail.
+3. Show MX / SPF / DKIM records with copy buttons.
+4. **Verify** (`POST /domains/{id}/verify`); per-record status (`not_started`, `pending`, `verified`, `failed`), live via `domain.updated`.
+5. Addresses unlock once the domain is verified.
+* No DNS hosting, no registrar integration; Resend holds DNS state.
+
+### 1.2 Addresses & Inboxes
+* **All Inboxes** plus one inbox per address (`me@`, `support@`, `billing@`), each with live unread counts.
+* Instant switching (indexed Convex query filter).
+* Replies default `From` to the address that received the message.
+
+### 1.3 Receiving
+1. `email.received` webhook → Convex `httpAction` at `/webhooks/resend/{webhookId}`.
+2. Look up the secret by `webhookId`, verify the Svix signature, return `200` immediately.
+3. Background action fetches the full email (`GET /emails/receiving/{email_id}`) and copies attachments to R2 right away (Resend download links expire in 1 hour).
+4. **Idempotent**: `email_id` is unique; duplicates are skipped.
+5. Reactive queries update every open window; a notification fires.
+6. Periodic reconciliation catches missed webhooks.
+
+### 1.4 Large Messages
+* Inline base64 images move to R2 with rewritten `src`.
+* HTML bodies over ~500 KB stored in R2 (`bodyR2Key` + `textSnippet` in Convex), keeping documents under Convex's 1 MB limit.
+
+### 1.5 Threads
+* Store `message_id`, `in_reply_to`, `references[]`; thread by headers.
+* Subject + participants fallback only within ~7 days and exact participants (or disabled).
+* New inbound reply moves an archived thread back to the inbox.
+
+### 1.6 Safe Rendering
+* Sanitize HTML (DOMPurify): no scripts, handlers, forms, embeds, `javascript:` URLs.
+* Render in a **sandboxed iframe** (no scripts, no same-origin) with its own CSP.
+* **Remote images blocked by default**; load per message or always for a sender; loaded through an **image proxy**.
+* **Trackers-blocked badge** on messages.
+* Links open in the system browser; real destination shown on hover; mismatches flagged.
+
+### 1.7 Compose & Send
+* Compose, reply, reply all, forward; `From` picker.
+* Drafts autosave.
+* EchoMail generates the **Message-ID** (`<uuid@user-domain>`) and sends it with `In-Reply-To` / `References`.
+* Sent mail stored and searchable like received mail.
+
+### 1.8 Attachments
+* Private R2 storage.
+* Opening or downloading checks ownership, then returns a **signed link valid ~5 minutes**.
+* Drag-and-drop in compose and out of messages; Save-As dialog.
+
+### 1.9 Search
+* Per-message **`searchText`** (subject, sender, recipients, body excerpt), also for bodies stored in R2.
+* Scoped by user, address and folder.
+* Operators: `from:`, `to:`, `subject:`, `has:attachment`, `in:`, `is:unread`, `before:`, `after:`, `alias:`.
+
+### 1.10 Keyboard Flow
+* **Command palette** (`⌘K` / `Ctrl+K`) for every action.
+* Shortcuts: `j`/`k`, `o`/`Enter`, `e` done, `#` trash, `s` star, `r` reply, `a` reply all, `f` forward, `c` compose, `/` search, `g i` inbox, `?` cheatsheet.
+* Optimistic updates everywhere.
+* Shortcut hint toast when an action is done with the mouse.
+* **Classic view** (list + reading pane); inbox-zero screen.
+
+### 1.11 Trash
+* Auto-delete after 30 days, including R2 objects.
+
+---
+
