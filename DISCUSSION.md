@@ -184,3 +184,168 @@
 
 ---
 
+## Phase 2 — Productivity & Views
+
+### 2.1 Undo & Scheduled Send
+* Undo send: ~10 s hold via the Convex scheduler.
+* Send later at a chosen time.
+
+### 2.2 Snooze
+* Thread returns to the inbox at a chosen time.
+
+### 2.3 Follow-Up Reminders
+* "Remind me if no reply in N days"; returns the thread with a **No reply yet** badge; cancelled when a reply arrives.
+
+### 2.4 Templates, Snippets & Signatures
+* Templates and snippets from the command palette, with variables (`{{firstName}}`, `{{date}}`).
+* Signature per address.
+
+### 2.5 Rules
+* Conditions (from, to/alias, subject, attachment, list header) → actions (label, move, skip inbox, mark read, star, forward, archive).
+* Run at ingest; "Create rule from this message".
+
+### 2.6 Contacts
+* Built automatically from correspondence; ranked autocomplete; per-person thread history.
+
+### 2.7 Unsubscribe & Newsletters
+* One-click unsubscribe via `List-Unsubscribe` / `List-Unsubscribe-Post`.
+* Newsletters grouped away from personal mail.
+
+### 2.8 Spam
+* SPF / DKIM / DMARC results from `Authentication-Results`.
+* Spoofing, mismatched `Reply-To`, known-bad patterns.
+* Mark as spam / Not spam builds per-user block and allow lists.
+
+### 2.9 Calendar Invites
+* Event card from `.ics`; Accept / Tentative / Decline replies; add to calendar.
+
+### 2.10 Categories
+* Each message tagged at ingest: **People, Newsletters, Receipts, Notifications**, plus custom splits from rules, addresses or aliases.
+* Per-message override and per-sender default.
+* All view modes read the same categories, so switching is instant.
+
+### 2.11 View Modes
+Chosen in settings (global or per inbox), switchable from the command palette.
+
+1. **Classic**: one list with a reading pane.
+2. **Tabs**: category tabs (Primary · Updates · Newsletters · Receipts) with counts.
+3. **Streams**: three places: **Inbox** (people), **Feed** (newsletters as a readable scrolling feed), **Records** (receipts and notifications).
+4. **Split**: splits across the top (Important · Other · custom); `Tab` cycles.
+5. **Sections**: one list grouped into collapsible sections (Pinned · People · Notifications · Newsletters) with bulk actions.
+
+**Focus Mode** on top of any view: one message at a time, full-window; `E` done, `L` reply later, `H` snooze, `Enter` reply.
+
+### 2.12 Triage
+* `E` done, `L` reply later (cleared in one pass), **Set aside** for reference, `H` snooze.
+* Inbox-zero moment.
+
+### 2.13 Screener (Optional Toggle)
+* Off by default; global, per inbox, or per alias.
+* First-time senders wait in the Screener; **Approve** (optionally into a category) or **Block**.
+* People you emailed first are auto-approved.
+
+### 2.14 Onboarding
+* Interactive shortcut tutorial on a sample inbox; shortcut coach.
+
+### 2.15 Sender Inboxes
+Turn any sender into its own inbox in the sidebar, from any email.
+
+* **Create:** select an email → **New inbox from sender** (`B`, right-click, or command line).
+* **Match by:**
+  * **Exact address** (`dana@gmail.com`): the only option for shared providers (gmail.com, outlook.com, icloud.com and similar), detected automatically.
+  * **Whole domain** (`@northwind.studio`): the default for custom domains, so everyone at that company lands together.
+* **Live count** before creating: "112 emails from 6 people".
+* **Name** defaults to the sender or company name; editable.
+* **Options:** keep the mail in the main inbox too (default on) or move it out; include your replies so whole threads show (default on).
+* **Retroactive:** existing mail matches immediately, new mail on arrival.
+* **Edit later:** add more addresses or domains to the same inbox, remove rules, rename, reorder, or delete the inbox (mail is never deleted, only the view).
+* **Sidebar:** a **Senders** section with unread counts; drag to reorder.
+* Built as a saved filter in Convex (indexed by sender address and sender domain), so opening one is as instant as any other inbox and costs no Resend calls.
+
+---
+
+## Phase 3 — Privacy & Addressing
+
+Regular addresses and inboxes stay as in Phase 1. **Aliases** are a separate privacy layer.
+
+### 3.1 Aliases
+* **Create**: random (`quiet.fox.82@relay.domain`) or custom (`netflix@relay.domain`), with a label and note.
+* **Destinations** (one or more):
+  * **An EchoMail inbox**: reply straight from the alias.
+  * **An external mailbox** (verified first): forwarded through **reverse aliases**; replies come back through EchoMail and go out from the alias.
+* **Send from an alias** via the `From` picker.
+* **Global shortcut** creates an alias, asks for a label, copies it to the clipboard. Also in the tray menu.
+* **Alias subdomain** (e.g. `relay.domain.com`) keeps aliases apart from real addresses.
+* **Disable** (reversible) or **delete** (permanent).
+* **Leak detection**: per-alias stats and a warning when unrelated senders appear.
+* Aliases feed categories and splits.
+* **Deliverability**: forwards are sent from the user's domain via the reverse alias (DKIM-signed), never spoofing the original sender.
+* **Quota**: delivery to an EchoMail inbox = 1; external forward or reverse-alias reply = 2.
+
+### 3.2 Catch-All (Optional Toggle)
+* Off by default; per domain or subdomain (ideally the alias subdomain).
+* First message to a new address auto-creates an alias.
+* Disabled aliases stay blocked.
+* When off, unknown recipients are dropped (still counted by Resend).
+
+---
+
+## Phase 4 — Migration, Teams & Data
+
+### 4.1 Import
+* `.mbox` and `.eml`, stream-parsed locally, uploaded in batches (attachments → R2, messages → Convex).
+* Dedupe by `Message-ID`, rebuild threads, map labels; progress and resume.
+* No Resend quota used.
+
+### 4.2 Shared Inboxes
+* Invite EchoMail users to an address; sending uses the owner's Resend connection.
+* Assign threads; status open / pending / done.
+* Internal notes; live presence (viewing / replying).
+* Roles: owner, member, viewer.
+
+### 4.3 Export
+* Full export as `.mbox` or `.eml` zip with attachments.
+
+### 4.4 Account Deletion
+* Removes Convex data and R2 objects, the Resend webhook, and stored Resend tokens.
+
+### 4.5 Two-Factor Authentication
+* TOTP, required at login and after any Resend-based reset.
+* Passkeys later (check Electron WebAuthn support).
+
+---
+
+## Phase 5 — Broadcasts & Lists
+
+Built on Resend's contacts/segments and broadcasts APIs (verify current names and pricing).
+
+### 5.1 Lists
+* Create lists (e.g. "Product updates", "Customers"); contacts with name, email, custom fields, tags.
+* Add manually, **import CSV**, or collect via signup form.
+* Subscribed / unsubscribed / bounced / complained status per contact.
+* Segments by field, tag or engagement.
+
+### 5.2 Signup Forms
+* Hosted signup endpoint (Convex `httpAction`) plus embeddable form snippet for the user's website.
+* **Double opt-in** confirmation email.
+
+### 5.3 Broadcast Composer
+* Rich editor with blocks (heading, text, image, button, divider), templates, and personalization variables.
+* Choose `From` address and list/segment.
+* Desktop and mobile preview, dark-mode preview, **send test**.
+* Mandatory unsubscribe link and physical address footer.
+* Send now or **schedule**.
+
+### 5.4 Stats
+* Delivered, opened, clicked, bounced, unsubscribed, from Resend webhooks.
+* Per-broadcast report and per-contact activity.
+
+### 5.5 Replies
+* Replies to a broadcast land in the chosen EchoMail inbox, threaded under the broadcast.
+
+---
+
+## Later / Parked
+
+* AI features (summaries, reply drafts, daily digest).
+* Other platforms (mobile, web).
