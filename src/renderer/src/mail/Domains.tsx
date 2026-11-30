@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useState } from "react";
+import { useAction, useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import { ago } from "../lib/format";
+import { useKeys } from "../lib/keys";
+import { errorText, useMail } from "../lib/mail";
+import { Button, ErrorNote, Field } from "../ui/kit";
+
+type Domain = FunctionReturnType<typeof api.domains.list>[number];
+const REGIONS = [
+  ["us-east-1", "North Virginia"],
+  ["eu-west-1", "Ireland"],
+  ["sa-east-1", "São Paulo"],
+  ["ap-northeast-1", "Tokyo"],
+] as const;
+
+function Status({ s }: { s: string }) {
+  const cls = s === "verified" ? "ok" : s === "pending" || s === "partially_verified" ? "wait" : s === "not_started" ? "none" : "bad";
+  const label = s.replace(/_/g, " ");
+  return <span className={`st ${cls}`} aria-label={label} title={label} />;
+}
+
+function describe(d: Domain): string {
+  if (d.status === "verified") return `${d.addresses.length} address${d.addresses.length === 1 ? "" : "es"} · verified`;
+  if (d.status === "failed") return "records not found · check DNS";
+  return `${d.progress.done} of ${d.progress.total} records`;
+}
+
+function AddDomain({ onDone, onCancel }: { onDone: (id: Id<"domains">) => void; onCancel: () => void }) {
+  const { token } = useMail();
+  const add = useAction(api.domainActions.add);
+  const [name, setName] = useState("");
+  const [region, setRegion] = useState<string>("us-east-1");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
+
+  const submit = async (force = false, value = name) => {
+    setBusy(true);
+    setError(null);
+    const r = await add({ sessionToken: token, name: value, region, force });
+    setBusy(false);
+    if (r.ok) return onDone(r.domainId);
+    setError(r.error);
+    setSuggestion(r.suggestion ?? null);
+  };
+
+  return (
+    <form
+      className="flex flex-col gap-4 p-7"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <span className="d3">Add a domain</span>
+      <h1 className="m-0 text-[28px] leading-[32px] font-semibold tracking-[-0.03em]">Where should mail arrive?</h1>
+      <p className="m-0 max-w-[520px] text-[13px] leading-[20px] text-ink-soft">
+        Use a domain or subdomain you control. Resend will give you DNS records to add at your registrar. A domain that already receives mail elsewhere should use a subdomain.
+      </p>
+      <div className="max-w-[420px]">
+        <Field label="Domain" mono autoFocus placeholder="mail.example.com" value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <div>
+        <span className="label">Region</span>
+        <div className="seg" role="tablist" aria-label="Region">
+          {REGIONS.map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={region === id} onClick={() => setRegion(id)} title={id}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      <div className="flex gap-2">
+        <Button type="submit" variant="primary" keys={["↵"]} busy={busy} disabled={!name.trim()}>
+          Add domain
+        </Button>
+        {suggestion && (
+          <Button onClick={() => (setName(suggestion), void submit(false, suggestion))} disabled={busy}>
+            Use {suggestion}
+          </Button>
+        )}
+        {suggestion && (
+          <Button variant="ghost" onClick={() => void submit(true)} disabled={busy}>
+            Add {name} anyway
+          </Button>
+        )}
+        <Button variant="ghost" keys={["Esc"]} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function NewAddress({ d }: { d: Domain }) {
+  const { token, say } = useMail();
+  const create = useMutation(api.domains.createAddress);
+  const [local, setLocal] = useState("");
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  if (!d.unlocked)
+    return <div className="note mx-7 mb-6">Addresses unlock once the records above verify. Add them at your registrar, then press V to check.</div>;
+  return (
+    <form
+      className="mx-7 mb-6 flex flex-col gap-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        try {
+          await create({ sessionToken: token, domainId: d.id, localPart: local, displayName: name || undefined });
+          say(`${local.trim().toLowerCase()}@${d.name} is ready`);
+          setLocal("");
+          setName("");
+        } catch (err) {
+          setError(errorText(err));
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-[220px]">
+          <Field label="New address" mono placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
+        </div>
+        <div className="w-[200px]">
+          <Field label="Name on sent mail" placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <Button type="submit" variant="primary" disabled={!local.trim()} className="mb-[4px]">
+          Create inbox
+        </Button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}
+
+function DomainDetail({ d }: { d: Domain }) {
+  const { token, say, attempt } = useMail();
+  const verify = useAction(api.domainActions.verify);
+  const remove = useMutation(api.domains.removeAddress);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const check = useCallback(async () => {
+    setBusy(true);
+    const r = await verify({ sessionToken: token, domainId: d.id });
+    setBusy(false);
+    say(r.ok ? `Asked Resend to check ${d.name}. Results arrive live.` : r.error);
+  }, [d.id, d.name, say, token, verify]);
+
+  const copy = useCallback(
+    (i: number) => {
+      const r = d.records[i];
+      if (!r) return;
+      window.echo.copy(r.value);
+      say(`Copied the ${r.type} value for ${r.name}`);
+    },
+    [d.records, say],
+  );
+
+  const keys: Record<string, () => void> = { v: () => void check() };
+  d.records.slice(0, 9).forEach((_, i) => (keys[String(i + 1)] = () => copy(i)));
+  useKeys(keys);
+
+  const steps = [
+    ["Added", true],
+    ["Records verified", d.progress.done === d.progress.total && d.progress.total > 0],
+    ["Receiving", d.canReceive],
+    ["Sending", d.canSend],
+  ] as const;
+
+  return (
+    <div className="scroll">
+      <div className="border-b border-line px-7 pt-6 pb-5">
+        <span className="d3">
+          {d.status === "verified" ? "Verified" : "Under verification"} · <span className="mono">{d.region}</span>
+        </span>
+        <h1 className="mt-1.5 mb-4 text-[30px] leading-[34px] font-semibold tracking-[-0.03em]" data-selectable>
+          {d.name}
+        </h1>
+        <div className="flex flex-wrap items-center gap-4 text-[11.5px] font-medium">
+          {steps.map(([label, ok], i) => (
+            <span key={label} className={`flex items-center gap-1.5 ${ok ? "" : "d3"}`}>
+              {i > 0 && <span className="d3 mr-2">——</span>}
+              <span className={`st ${ok ? "ok" : "none"}`} />
+              {label}
+            </span>
+          ))}
+        </div>
+      </div>
+      <table className="tbl">
+        <colgroup>
+          <col style={{ width: 40 }} />
+          <col style={{ width: 70 }} />
+          <col style={{ width: "22%" }} />
+          <col />
+          <col style={{ width: 56 }} />
+          <col style={{ width: 64 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th />
+            <th>Type</th>
+            <th>Name</th>
+            <th>Value</th>
+            <th>Prio</th>
+            <th className="rt">Copy</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.records.map((r, i) => (
+            <tr key={`${r.record}-${r.name}-${r.type}-${i}`}>
+              <td>
+                <Status s={r.status} />
+              </td>
+              <td className="mono">{r.type}</td>
+              <td className="mono wrap" title={r.record}>
+                {r.name}
+              </td>
+              <td className="mono d2 wrap">{r.value}</td>
+              <td className="mono">{r.priority ?? ""}</td>
+              <td className="rt">
+                <button className="k" onClick={() => copy(i)} aria-label={`Copy ${r.type} ${r.name}`} style={{ cursor: "pointer" }}>
+                  {i < 9 ? i + 1 : "⧉"}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mx-7 my-5 flex items-center gap-2.5 rounded-[10px] border border-edge bg-raised px-3.5 py-3">
+        <span className={`st ${d.status === "verified" ? "ok" : d.status === "failed" ? "bad" : "wait"}`} />
+        <span className="flex-1 text-[12.5px]">
+          {d.status === "verified"
+            ? "Everything checks out."
+            : d.status === "failed"
+              ? "Resend couldn't find these records. Check names and values at your registrar (some add the domain to the name for you), then check again."
+              : "DNS changes can take a few minutes to an hour. EchoMail watches and updates live."}
+          <span className="mono d3"> · checked {ago(d.checkedAt, now)}</span>
+        </span>
+        <Button className="s" keys={["V"]} busy={busy} onClick={() => void check()}>
+          Check now
+        </Button>
+      </div>
+      <div className="mx-7 mb-3 mt-6 d3">Addresses</div>
+      {d.addresses.length > 0 && (
+        <div className="mx-7 mb-5 flex flex-col">
+          {d.addresses.map((a) => (
+            <div key={a.id} className="flex h-10 items-center gap-3 border-b border-line">
+              <span className="g person x" />
+              <span className="mono">{a.address}</span>
+              <span className="d3">{a.displayName}</span>
+              <span className="flex-1" />
+              <Button
+                variant="ghost"
+                className="s"
+                onClick={() =>
+                  void attempt(async () => {
+                    await remove({ sessionToken: token, addressId: a.id });
+                    say(`${a.address} removed. Its mail stays in All Inboxes.`);
+                  })
+                }
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <NewAddress d={d} />
+    </div>
+  );
+}
+
+export function Domains() {
+  const { token, say } = useMail();
+  const domains = useQuery(api.domains.list, { sessionToken: token });
+  const refresh = useAction(api.domainActions.refresh);
+  const [selected, setSelected] = useState<Id<"domains"> | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  // Pull from Resend when the screen opens (domains added in Resend's dashboard show up too).
+  useEffect(() => {
+    let alive = true;
+    setSyncing(true);
+    void refresh({ sessionToken: token }).then((r) => {
+      if (!alive) return;
+      setSyncing(false);
+      if (!r.ok) say(r.error);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [refresh, say, token]);
+
+  useEffect(() => {
+    if (domains && domains.length && !domains.some((d) => d.id === selected)) setSelected(domains[0].id);
+    if (domains && domains.length === 0 && !syncing) setAdding(true);
+  }, [domains, selected, syncing]);
+
+  useKeys({ n: () => setAdding(true), Escape: () => setAdding(false) }, { enabled: true });
+
+  const current = domains?.find((d) => d.id === selected);
+  return (
+    <div className="panes">
+      <div className="pane list" style={{ width: 300 }}>
+        <div className="ph">
+          <span className="pt">Domains</span>
+          {syncing && <span className="spinner d3" aria-label="Syncing with Resend" />}
+          <span className="flex-1" />
+          <Button className="s" keys={["N"]} onClick={() => setAdding(true)}>
+            Add
+          </Button>
+        </div>
+        <div className="scroll">
+          {(domains ?? []).map((d) => (
+            <button key={d.id} className={`dm ${d.id === selected && !adding ? "on" : ""}`} onClick={() => (setSelected(d.id), setAdding(false))}>
+              <Status s={d.status} />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-semibold">{d.name}</span>
+                <span className="mono d3">{describe(d)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="pane">
+        {adding ? (
+          <AddDomain onDone={(id) => (setSelected(id), setAdding(false), say("Domain added. Copy the records into your DNS."))} onCancel={() => setAdding(false)} />
+        ) : current ? (
+          <DomainDetail d={current} />
+        ) : (
+          <div className="empty d3">{syncing ? "Reading your domains from Resend…" : "No domains yet."}</div>
+        )}
+      </div>
+    </div>
+  );
+}
