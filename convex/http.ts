@@ -53,6 +53,15 @@ http.route({
   }),
 });
 
+const htmlPage = (title: string, text: string) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0b0b0c;color:#ededef;font:15px system-ui"><div style="text-align:center;padding:24px"><div style="font-size:20px;font-weight:600;margin-bottom:6px">${title}</div><div style="color:#a0a0a8">${text}</div></div>`;
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const htmlResponse = (ok: boolean, title: string, text: string) =>
+  new Response(htmlPage(title, text), {
+    status: ok ? 200 : 400,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
+  });
+
 /** Link from the confirmation email: marks an outside mailbox as allowed for alias forwarding. */
 http.route({
   path: "/destinations/verify",
@@ -60,13 +69,22 @@ http.route({
   handler: httpAction(async (ctx, req) => {
     const token = new URL(req.url).searchParams.get("token") ?? "";
     const email = token ? await ctx.runMutation(internal.aliases.verifyDestination, { tokenHash: await sha256Hex(token) }) : null;
-    const page = (title: string, text: string) =>
-      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0b0b0c;color:#ededef;font:15px system-ui"><div style="text-align:center;padding:24px"><div style="font-size:20px;font-weight:600;margin-bottom:6px">${title}</div><div style="color:#a0a0a8">${text}</div></div>`;
-    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-    return new Response(email ? page("Mailbox confirmed", `Aliases can now forward to ${esc(email)}. You can close this tab.`) : page("This link doesn't work", "It was already used or has expired. Add the mailbox again in EchoMail."), {
-      status: email ? 200 : 400,
-      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
-    });
+    return email
+      ? htmlResponse(true, "Mailbox confirmed", `Aliases can now forward to ${escHtml(email)}. You can close this tab.`)
+      : htmlResponse(false, "This link doesn't work", "It was already used or has expired. Add the mailbox again in EchoMail.");
+  }),
+});
+
+/** One-click disable link included in emails forwarded to outside mailboxes. */
+http.route({
+  path: "/aliases/disable",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const token = new URL(req.url).searchParams.get("token") ?? "";
+    const address = token ? await ctx.runMutation(internal.aliases.disableByToken, { token }) : null;
+    return address
+      ? htmlResponse(true, "Alias turned off", `${escHtml(address)} is now off. New mail to it will be blocked until you turn it back on in EchoMail.`)
+      : htmlResponse(false, "This link doesn't work", "The alias was deleted or the link is invalid.");
   }),
 });
 

@@ -95,8 +95,11 @@ export function DeliveryPicker({ value, onChange, keys = true }: { value: Delive
 export function NewAliasSheet({ onClose, onCreated }: { onClose: () => void; onCreated?: (id: Id<"aliases">) => void }) {
   const { token, say } = useMail();
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const aliasData = useQuery(api.aliases.list, { sessionToken: token });
+  const domains = aliasData?.domains ?? [];
+  const [domainId, setDomainId] = useState<Id<"domains"> | undefined>(undefined);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 31));
-  const suggestion = useQuery(api.aliases.suggestName, { sessionToken: token, seed });
+  const suggestion = useQuery(api.aliases.suggestName, { sessionToken: token, domainId, seed });
   const create = useMutation(api.aliases.create);
   const [custom, setCustom] = useState<string | null>(null);
   const [label, setLabel] = useState("");
@@ -172,6 +175,18 @@ export function NewAliasSheet({ onClose, onCreated }: { onClose: () => void; onC
             New name
           </Button>
         </div>
+        {domains.length > 1 && (
+          <div>
+            <span className="label">Domain</span>
+            <div className="seg w-fit">
+              {domains.map((d) => (
+                <button key={d.id} type="button" aria-selected={(domainId ?? suggestion?.domainId) === d.id} onClick={() => setDomainId(d.id)}>
+                  {d.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div>
           <span className="label">What is it for</span>
           <div className="inp">
@@ -202,7 +217,7 @@ function deliversTo(a: Alias): string {
   return parts.join(" + ") || "nowhere";
 }
 
-function AliasDetail({ a, onDelete }: { a: Alias; onDelete: () => void }) {
+function AliasDetail({ a, onDelete, onViewMail }: { a: Alias; onDelete: () => void; onViewMail: () => void }) {
   const { token, attempt, say } = useMail();
   const update = useMutation(api.aliases.update);
   const remove = useMutation(api.aliases.remove);
@@ -265,6 +280,9 @@ function AliasDetail({ a, onDelete }: { a: Alias; onDelete: () => void }) {
           </div>
         )}
         <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+          <Button className="s" keys={["↵"]} onClick={onViewMail}>
+            View mail
+          </Button>
           <Button className="s" keys={["X"]} onClick={() => void save({ on: !a.on }).then(() => say(a.on ? `Turned off ${a.local}. Its mail is blocked until you turn it on` : `Turned on ${a.local}`))}>
             {a.on ? "Turn off" : "Turn on"}
           </Button>
@@ -307,6 +325,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
   const data = useQuery(api.aliases.list, { sessionToken: token });
   const update = useMutation(api.aliases.update);
   const trust = useMutation(api.aliases.trustLeak);
+  const blockLeak = useMutation(api.aliases.blockLeak);
   const [cursor, setCursor] = useState(0);
   const [q, setQ] = useState("");
   const aliases = useMemo(
@@ -357,6 +376,9 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
             </span>
             <Button className="s" onClick={() => void attempt(() => update({ sessionToken: token, id: leaky.id, on: false })).then(() => say(`Turned off ${leaky.local}`))}>
               Turn off
+            </Button>
+            <Button className="s ghost" onClick={() => void attempt(() => blockLeak({ sessionToken: token, id: leaky.id })).then(() => say(`Blocked ${plural(leaky.leak?.senders.length ?? 0, "sender")}`))}>
+              {leaky.leak.senders.length === 1 ? "Block sender" : "Block senders"}
             </Button>
             <Button className="s ghost" onClick={() => void attempt(() => trust({ sessionToken: token, id: leaky.id }))}>
               It's fine
@@ -418,7 +440,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
         </div>
       </div>
       <div className="pane flex-none border-l border-line" style={{ width: 360 }} data-delivery>
-        {cur ? <AliasDetail key={cur.id} a={cur} onDelete={() => setCursor(0)} /> : <div className="empty d3">Pick an alias.</div>}
+        {cur ? <AliasDetail key={cur.id} a={cur} onDelete={() => setCursor(0)} onViewMail={() => onSearch(`alias:${cur.address} in:all`)} /> : <div className="empty d3">Pick an alias.</div>}
       </div>
     </div>
   );

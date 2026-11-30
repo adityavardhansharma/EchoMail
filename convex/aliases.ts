@@ -6,9 +6,11 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
+import { randomToken } from "./lib/crypto";
 import { addressesUnlocked, canReceive, canSend } from "./lib/domainState";
 import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, reverseLocal, REVERSE_PREFIX } from "./lib/aliases";
 import { domainOf, parseAddress } from "./lib/mail";
+import { setListEntry } from "./people";
 
 const MAX_ALIASES = 2000;
 
@@ -251,6 +253,19 @@ export const trustLeak = mutation({
   },
 });
 
+/** Block the unexpected senders from a leak warning without disabling the alias. */
+export const blockLeak = mutation({
+  args: { sessionToken: v.string(), id: v.id("aliases") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const al = await owned(ctx, userId, a.id);
+    for (const sender of al.leak?.senders ?? []) {
+      await setListEntry(ctx, userId, sender, "block");
+    }
+    await ctx.db.patch(al._id, { leak: undefined });
+  },
+});
+
 // ---------- outside mailboxes ----------
 
 export const destinations = query({
@@ -421,17 +436,22 @@ export const recordCount = internalMutation({
   },
 });
 
-/** The reverse alias for (alias, outside sender), made on first use. */
+/** The reverse alias for (alias, outside sender), made on first use, plus the alias's one-click disable token. */
 export const reverseFor = internalMutation({
   args: { aliasId: v.id("aliases"), contact: v.string(), contactName: v.optional(v.string()), messageId: v.optional(v.string()) },
   handler: async (ctx, a) => {
     const al = await ctx.db.get(a.aliasId);
     if (!al) throw new Error("No alias.");
+    let disableToken = al.disableToken;
+    if (!disableToken) {
+      disableToken = randomToken();
+      await ctx.db.patch(al._id, { disableToken });
+    }
     const contact = a.contact.toLowerCase();
     const existing = await ctx.db.query("reverseAliases").withIndex("by_alias_contact", (i) => i.eq("aliasId", al._id).eq("contact", contact)).first();
     if (existing) {
       await ctx.db.patch(existing._id, { lastMessageId: a.messageId ?? existing.lastMessageId, contactName: a.contactName ?? existing.contactName });
-      return existing.address;
+      return { address: existing.address, disableToken };
     }
     const domain = al.address.split("@")[1];
     let x = (Date.now() ^ contact.length * 2246822519) >>> 0;
@@ -440,9 +460,19 @@ export const reverseFor = internalMutation({
       const address = `${reverseLocal(rand)}@${domain}`;
       if (await addressTaken(ctx, address)) continue;
       await ctx.db.insert("reverseAliases", { userId: al.userId, aliasId: al._id, address, contact, contactName: a.contactName, lastMessageId: a.messageId, createdAt: Date.now() });
-      return address;
+      return { address, disableToken };
     }
     throw new Error("Couldn't make a reverse alias.");
+  },
+});
+
+export const disableByToken = internalMutation({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    const al = await ctx.db.query("aliases").withIndex("by_disable_token", (i) => i.eq("disableToken", token)).first();
+    if (!al || al.status === "deleted") return null;
+    await ctx.db.patch(al._id, { status: "off" });
+    return al.address;
   },
 });
 
