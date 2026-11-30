@@ -1,0 +1,12 @@
+<!-- @dsCard group="Navigation" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage' }, h(E.Steps, { current: 2, steps: ['Add domain', 'Add DNS records', 'Verify', 'Ready'] })));
+</script>
+</body>
+</html>

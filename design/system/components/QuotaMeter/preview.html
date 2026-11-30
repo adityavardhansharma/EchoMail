@@ -1,0 +1,12 @@
+<!-- @dsCard group="Feedback" height=120 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage', style: { background: 'var(--canvas)' } }, h('div', { style: { width: 228 } }, h(E.QuotaMeter, { used: 64 })), h('div', { style: { width: 228 } }, h(E.QuotaMeter, { used: 92 }))));
+</script>
+</body>
+</html>

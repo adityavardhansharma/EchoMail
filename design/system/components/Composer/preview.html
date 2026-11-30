@@ -1,0 +1,12 @@
+<!-- @dsCard group="Mail" height=560 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { style: { padding: 20, paddingTop: 230 } }, h(E.Composer, { to: ['Maya Chen'], subject: 'Re: Q1 launch plan', body: ['Hi Maya,', 'Thursday at 15:00 works.'], sendMenuOpen: true })));
+</script>
+</body>
+</html>

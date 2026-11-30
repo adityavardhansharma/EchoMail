@@ -1,0 +1,12 @@
+<!-- @dsCard group="Forms" height=130 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-col' }, h(E.RadioGroup, { name: 'r', defaultValue: 'right', options: [{ value: 'right', label: 'Right of the list' }, { value: 'below', label: 'Below the list' }, { value: 'off', label: 'Off', description: 'Messages open in the full window.' }] })));
+</script>
+</body>
+</html>

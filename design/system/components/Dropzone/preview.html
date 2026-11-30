@@ -1,0 +1,12 @@
+<!-- @dsCard group="Data" height=240 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { style: { padding: 20, maxWidth: 620 } }, h(E.Dropzone, { title: 'Drop .mbox or .eml files', text: 'Large archives are read on this computer and uploaded in batches.', action: h(E.Button, { icon: 'upload' }, 'Choose files') })));
+</script>
+</body>
+</html>

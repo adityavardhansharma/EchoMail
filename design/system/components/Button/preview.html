@@ -1,0 +1,14 @@
+<!-- @dsCard group="Actions" height=150 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-col' },
+    h('div', { className: 'em-row-flex' }, h(E.Button, { variant: 'primary', icon: 'compose', kbd: 'C' }, 'Compose'), h(E.Button, { icon: 'replyAll' }, 'Reply all'), h(E.Button, { variant: 'ghost', icon: 'clock' }, 'Snooze'), h(E.Button, { variant: 'soft' }, 'Create account'), h(E.Button, { variant: 'danger', icon: 'trash' }, 'Delete forever')),
+    h('div', { className: 'em-row-flex' }, h(E.Button, { variant: 'primary', size: 'sm' }, 'Small'), h(E.Button, { variant: 'primary' }, 'Medium'), h(E.Button, { variant: 'primary', size: 'lg' }, 'Large'), h(E.Button, { variant: 'primary', loading: true }, 'Sending'), h(E.Button, { disabled: true }, 'Disabled'))));
+</script>
+</body>
+</html>

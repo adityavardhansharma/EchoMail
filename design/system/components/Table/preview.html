@@ -1,0 +1,12 @@
+<!-- @dsCard group="Data" height=230 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { style: { padding: 20 } }, h(E.Card, { flush: true }, h(E.Table, { columns: [{ key: 'n', label: 'Contact' }, { key: 's', label: 'Status', render: function (r) { return h(E.Badge, { tone: r.s === 'Subscribed' ? 'success' : 'neutral', dot: true }, r.s); } }, { key: 'd', label: 'Added', muted: true }, { key: 'o', label: 'Opens', align: 'right', num: true }], rows: [{ n: 'Ines Duarte', s: 'Subscribed', d: 'Nov 28', o: 14 }, { n: 'Hana Sato', s: 'Unsubscribed', d: 'Nov 20', o: 2 }, { n: 'Zoe Martin', s: 'Subscribed', d: 'Nov 15', o: 31 }] }))));
+</script>
+</body>
+</html>

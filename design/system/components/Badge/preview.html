@@ -1,0 +1,14 @@
+<!-- @dsCard group="Elements" height=110 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-col' },
+    h('div', { className: 'em-row-flex' }, h(E.Badge, { tone: 'accent', dot: true }, 'People'), h(E.Badge, { tone: 'newsletter', icon: 'newspaper' }, 'Newsletter'), h(E.Badge, { tone: 'receipt', icon: 'receipt' }, 'Receipt'), h(E.Badge, null, 'Update'), h(E.Badge, { tone: 'alias', icon: 'mask' }, 'via alias'), h(E.Badge, { tone: 'outline' }, 'me@halcyon.dev')),
+    h('div', { className: 'em-row-flex' }, h(E.Badge, { tone: 'success', icon: 'check' }, 'Verified'), h(E.Badge, { tone: 'warning', icon: 'clock' }, 'Under verification'), h(E.Badge, { tone: 'danger', dot: true }, 'Failed'), h(E.Badge, { icon: 'paperclip' }, '2'), h('span', { className: 'em-count' }, '12'))));
+</script>
+</body>
+</html>

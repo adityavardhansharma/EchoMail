@@ -1,0 +1,65 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EchoMail</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--window); color:var(--ink); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; width:960px; height:288px; overflow:hidden; }
+  .art { position:absolute; top:0; left:480px; width:480px; height:288px; overflow:hidden; }
+  .sheet { fill:var(--sheet); stroke:var(--line); }
+  .raised { fill:var(--raised); stroke:var(--edge); }
+  .lift { fill:var(--lift); }
+  .ink { fill:var(--ink); }
+  .faint { fill:var(--ink-faint); }
+  .key { fill:var(--key); stroke:var(--edge); }
+  .dash { fill:none; stroke:var(--edge); stroke-dasharray:4 4; }
+  .ring { fill:none; stroke:var(--edge); stroke-width:1.5; }
+  .words { position:absolute; left:var(--space-8); bottom:var(--space-8); max-width:440px; }
+  .name { margin:0; font-size:96px; line-height:.92; font-weight:600; letter-spacing:-.04em; color:var(--ink); }
+  .tag { margin:var(--space-3) 0 0 4px; font-size:14px; line-height:20px; color:var(--ink-soft); }
+</style>
+</head>
+<body>
+<div class="cover">
+  <div class="art" aria-hidden="true">
+    <svg viewBox="0 0 480 288" width="480" height="288">
+      <!--
+        blocks      sheet 288×240 bleeding off the right (the rounded content sheet) · raised 160×112 card · lift 256×36 selected row · window ground around them — greys only, ≈45% of 960×288
+        arrangement one large sheet with a lifted row and a keycap stack on its left edge, a raised option card overlapping, bottoms on one line space-6 above the edge
+        pattern     the identity's own marks: shapes in ink (circle, diamond, square, triangle) as row markers, three keycaps, one dashed waiting outline, two echo rings behind
+        scales      corners radius-lg on sheet and card, radius-row on rows, radius-key on keys; gaps space-4; row pitch 36 (row height)
+      -->
+      <circle class="ring" cx="300" cy="40" r="120"/>
+      <circle class="ring" cx="300" cy="40" r="180"/>
+      <rect class="sheet" x="136" y="24" width="400" height="240" rx="12"/>
+      <rect class="lift" x="152" y="76" width="320" height="36" rx="9"/>
+      <rect class="ink" x="154" y="86" width="3" height="16" rx="1.5"/>
+      <circle class="ink" cx="172" cy="94" r="4"/>
+      <rect class="ink" x="184" y="90" width="90" height="8" rx="4"/>
+      <rect x="164" y="122" width="8" height="8" class="ink" transform="rotate(45 168 126)"/>
+      <rect class="faint" x="184" y="122" width="130" height="8" rx="4"/>
+      <rect class="ink" x="164" y="154" width="8" height="8" rx="1.5"/>
+      <rect class="faint" x="184" y="154" width="70" height="8" rx="4"/>
+      <polygon class="ink" points="168,186 172.5,194 163.5,194"/>
+      <rect class="faint" x="184" y="186" width="110" height="8" rx="4"/>
+      <rect class="dash" x="152" y="212" width="160" height="32" rx="9"/>
+      <rect class="key" x="16" y="136" width="44" height="40" rx="8"/>
+      <rect class="key" x="68" y="136" width="44" height="40" rx="8"/>
+      <rect class="key" x="16" y="184" width="96" height="40" rx="8"/>
+      <rect class="ink" x="16" y="232" width="96" height="32" rx="8"/>
+      <rect class="raised" x="328" y="152" width="160" height="112" rx="12"/>
+      <circle class="ink" cx="352" cy="180" r="6"/>
+      <rect class="faint" x="368" y="176" width="90" height="8" rx="4"/>
+      <rect class="lift" x="344" y="204" width="128" height="40" rx="9"/>
+    </svg>
+  </div>
+  <div class="words">
+    <h1 class="name">EchoMail</h1>
+    <p class="tag">Quiet greys, soft keys, every action one keystroke away.</p>
+  </div>
+</div>
+</body>
+</html>

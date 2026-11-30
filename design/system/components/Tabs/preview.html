@@ -1,0 +1,12 @@
+<!-- @dsCard group="Navigation" height=110 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-surface' }, h(E.Tabs, { defaultValue: 'primary', items: [{ value: 'primary', label: 'Primary', icon: 'inbox', count: 3 }, { value: 'updates', label: 'Updates', icon: 'bell', count: 2 }, { value: 'news', label: 'Newsletters', icon: 'newspaper', count: 12, tone: 'newsletter' }, { value: 'rec', label: 'Receipts', icon: 'receipt', count: 4, tone: 'receipt' }] })));
+</script>
+</body>
+</html>

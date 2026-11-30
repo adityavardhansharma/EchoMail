@@ -1,0 +1,12 @@
+<!-- @dsCard group="Mail" height=330 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-surface', style: { width: 420 } }, h('div', { className: 'em-list' }, h(E.MailRow, Object.assign({}, E.sample.mail[0], { selected: true })), h(E.MailRow, Object.assign({}, E.sample.mail[2], { focused: true, showActions: true })), h(E.MailRow, E.sample.mail[3]), h(E.MailRow, Object.assign({}, E.sample.mail[5], { layout: 'line' })))));
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<!-- @dsCard group="Navigation" height=90 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-surface' }, h(E.Pills, { defaultValue: 'important', items: [{ value: 'important', label: 'Important', count: 4 }, { value: 'other', label: 'Other', count: 14 }, { value: 'team', label: 'Team', count: 3 }, { value: 'shop', label: 'Shopping aliases', count: 6 }] })));
+</script>
+</body>
+</html>

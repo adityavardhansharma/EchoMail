@@ -1,0 +1,12 @@
+<!-- @dsCard group="Screens" width=1280 height=800 page subtitle="Streams view: Inbox, Feed and Records kept apart; Feed shows newsletters as readable cards." -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root" style="position:relative;width:1280px;height:800px;overflow:hidden"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(E.screens.Streams));
+</script>
+</body>
+</html>

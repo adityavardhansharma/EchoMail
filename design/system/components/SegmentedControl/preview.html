@@ -1,0 +1,12 @@
+<!-- @dsCard group="Forms" height=90 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage' }, h(E.SegmentedControl, { defaultValue: 'system', options: [{ value: 'light', label: 'Light', icon: 'sun' }, { value: 'dark', label: 'Dark', icon: 'moon' }, { value: 'system', label: 'System', icon: 'monitor' }] }), h(E.SegmentedControl, { defaultValue: 'open', options: [{ value: 'open', label: 'Open' }, { value: 'pending', label: 'Pending' }, { value: 'done', label: 'Done' }] })));
+</script>
+</body>
+</html>

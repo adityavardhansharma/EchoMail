@@ -1,0 +1,12 @@
+<!-- @dsCard group="Mail" height=140 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>EchoMail preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var E = window.EchoMail, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'em-stage-surface', style: { width: 440, padding: 6 } }, h(E.SectionHeader, { label: 'People', icon: 'users', tone: 'accent', count: 3 }), h(E.SectionHeader, { label: 'Notifications', icon: 'bell', count: 2, collapsed: true, summary: 'Orbit CI, Tidewater Bank' }), h(E.SectionHeader, { label: 'Newsletters', icon: 'newspaper', tone: 'newsletter', count: 5, action: 'Archive all' })));
+</script>
+</body>
+</html>
