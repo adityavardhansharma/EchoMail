@@ -1,0 +1,93 @@
+// Contacts (built from correspondence) and per-sender allow / block lists.
+import { v } from "convex/values";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { kind as kindV } from "./schema";
+import { fail, maybeUser, requireUser } from "./lib/auth";
+import { domainOf, type Addr } from "./lib/mail";
+
+export async function touchContacts(ctx: MutationCtx, userId: Id<"users">, people: Addr[], dir: "sent" | "received", at: number, mine: Set<string>) {
+  const seen = new Set<string>();
+  for (const p of people) {
+    const address = p.address.toLowerCase();
+    if (mine.has(address) || seen.has(address)) continue;
+    seen.add(address);
+    const c = await ctx.db.query("contacts").withIndex("by_user", (q) => q.eq("userId", userId).eq("address", address)).unique();
+    if (c) await ctx.db.patch(c._id, { [dir]: c[dir] + 1, lastAt: Math.max(c.lastAt, at), ...(p.name && !c.name ? { name: p.name } : {}) });
+    else await ctx.db.insert("contacts", { userId, address, name: p.name, sent: dir === "sent" ? 1 : 0, received: dir === "received" ? 1 : 0, lastAt: at, createdAt: at });
+  }
+}
+
+/** Allow / block entries for an address and its domain, exact address first. */
+export async function listEntries(ctx: QueryCtx, userId: Id<"users">, address: string): Promise<Doc<"senderLists">[]> {
+  const out: Doc<"senderLists">[] = [];
+  for (const sender of [address.toLowerCase(), `@${domainOf(address)}`]) {
+    const e = await ctx.db.query("senderLists").withIndex("by_user", (q) => q.eq("userId", userId).eq("sender", sender)).unique();
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+export async function setListEntry(ctx: MutationCtx, userId: Id<"users">, sender: string, list: "allow" | "block", kind?: Doc<"senderLists">["kind"]) {
+  const s = sender.trim().toLowerCase();
+  const e = await ctx.db.query("senderLists").withIndex("by_user", (q) => q.eq("userId", userId).eq("sender", s)).unique();
+  if (e) await ctx.db.patch(e._id, { list, at: Date.now(), ...(kind ? { kind } : {}) });
+  else await ctx.db.insert("senderLists", { userId, sender: s, list, kind, at: Date.now() });
+}
+
+/** Ranked autocomplete: people you write to most, then recent. */
+export const suggest = query({
+  args: { sessionToken: v.string(), q: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    const q = a.q.trim().toLowerCase();
+    if (!userId || !q) return [];
+    const recent = await ctx.db.query("contacts").withIndex("by_user_last", (i) => i.eq("userId", userId)).order("desc").take(2000);
+    const scored = recent
+      .filter((c) => c.address.includes(q) || (c.name ?? "").toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || (c.name ?? "").toLowerCase().startsWith(q))
+      .map((c) => ({ c, score: c.sent * 3 + c.received + (c.address.startsWith(q) ? 5 : 0) + Math.max(0, 5 - (Date.now() - c.lastAt) / (30 * 86_400_000)) }))
+      .sort((x, y) => y.score - x.score)
+      .slice(0, 8);
+    return scored.map(({ c }) => ({ address: c.address, name: c.name ?? null, sent: c.sent, received: c.received }));
+  },
+});
+
+export const lists = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return [];
+    const all = await ctx.db.query("senderLists").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
+    return all.map((e) => ({ id: e._id, sender: e.sender, list: e.list, kind: e.kind ?? null, at: e.at }));
+  },
+});
+
+export const removeListEntry = mutation({
+  args: { sessionToken: v.string(), id: v.id("senderLists") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const e = await ctx.db.get(a.id);
+    if (!e || e.userId !== userId) fail("That entry is gone.");
+    await ctx.db.delete(e._id);
+  },
+});
+
+export const imageAllowList = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return [];
+    return (await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).map((x) => ({ id: x._id, sender: x.sender }));
+  },
+});
+
+export const removeImageAllow = mutation({
+  args: { sessionToken: v.string(), id: v.id("imageAllow") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const e = await ctx.db.get(a.id);
+    if (e && e.userId === userId) await ctx.db.delete(e._id);
+  },
+});
+
+export const kindArg = kindV;
