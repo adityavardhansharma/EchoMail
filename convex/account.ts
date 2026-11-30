@@ -1,0 +1,287 @@
+"use node";
+// Public account actions. Each returns { ok: true, ... } or { ok: false, error } with a sentence the app can show as-is.
+import { v } from "convex/values";
+import { action, type ActionCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { encryptJson, decryptJson, newRecoveryCode, normalizeRecoveryCode, randomToken, sha256Hex } from "./lib/crypto";
+import { burnTime, hashSecret, passwordProblem, verifySecret } from "./lib/password";
+import { createWebhook, echoRouteIds, exchangeCode, explainResendError, listWebhooks, webhookUrl } from "./lib/resend";
+import { bearerOf, oauthClientId, type StoredCredentials } from "./lib/resendAuth";
+
+const grant = v.union(
+  v.object({ kind: v.literal("oauth"), code: v.string(), codeVerifier: v.string(), redirectUri: v.string() }),
+  v.object({ kind: v.literal("apiKey"), apiKey: v.string() }),
+);
+type Grant = typeof grant.type;
+
+type Fail = { ok: false; error: string };
+const fail = (error: string): Fail => ({ ok: false, error });
+
+const RECOVERY_CODE_COUNT = 8;
+
+function normalizeUsername(u: string): string {
+  return u.trim().toLowerCase();
+}
+function usernameProblem(u: string): string | null {
+  if (u.length < 3 || u.length > 32) return "Use 3 to 32 characters.";
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(u)) return "Use letters, numbers, dots, dashes or underscores, starting with a letter or number.";
+  return null;
+}
+
+function minutes(ms: number): string {
+  const m = Math.ceil(ms / 60_000);
+  return m === 1 ? "1 minute" : `${m} minutes`;
+}
+
+/** Turns what the app sent (OAuth code or API key) into stored credentials, and proves they work. */
+async function credentialsFromGrant(g: Grant): Promise<{ creds: StoredCredentials; bearer: string; hooks: Awaited<ReturnType<typeof listWebhooks>> }> {
+  let creds: StoredCredentials;
+  if (g.kind === "oauth") {
+    const t = await exchangeCode({ clientId: oauthClientId(), code: g.code, codeVerifier: g.codeVerifier, redirectUri: g.redirectUri });
+    creds = { kind: "oauth", ...t };
+  } else {
+    const apiKey = g.apiKey.trim();
+    if (!apiKey.startsWith("re_")) throw new Error("Resend API keys start with re_. Check the key and paste it again.");
+    creds = { kind: "apiKey", apiKey };
+  }
+  const bearer = bearerOf(creds);
+  // Listing webhooks needs full access, so this also rejects send-only keys.
+  const hooks = await listWebhooks(bearer);
+  return { creds, bearer, hooks };
+}
+
+async function newSession(ctx: ActionCtx, userId: Id<"users">, device: string): Promise<string> {
+  const token = randomToken();
+  await ctx.runMutation(internal.sessions.insertSession, { userId, tokenHash: await sha256Hex(token), device });
+  return token;
+}
+
+async function newRecoveryCodes(): Promise<{ codes: string[]; hashes: string[] }> {
+  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, newRecoveryCode);
+  const hashes = await Promise.all(codes.map((c) => hashSecret(c)));
+  return { codes, hashes };
+}
+
+async function lockMessage(ctx: ActionCtx, key: string): Promise<Fail | null> {
+  const ms = await ctx.runQuery(internal.users.lockedFor, { key });
+  return ms > 0 ? fail(`Too many tries. Try again in ${minutes(ms)}.`) : null;
+}
+
+/** Signup step 1: connect Resend. Returns a short-lived claim token for step 2. */
+export const connectResend = action({
+  args: { grant },
+  handler: async (ctx, { grant: g }): Promise<{ ok: true; claimToken: string; kind: "oauth" | "apiKey" } | Fail> => {
+    let result;
+    try {
+      result = await credentialsFromGrant(g);
+    } catch (e) {
+      return fail(explainResendError(e));
+    }
+    const linkedAs = await ctx.runQuery(internal.users.linkedUsernameForRoutes, { routeIds: echoRouteIds(result.hooks) });
+    if (linkedAs) return fail(`This Resend account is already linked to EchoMail as “${linkedAs}”. Sign in instead.`);
+    const claimToken = randomToken();
+    await ctx.runMutation(internal.users.putPending, {
+      claimHash: await sha256Hex(claimToken),
+      kind: result.creds.kind,
+      credentials: await encryptJson(result.creds),
+      scope: result.creds.kind === "oauth" ? result.creds.scope : undefined,
+    });
+    return { ok: true, claimToken, kind: result.creds.kind };
+  },
+});
+
+/** Signup step 2: username + password. Registers the webhook, issues recovery codes and a session. */
+export const createAccount = action({
+  args: { claimToken: v.string(), username: v.string(), password: v.string(), device: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string; recoveryCodes: string[] } | Fail> => {
+    const username = normalizeUsername(a.username);
+    const uProblem = usernameProblem(username);
+    if (uProblem) return fail(uProblem);
+    const pProblem = passwordProblem(a.password);
+    if (pProblem) return fail(pProblem);
+    if (await ctx.runQuery(internal.users.byUsername, { username })) return fail("That username is taken. Try another.");
+
+    const pending = await ctx.runMutation(internal.users.takePending, { claimHash: await sha256Hex(a.claimToken) });
+    if (!pending) return fail("Your Resend connection timed out. Connect Resend again.");
+    const creds = await decryptJson<StoredCredentials>(pending.credentials);
+
+    const routeId = randomToken(18);
+    let hook;
+    try {
+      hook = await createWebhook(bearerOf(creds), webhookUrl(routeId));
+    } catch (e) {
+      return fail(`Could not set up mail delivery in Resend. ${explainResendError(e)}`);
+    }
+
+    const [passwordHash, recovery] = await Promise.all([hashSecret(a.password), newRecoveryCodes()]);
+    const created = await ctx.runMutation(internal.users.createUser, {
+      username,
+      passwordHash,
+      recoveryHashes: recovery.hashes,
+      connection: {
+        kind: creds.kind,
+        credentials: pending.credentials,
+        scope: pending.scope,
+        webhookId: hook.id,
+        routeId,
+        webhookSecret: await encryptJson(hook.signingSecret),
+      },
+    });
+    if (!created.ok) {
+      await ctx.runMutation(internal.users.putPending, { claimHash: await sha256Hex(a.claimToken), kind: pending.kind, credentials: pending.credentials, scope: pending.scope });
+      return fail("That username was just taken. Try another.");
+    }
+    return { ok: true, sessionToken: await newSession(ctx, created.userId, a.device), recoveryCodes: recovery.codes };
+  },
+});
+
+export const signIn = action({
+  args: { username: v.string(), password: v.string(), device: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+    const username = normalizeUsername(a.username);
+    const key = `signin:${username}`;
+    const locked = await lockMessage(ctx, key);
+    if (locked) return locked;
+    const user = await ctx.runQuery(internal.users.byUsername, { username });
+    const good = user ? await verifySecret(a.password, user.passwordHash) : (await burnTime(a.password), false);
+    const lockMs = await ctx.runMutation(internal.users.recordAttempt, { key, ok: good });
+    if (!good || !user) {
+      return fail(lockMs > 0 ? `Username or password is wrong. Too many tries, so wait ${minutes(lockMs)}.` : "Username or password is wrong.");
+    }
+    return { ok: true, sessionToken: await newSession(ctx, user._id, a.device) };
+  },
+});
+
+export const resetWithRecoveryCode = action({
+  args: { username: v.string(), code: v.string(), newPassword: v.string(), device: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string; codesLeft: number } | Fail> => {
+    const username = normalizeUsername(a.username);
+    const pProblem = passwordProblem(a.newPassword);
+    if (pProblem) return fail(pProblem);
+    const key = `reset:${username}`;
+    const locked = await lockMessage(ctx, key);
+    if (locked) return locked;
+
+    const user = await ctx.runQuery(internal.users.byUsername, { username });
+    const code = normalizeRecoveryCode(a.code);
+    let matched: Id<"recoveryCodes"> | null = null;
+    let left = 0;
+    if (user) {
+      const unused = await ctx.runQuery(internal.users.unusedRecoveryCodes, { userId: user._id });
+      left = unused.length;
+      for (const c of unused) {
+        if (await verifySecret(code, c.codeHash)) {
+          matched = c.id;
+          break;
+        }
+      }
+    } else {
+      await burnTime(code);
+    }
+    const ok = !!matched && (await ctx.runMutation(internal.users.useRecoveryCode, { id: matched }));
+    await ctx.runMutation(internal.users.recordAttempt, { key, ok });
+    if (!ok || !user) return fail("That code doesn't match this username, or it was already used.");
+
+    await ctx.runMutation(internal.users.setPassword, { userId: user._id, passwordHash: await hashSecret(a.newPassword) });
+    return { ok: true, sessionToken: await newSession(ctx, user._id, a.device), codesLeft: left - 1 };
+  },
+});
+
+/** Forgot password: prove you control the same Resend account by finding our webhook in it. */
+export const resetWithResend = action({
+  args: { username: v.string(), grant, newPassword: v.string(), device: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+    const username = normalizeUsername(a.username);
+    const pProblem = passwordProblem(a.newPassword);
+    if (pProblem) return fail(pProblem);
+    const key = `reset:${username}`;
+    const locked = await lockMessage(ctx, key);
+    if (locked) return locked;
+
+    const user = await ctx.runQuery(internal.users.byUsername, { username });
+    const conn = user ? await ctx.runQuery(internal.users.connectionByUser, { userId: user._id }) : null;
+    let result;
+    try {
+      result = await credentialsFromGrant(a.grant);
+    } catch (e) {
+      return fail(explainResendError(e));
+    }
+    const same = !!conn && result.hooks.some((h) => h.id === conn.webhookId);
+    await ctx.runMutation(internal.users.recordAttempt, { key, ok: same });
+    if (!same || !user || !conn) return fail(`This Resend account isn't the one linked to “${username}”.`);
+
+    await ctx.runMutation(internal.users.setPassword, { userId: user._id, passwordHash: await hashSecret(a.newPassword) });
+    await ctx.runMutation(internal.users.setCredentials, {
+      id: conn._id,
+      kind: result.creds.kind,
+      credentials: await encryptJson(result.creds),
+      scope: result.creds.kind === "oauth" ? result.creds.scope : undefined,
+    });
+    return { ok: true, sessionToken: await newSession(ctx, user._id, a.device) };
+  },
+});
+
+/** After access was revoked in Resend: connect again without losing any mail. */
+export const reconnectResend = action({
+  args: { sessionToken: v.string(), grant },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
+    if (!userId) return fail("You're signed out. Sign in again.");
+    const conn = await ctx.runQuery(internal.users.connectionByUser, { userId });
+    if (!conn) return fail("No Resend connection to repair.");
+    let result;
+    try {
+      result = await credentialsFromGrant(a.grant);
+    } catch (e) {
+      return fail(explainResendError(e));
+    }
+    const ours = result.hooks.some((h) => h.id === conn.webhookId);
+    if (!ours) {
+      const otherOwner = await ctx.runQuery(internal.users.linkedUsernameForRoutes, { routeIds: echoRouteIds(result.hooks) });
+      if (otherOwner) return fail(`This Resend account is linked to another EchoMail user (“${otherOwner}”).`);
+      // Same person, but our webhook was deleted (or this is a new Resend account): register it again.
+      const routeId = randomToken(18);
+      try {
+        const hook = await createWebhook(result.bearer, webhookUrl(routeId));
+        await ctx.runMutation(internal.users.setWebhook, { id: conn._id, webhookId: hook.id, routeId, webhookSecret: await encryptJson(hook.signingSecret) });
+      } catch (e) {
+        return fail(`Could not set up mail delivery in Resend. ${explainResendError(e)}`);
+      }
+    }
+    await ctx.runMutation(internal.users.setCredentials, {
+      id: conn._id,
+      kind: result.creds.kind,
+      credentials: await encryptJson(result.creds),
+      scope: result.creds.kind === "oauth" ? result.creds.scope : undefined,
+    });
+    return { ok: true };
+  },
+});
+
+export const regenerateRecoveryCodes = action({
+  args: { sessionToken: v.string(), password: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; recoveryCodes: string[] } | Fail> => {
+    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
+    if (!userId) return fail("You're signed out. Sign in again.");
+    const user = await ctx.runQuery(internal.users.byId, { userId });
+    if (!user || !(await verifySecret(a.password, user.passwordHash))) return fail("That password is wrong.");
+    const recovery = await newRecoveryCodes();
+    await ctx.runMutation(internal.users.replaceRecoveryCodes, { userId, hashes: recovery.hashes });
+    return { ok: true, recoveryCodes: recovery.codes };
+  },
+});
+
+export const changePassword = action({
+  args: { sessionToken: v.string(), currentPassword: v.string(), newPassword: v.string(), device: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
+    if (!userId) return fail("You're signed out. Sign in again.");
+    const pProblem = passwordProblem(a.newPassword);
+    if (pProblem) return fail(pProblem);
+    const user = await ctx.runQuery(internal.users.byId, { userId });
+    if (!user || !(await verifySecret(a.currentPassword, user.passwordHash))) return fail("Your current password is wrong.");
+    await ctx.runMutation(internal.users.setPassword, { userId, passwordHash: await hashSecret(a.newPassword) });
+    return { ok: true, sessionToken: await newSession(ctx, userId, a.device) };
+  },
+});

@@ -99,9 +99,9 @@
 * Username + password on any device; Resend credentials refresh server-side in the background.
 
 ### 0.4 Sessions
-* Convex auth token held directly by the app, stored with Electron **`safeStorage`** (OS keychain).
-* Convex Auth or custom short-lived JWT + refresh token (decide before building).
-* Logout deletes the local token and revokes the session.
+* **Decided:** an opaque 256-bit session token per device, stored with Electron **`safeStorage`** (OS keychain); Convex keeps only its SHA-256 and every function takes the token as an argument. 90-day sliding expiry.
+* Logout deletes the local token and revokes the session; a password change or reset revokes every session.
+* **Which Resend account?** Resend returns no account id, so EchoMail identifies an account by the webhook it registered there (`/webhooks/resend/<routeId>`). Used for the duplicate check, "Verify with Resend" resets and reconnects.
 
 ### 0.5 Hardening
 * Rate limiting and lockout on login and password reset.
