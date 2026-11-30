@@ -260,6 +260,15 @@ textarea.plain:focus { border-color: var(--ink-faint); box-shadow: 0 0 0 3px var
   .pane.settings-nav { width: 180px; }
   .rd { padding: 18px 20px 32px; }
   .mb, .strip, .atts { margin-left: 0; }
+  .tbl-aliases colgroup { display: none; }
+  .tbl-aliases th:nth-child(3),
+  .tbl-aliases td:nth-child(3),
+  .tbl-aliases th:nth-child(4),
+  .tbl-aliases td:nth-child(4),
+  .tbl-aliases th:nth-child(5),
+  .tbl-aliases td:nth-child(5) { display: none; }
+  .tbl-aliases th:last-child,
+  .tbl-aliases td:last-child { width: 52px; text-overflow: clip; }
 }
 
 @media (max-width: 760px) {

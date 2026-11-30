@@ -387,7 +387,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
         )}
         {!data.domain && <div className="note m-4">Add and verify a domain first. A subdomain like relay.yourdomain.com keeps aliases apart from your real addresses.</div>}
         <div className="scroll">
-          <table className="tbl">
+          <table className="tbl tbl-aliases">
             <colgroup>
               <col style={{ width: "30%" }} />
               <col />
