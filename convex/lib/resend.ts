@@ -1,6 +1,8 @@
 // Thin client for the Resend endpoints Phase 0 needs. Plain fetch, no SDK.
 
 export const RESEND_API = "https://api.resend.com";
+/** Tests point this at a local fake with RESEND_API_BASE. */
+export const apiBase = (): string => (process.env.RESEND_API_BASE || RESEND_API).replace(/\/$/, "");
 
 /** Webhook events EchoMail subscribes to in every connected account. */
 export const WEBHOOK_EVENTS = ["email.received", "domain.updated"] as const;
@@ -37,7 +39,7 @@ export type OAuthTokens = { accessToken: string; refreshToken: string; expiresAt
 type TokenResponse = { access_token: string; refresh_token: string; expires_in: number; scope?: string };
 
 async function tokenRequest(body: Record<string, string>): Promise<OAuthTokens> {
-  const res = await fetch(`${RESEND_API}/oauth/token`, {
+  const res = await fetch(`${apiBase()}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams(body).toString(),
@@ -58,7 +60,7 @@ export function refreshTokens(o: { clientId: string; refreshToken: string }): Pr
 }
 
 export async function revokeGrant(o: { clientId: string; refreshToken: string }): Promise<void> {
-  await fetch(`${RESEND_API}/oauth/revoke`, {
+  await fetch(`${apiBase()}/oauth/revoke`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: o.clientId, token: o.refreshToken, token_type_hint: "refresh_token" }).toString(),
@@ -66,7 +68,7 @@ export async function revokeGrant(o: { clientId: string; refreshToken: string })
 }
 
 export async function resendFetch<T>(bearer: string, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${RESEND_API}${path}`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json", Accept: "application/json", ...(init.headers ?? {}) },
   });
@@ -108,8 +110,118 @@ export function explainResendError(e: unknown): string {
     if (e.status === 401 && e.code !== "invalid_grant") return "Resend did not accept this key. Check it and paste it again.";
     if (e.status === 403) return "This key can only send email. Create a key with full access in Resend and paste it here.";
     if (e.code === "invalid_grant") return "That Resend sign-in expired. Connect again.";
+    if (e.code === "daily_quota_exceeded") return "You've reached today's Resend sending limit. It resets at midnight UTC.";
+    if (e.code === "monthly_quota_exceeded") return "You've reached this month's Resend limit. Upgrade in Resend or wait for the next cycle.";
     if (e.status === 429) return "Resend is rate limiting requests. Wait a few seconds and try again.";
     return `Resend said: ${e.message}`;
   }
   return e instanceof Error ? e.message : "Something went wrong talking to Resend.";
+}
+
+// ---------------- Phase 1: domains, receiving, sending ----------------
+
+export const REGIONS = ["us-east-1", "eu-west-1", "sa-east-1", "ap-northeast-1"] as const;
+export type Region = (typeof REGIONS)[number];
+
+export type ResendRecord = { record: string; name: string; type: string; value: string; ttl?: string | number; priority?: number; status: string };
+export type ResendDomain = {
+  id: string;
+  name: string;
+  status: string;
+  region: string;
+  created_at?: string;
+  capabilities?: { sending?: string; receiving?: string };
+  records?: ResendRecord[];
+};
+
+export async function listDomains(bearer: string): Promise<ResendDomain[]> {
+  const out = await resendFetch<{ data?: ResendDomain[] }>(bearer, "/domains");
+  return out.data ?? [];
+}
+export function getDomain(bearer: string, id: string): Promise<ResendDomain> {
+  return resendFetch<ResendDomain>(bearer, `/domains/${encodeURIComponent(id)}`);
+}
+export function createDomain(bearer: string, name: string, region: Region): Promise<ResendDomain> {
+  return resendFetch<ResendDomain>(bearer, "/domains", {
+    method: "POST",
+    body: JSON.stringify({ name, region, capabilities: { sending: "enabled", receiving: "enabled" } }),
+  });
+}
+export async function enableReceiving(bearer: string, id: string): Promise<void> {
+  await resendFetch(bearer, `/domains/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ capabilities: { sending: "enabled", receiving: "enabled" } }),
+  });
+}
+export async function verifyDomain(bearer: string, id: string): Promise<void> {
+  await resendFetch(bearer, `/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
+}
+
+export type ResendAttachmentMeta = {
+  id: string;
+  filename?: string | null;
+  content_type?: string | null;
+  content_disposition?: string | null;
+  content_id?: string | null;
+  size?: number | null;
+  download_url?: string;
+  expires_at?: string;
+};
+
+export type ReceivedEmail = {
+  id: string;
+  from: string;
+  to?: string[] | null;
+  cc?: string[] | null;
+  bcc?: string[] | null;
+  reply_to?: string[] | null;
+  received_for?: string[] | null;
+  subject?: string | null;
+  html?: string | null;
+  text?: string | null;
+  headers?: Record<string, unknown> | null;
+  created_at: string;
+  message_id?: string | null;
+  authentication?: { spf?: string; dkim?: string; dmarc?: string } | null;
+  attachments?: ResendAttachmentMeta[] | null;
+};
+
+/** `cid` keeps inline images as attachments we store ourselves, instead of huge data URIs. */
+export function getReceivedEmail(bearer: string, id: string): Promise<ReceivedEmail> {
+  return resendFetch<ReceivedEmail>(bearer, `/emails/receiving/${encodeURIComponent(id)}?html_format=cid`);
+}
+
+export async function listReceivedAttachments(bearer: string, id: string): Promise<ResendAttachmentMeta[]> {
+  const out = await resendFetch<{ data?: ResendAttachmentMeta[] }>(bearer, `/emails/receiving/${encodeURIComponent(id)}/attachments?limit=100`);
+  return out.data ?? [];
+}
+
+export type ReceivedSummary = { id: string; created_at: string; to?: string[] | null };
+
+export async function listReceivedEmails(bearer: string, limit = 50): Promise<ReceivedSummary[]> {
+  const out = await resendFetch<{ data?: ReceivedSummary[] }>(bearer, `/emails/receiving?limit=${limit}`);
+  return out.data ?? [];
+}
+
+export type OutgoingAttachment = { filename: string; content: string; content_type?: string; content_id?: string };
+
+export type OutgoingEmail = {
+  from: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  reply_to?: string[];
+  subject: string;
+  html: string;
+  text: string;
+  headers?: Record<string, string>;
+  attachments?: OutgoingAttachment[];
+};
+
+export async function sendEmail(bearer: string, email: OutgoingEmail, idempotencyKey: string): Promise<{ id: string }> {
+  return resendFetch<{ id: string }>(bearer, "/emails", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey.slice(0, 256) },
+    body: JSON.stringify(email),
+  });
 }
