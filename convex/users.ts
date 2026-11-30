@@ -1,0 +1,213 @@
+// Internal data access for accounts, Resend connections and lockouts.
+// Only actions call these; nothing here is reachable from the app directly.
+import { v } from "convex/values";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { encrypted } from "./schema";
+
+const kind = v.union(v.literal("oauth"), v.literal("apiKey"));
+
+// ---------- users ----------
+
+export const byUsername = internalQuery({
+  args: { username: v.string() },
+  handler: (ctx, { username }) =>
+    ctx.db.query("users").withIndex("by_username", (q) => q.eq("username", username)).unique(),
+});
+
+export const byId = internalQuery({
+  args: { userId: v.id("users") },
+  handler: (ctx, { userId }) => ctx.db.get(userId),
+});
+
+export const createUser = internalMutation({
+  args: {
+    username: v.string(),
+    passwordHash: v.string(),
+    recoveryHashes: v.array(v.string()),
+    connection: v.object({
+      kind,
+      credentials: encrypted,
+      scope: v.optional(v.string()),
+      webhookId: v.string(),
+      routeId: v.string(),
+      webhookSecret: encrypted,
+    }),
+  },
+  handler: async (ctx, a) => {
+    const taken = await ctx.db.query("users").withIndex("by_username", (q) => q.eq("username", a.username)).unique();
+    if (taken) return { ok: false as const, reason: "taken" as const };
+    const now = Date.now();
+    const userId = await ctx.db.insert("users", { username: a.username, passwordHash: a.passwordHash, createdAt: now });
+    await ctx.db.insert("resendConnections", { userId, ...a.connection, status: "ok", connectedAt: now });
+    for (const codeHash of a.recoveryHashes) await ctx.db.insert("recoveryCodes", { userId, codeHash });
+    return { ok: true as const, userId };
+  },
+});
+
+export const setPassword = internalMutation({
+  args: { userId: v.id("users"), passwordHash: v.string() },
+  handler: async (ctx, { userId, passwordHash }) => {
+    await ctx.db.patch(userId, { passwordHash });
+    // A password change signs out every device.
+    const all = await ctx.db.query("sessions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    for (const s of all) await ctx.db.delete(s._id);
+  },
+});
+
+// ---------- recovery codes ----------
+
+export const unusedRecoveryCodes = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    const all = await ctx.db.query("recoveryCodes").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    return all.filter((c) => c.usedAt === undefined).map((c) => ({ id: c._id, codeHash: c.codeHash }));
+  },
+});
+
+export const useRecoveryCode = internalMutation({
+  args: { id: v.id("recoveryCodes") },
+  handler: async (ctx, { id }) => {
+    const code = await ctx.db.get(id);
+    if (!code || code.usedAt !== undefined) return false;
+    await ctx.db.patch(id, { usedAt: Date.now() });
+    return true;
+  },
+});
+
+export const replaceRecoveryCodes = internalMutation({
+  args: { userId: v.id("users"), hashes: v.array(v.string()) },
+  handler: async (ctx, { userId, hashes }) => {
+    const all = await ctx.db.query("recoveryCodes").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    for (const c of all) await ctx.db.delete(c._id);
+    for (const codeHash of hashes) await ctx.db.insert("recoveryCodes", { userId, codeHash });
+  },
+});
+
+// ---------- lockouts ----------
+
+const FREE_FAILURES = 5;
+const BASE_LOCK_MS = 60_000;
+const MAX_LOCK_MS = 60 * 60_000;
+const FORGET_AFTER_MS = 24 * 60 * 60_000;
+
+export const lockedFor = internalQuery({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const a = await ctx.db.query("attempts").withIndex("by_key", (q) => q.eq("key", key)).unique();
+    return a ? Math.max(0, a.lockedUntil - Date.now()) : 0;
+  },
+});
+
+/** Five free failures, then a lock that doubles from 1 minute up to 1 hour. Success clears it. */
+export const recordAttempt = internalMutation({
+  args: { key: v.string(), ok: v.boolean() },
+  handler: async (ctx, { key, ok }) => {
+    const now = Date.now();
+    const a = await ctx.db.query("attempts").withIndex("by_key", (q) => q.eq("key", key)).unique();
+    if (ok) {
+      if (a) await ctx.db.delete(a._id);
+      return 0;
+    }
+    const failures = a && now - a.lastAt < FORGET_AFTER_MS ? a.failures + 1 : 1;
+    const over = failures - FREE_FAILURES;
+    const lockMs = over > 0 ? Math.min(MAX_LOCK_MS, BASE_LOCK_MS * 2 ** (over - 1)) : 0;
+    const doc = { key, failures, lastAt: now, lockedUntil: now + lockMs };
+    if (a) await ctx.db.patch(a._id, doc);
+    else await ctx.db.insert("attempts", doc);
+    return lockMs;
+  },
+});
+
+// ---------- pending connections (signup step 1 → step 2) ----------
+
+export const putPending = internalMutation({
+  args: { claimHash: v.string(), kind, credentials: encrypted, scope: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    await ctx.db.insert("pendingConnections", { ...a, expiresAt: Date.now() + 30 * 60_000 });
+  },
+});
+
+export const takePending = internalMutation({
+  args: { claimHash: v.string() },
+  handler: async (ctx, { claimHash }) => {
+    const p = await ctx.db.query("pendingConnections").withIndex("by_claim", (q) => q.eq("claimHash", claimHash)).unique();
+    if (!p) return null;
+    await ctx.db.delete(p._id);
+    return p.expiresAt > Date.now() ? p : null;
+  },
+});
+
+// ---------- resend connections ----------
+
+export const connectionByUser = internalQuery({
+  args: { userId: v.id("users") },
+  handler: (ctx, { userId }) => ctx.db.query("resendConnections").withIndex("by_user", (q) => q.eq("userId", userId)).unique(),
+});
+
+export const connectionById = internalQuery({
+  args: { id: v.id("resendConnections") },
+  handler: (ctx, { id }) => ctx.db.get(id),
+});
+
+export const connectionByRoute = internalQuery({
+  args: { routeId: v.string() },
+  handler: (ctx, { routeId }) => ctx.db.query("resendConnections").withIndex("by_route", (q) => q.eq("routeId", routeId)).unique(),
+});
+
+/** Which of these route ids already belong to an EchoMail account (duplicate check). */
+export const linkedUsernameForRoutes = internalQuery({
+  args: { routeIds: v.array(v.string()) },
+  handler: async (ctx, { routeIds }) => {
+    for (const routeId of routeIds) {
+      const c = await ctx.db.query("resendConnections").withIndex("by_route", (q) => q.eq("routeId", routeId)).unique();
+      if (c) return (await ctx.db.get(c.userId))?.username ?? null;
+    }
+    return null;
+  },
+});
+
+export const setCredentials = internalMutation({
+  args: { id: v.id("resendConnections"), kind, credentials: encrypted, scope: v.optional(v.string()) },
+  handler: async (ctx, { id, ...rest }) => {
+    await ctx.db.patch(id, { ...rest, status: "ok", refreshLeaseUntil: undefined });
+  },
+});
+
+export const setWebhook = internalMutation({
+  args: { id: v.id("resendConnections"), webhookId: v.string(), routeId: v.string(), webhookSecret: encrypted },
+  handler: async (ctx, { id, ...rest }) => {
+    await ctx.db.patch(id, rest);
+  },
+});
+
+export const markReconnect = internalMutation({
+  args: { id: v.id("resendConnections") },
+  handler: async (ctx, { id }) => {
+    await ctx.db.patch(id, { status: "reconnect", refreshLeaseUntil: undefined });
+  },
+});
+
+/** Only one refresh may run at a time: Resend revokes the grant if a rotated refresh token is reused. */
+export const acquireRefreshLease = internalMutation({
+  args: { id: v.id("resendConnections"), ms: v.number() },
+  handler: async (ctx, { id, ms }) => {
+    const c = await ctx.db.get(id);
+    if (!c) return false;
+    const now = Date.now();
+    if (c.refreshLeaseUntil && c.refreshLeaseUntil > now) return false;
+    await ctx.db.patch(id, { refreshLeaseUntil: now + ms });
+    return true;
+  },
+});
+
+// ---------- webhook events ----------
+
+export const recordWebhookEvent = internalMutation({
+  args: { connectionId: v.id("resendConnections"), svixId: v.string(), type: v.string(), payload: v.string() },
+  handler: async (ctx, a) => {
+    const seen = await ctx.db.query("webhookEvents").withIndex("by_svix", (q) => q.eq("svixId", a.svixId)).unique();
+    if (seen) return false; // Resend retries; each delivery is stored once.
+    await ctx.db.insert("webhookEvents", { ...a, receivedAt: Date.now() });
+    return true;
+  },
+});
