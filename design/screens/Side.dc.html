@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<nav class="emv sb {{theme}}" style="height:100%;min-height:726px" aria-label="Mailboxes">
+<div class="acct"><span class="av">AM</span>Alex Morgan<span class="sp"></span><span class="m d3">halcyon</span></div>
+<a class="btn p w" href="Compose.dc.html">Compose<span class="k">C</span></a>
+<div style="height:8px"></div>
+<sc-for list="{{groups}}" as="grp" hint-placeholder-count="4">
+<sc-if value="{{grp.label}}" hint-placeholder-val="{{true}}"><div class="sl m c d3">{{grp.label}}</div></sc-if>
+<sc-for list="{{grp.items}}" as="it" hint-placeholder-count="4">
+<a class="{{it.cls}}" href="{{it.href}}">{{it.label}}<span class="m n">{{it.n}}</span></a>
+</sc-for>
+</sc-for>
+<span class="sp"></span>
+<a class="{{settingsCls}}" href="Settings.dc.html">Settings<span class="k n">,</span></a>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"text","default":"inbox"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":212,"height":726}}'>
+class Component extends DCLogic {
+renderVals() {
+const a = this.props.active ?? 'inbox';
+const G = [
+{ label: '', items: [['inbox','Inbox','12','Main.dc.html'],['later','Reply later','3','Focus.dc.html'],['aside','Set aside','2','#'],['snoozed','Snoozed','4','#'],['screener','Screener','5','Screener.dc.html'],['drafts','Drafts','2','Compose.dc.html'],['sent','Sent','','#'],['archive','Archive','','#']] },
+{ label: 'Inboxes', ad: true, items: [['me','me@halcyon.dev','8','Main.dc.html'],['support','support@halcyon.dev','4','SharedInbox.dc.html'],['billing','billing@halcyon.dev','','#']] },
+{ label: 'Senders', items: [['northwind','Northwind Studio','6','SenderInbox.dc.html'],['okafor','Daniel Okafor','2','SenderInbox.dc.html']] },
+{ label: 'Privacy', items: [['aliases','Aliases','23','Aliases.dc.html'],['domains','Domains','','Domains.dc.html']] },
+{ label: 'Audience', items: [['broadcasts','Broadcasts','','BroadcastEdit.dc.html'],['lists','Lists','','Lists.dc.html']] }
+];
+return {
+theme: this.props.theme ?? 'dark',
+settingsCls: a === 'settings' ? 'si on' : 'si',
+groups: G.map((g) => ({ label: g.label, items: g.items.map(([k, label, n, href]) => ({ label, n, href, cls: 'si' + (g.ad ? ' ad' : '') + (k === a ? ' on' : '') })) }))
+};
+}
+}
+</script>
+</body>
+</html>

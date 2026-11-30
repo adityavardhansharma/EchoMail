@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aliases</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.off td{color:var(--i3)}.tbl tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--i)}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ privacy / aliases</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="aliases" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn">
+<div style="padding:26px 24px 20px;display:flex;align-items:flex-end;gap:24px;border-bottom:1px solid var(--l);flex:none">
+<div><span class="m c d3">relay.halcyon.dev</span><h1 class="h1" style="margin-top:6px">21 aliases</h1></div>
+<span class="sp"></span>
+<div class="col" style="align-items:flex-end;gap:2px"><span class="big">148</span><span class="m c d3">blocked this month</span></div>
+<a class="btn p" href="NewAlias.dc.html">New alias<span class="k">Ctrl</span><span class="k">Shift</span><span class="k">A</span></a>
+</div>
+<div class="row g10" style="height:44px;padding:0 24px;border-bottom:1px solid var(--l);flex:none"><span class="tg h">Check</span><span class="m">late.river.04</span><span class="t2">was made for Conference 2025 · 38 messages this week from 11 unrelated senders</span><span class="sp"></span><span class="btn s">Turn off<span class="k">X</span></span></div>
+<div class="sc">
+<table class="tbl">
+<thead><tr><th>Alias</th><th>For</th><th>Delivers to</th><th class="rt">Received</th><th>Last</th><th class="rt">On</th></tr></thead>
+<tbody>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="7">
+<tr class="{{r.cls}}"><td class="m" style="font-size:11.5px">{{r.a}}<span class="d3">@relay.halcyon.dev</span></td><td>{{r.label}}</td><td><span class="tg">{{r.dest}}</span></td><td class="rt m">{{r.n}}</td><td class="m d3">{{r.last}}</td><td class="rt"><button class="{{r.sw}}" onClick="{{r.toggle}}" aria-label="Alias on" style="padding:0"></button></td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Aliases</span><span class="say">{{echo}}</span><span class="sp"></span><span class="hn"><span class="k">X</span>turn off</span><span class="hn"><span class="k">Y</span>copy</span><span class="hn"><span class="k">D</span>change destination</span><span class="hn"><span class="k">Ctrl</span><span class="k">Shift</span><span class="k">A</span>new, from anywhere</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { off: { 6: true }, echo: '21 on · 2 off' }; }
+renderVals() {
+const A = [['quiet.fox.82','Streaming service','me@','41','2h'],['amber.kite.17','Harbor Air','me@','12','today'],['shop-lumen','Lumen Coffee','gmail ↗','8','yesterday'],['late.river.04','Conference 2025','me@','206','3m'],['news-fieldnotes','Fieldnotes Weekly','Feed','52','08:30'],['north.pine.29','Coworking space','me@','6','Fri'],['spare.moss.55','Old forum','me@','0','Mar'],['pale.wren.40','Hardware store','Records','14','Thu']];
+const off = this.state.off;
+return {
+theme: this.props.theme ?? 'dark',
+echo: this.state.echo,
+rows: A.map(([a, label, dest, n, last], i) => ({ a, label, dest, n, last, cls: (off[i] ? 'off' : '') + (i === 3 ? ' cur' : ''), sw: 'sw' + (off[i] ? '' : ' on'),
+toggle: () => this.setState({ off: Object.assign({}, off, { [i]: !off[i] }), echo: (off[i] ? 'Turned on ' : 'Turned off ') + a }) }))
+};
+}
+}
+</script>
+</body>
+</html>

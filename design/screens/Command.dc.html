@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Command line</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.cmd{position:absolute;left:0;right:0;bottom:34px;background:var(--r);border-top:1px solid var(--l2);box-shadow:0 -30px 60px rgba(0,0,0,.55);z-index:4}.ci{display:grid;grid-template-columns:150px minmax(0,1fr) 220px;align-items:center;width:100%;height:32px;padding:0 16px;border:0;background:none;text-align:left;font-size:13px}.ci.on{background:var(--ib);color:var(--ii)}.ci.on .d3,.ci.on .k{color:inherit;border-color:currentColor;background:transparent}.ci .keys{display:flex;gap:4px;justify-content:flex-end}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ inbox / all</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd" style="opacity:.35">
+<dc-import name="Side" active="inbox" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn">
+<a class="r u"><i class="g pe"></i><div class="a"><span class="f">Maya Chen</span><span class="m d3 t">10:42</span></div><div class="b"><b>Q1 launch plan, final review</b></div></a>
+<a class="r u"><i class="g pe"></i><div class="a"><span class="f">Daniel Okafor</span><span class="m d3 t">09:15</span></div><div class="b"><b>Re: Contract for the Lisbon office</b></div></a>
+<a class="r u"><i class="g pe"></i><div class="a"><span class="f">Priya Raman</span><span class="m d3 t">08:51</span></div><div class="b"><b>Coffee next week?</b></div></a>
+</section>
+</div>
+<div class="cmd">
+<div style="padding:10px 0 6px">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="9">
+<sc-if value="{{it.head}}" hint-placeholder-val="{{false}}"><div class="m c d3" style="padding:10px 16px 4px">{{it.head}}</div></sc-if>
+<sc-if value="{{it.label}}" hint-placeholder-val="{{true}}"><button class="{{it.cls}}" onMouseEnter="{{it.hover}}"><span class="m d3">{{it.kind}}</span><span>{{it.label}}</span><span class="keys"><sc-for list="{{it.keys}}" as="k" hint-placeholder-count="1"><span class="k">{{k}}</span></sc-for></span></button></sc-if>
+</sc-for>
+</div>
+</div>
+<footer class="el" style="background:var(--r);position:relative;z-index:5"><span class="mode">Command</span><span class="say" style="font-size:12px">sn<span class="caret" style="height:13px;width:6px"></span></span><span class="sp"></span><span class="hn"><span class="k">↑</span><span class="k">↓</span>choose</span><span class="hn"><span class="k">↵</span>run</span><span class="hn"><span class="k">Esc</span>close</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { a: 0 }; }
+renderVals() {
+const L = [
+{ head: 'Actions' },
+['action', 'Snooze this thread', ['H']], ['action', 'Snooze until Monday 08:00', ['Shift', 'H']], ['action', 'Send to split…', ['S']],
+{ head: 'Go to' },
+['place', 'Snoozed', ['G', 'Z']], ['place', 'Screener', ['G', 'S']],
+{ head: 'People' },
+['person', 'Sneha Nair · sneha@nair.studio', []],
+{ head: 'Settings' },
+['setting', 'Snooze times', ['Ctrl', ',']]
+];
+let n = -1;
+return {
+theme: this.props.theme ?? 'dark',
+items: L.map((x) => {
+if (!Array.isArray(x)) return { head: x.head, label: '' };
+n += 1; const i = n;
+return { head: '', kind: x[0], label: x[1], keys: x[2], cls: 'ci' + (i === this.state.a ? ' on' : ''), hover: () => this.setState({ a: i }) };
+})
+};
+}
+}
+</script>
+</body>
+</html>

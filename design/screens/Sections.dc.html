@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox, Sections view</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.sh{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 14px 0 16px;border:0;border-bottom:1px solid var(--l);background:var(--r);text-align:left}.sh .rule{flex:1;height:1px;background:var(--l2)}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ inbox / sections</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="inbox" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn l" style="width:460px">
+<div class="ph"><span class="pt">Inbox</span><span class="m d3">grouped</span><span class="sp"></span><span class="hn m d3"><span class="k">[</span><span class="k">]</span>fold</span></div>
+<div class="sc">
+<sc-for list="{{secs}}" as="s" hint-placeholder-count="4">
+<button class="sh" onClick="{{s.toggle}}"><span class="m d3">{{s.arrow}}</span><i class="{{s.shape}} x"></i><span class="m c">{{s.label}}</span><span class="m d3">{{s.n}}</span><span class="rule"></span><span class="m d3">{{s.summary}}</span><sc-if value="{{s.bulk}}" hint-placeholder-val="{{false}}"><span class="hn m d3"><span class="k">Shift</span><span class="k">E</span>clear</span></sc-if></button>
+<sc-if value="{{s.open}}" hint-placeholder-val="{{true}}">
+<sc-for list="{{s.rows}}" as="r" hint-placeholder-count="2">
+<a class="{{r.cls}}"><i class="{{r.shape}}"></i><div class="a"><span class="f">{{r.from}}</span><span class="m d3 t">{{r.time}}</span></div><div class="b"><b>{{r.subject}}</b> <span>— {{r.snippet}}</span></div></a>
+</sc-for>
+</sc-if>
+</sc-for>
+</div>
+</section>
+<section class="pn">
+<div class="ph"><button class="btn s">Done<span class="k">E</span></button><button class="btn s">Reply later<span class="k">L</span></button><button class="btn s">Pin<span class="k">P</span></button><span class="sp"></span><span class="m d3">pinned · 1 of 1</span></div>
+<div class="rd">
+<div class="row g6"><span class="tg x">Pinned</span><span class="tg">me@halcyon.dev</span></div>
+<h1 class="sub">Q1 launch plan, final review</h1>
+<article class="msg"><div class="mh"><span class="av">MC</span><span class="nm">Maya Chen</span><span class="m d3">maya@northwind.studio</span><span class="sp"></span><span class="m d3">10:42</span></div>
+<div class="mb"><p>Hi Alex,</p><p>Two open questions before we lock it on Thursday: do we keep the annual discount at 20%, and do we launch the team plan in the same week or hold it for February?</p><p>Maya</p></div></article>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Sections</span><span>5 sections · 2 folded</span><span class="hn"><span class="k">Shift</span><span class="k">E</span>clear a section</span><span class="hn"><span class="k">P</span>pin</span><span class="sp"></span><span class="hn"><span class="k">Ctrl</span><span class="k">K</span>commands</span><span class="live">LIVE</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { closed: { up: true, rc: true } }; }
+renderVals() {
+const S = [
+['pin', 'Pinned', 'g pe', [['Maya Chen','Q1 launch plan, final review','Two open questions on pricing','10:42',1]], '', false],
+['pe', 'People', 'g pe', [['Daniel Okafor','Re: Contract for the Lisbon office','Countersigned copy attached','09:15',1],['Priya Raman','Coffee next week?','Free Tuesday after 4?','08:51',1],['Elena Petrova','Photos from the offsite','Uploaded the full set','Yesterday',0]], '', false],
+['up', 'Updates', 'g up', [['Orbit CI','Build #4821 passed','6m 12s','07:44',0],['Tidewater Bank','Statement ready','Sign in to view','Mon',0]], 'Orbit CI, Tidewater Bank', false],
+['nl', 'Newsletters', 'g nl', [['Fieldnotes Weekly','Issue 112: The quiet power of defaults','Most people never change a setting','08:30',1],['The Margin','Why small teams ship faster','Fewer handoffs','Yesterday',0]], '', true],
+['rc', 'Records', 'g', [['Harbor Air','Booking confirmed','Seat 14A','08:03',0],['Lumen Coffee','Receipt #10442','₹1,180','Yesterday',0]], 'Harbor Air, Lumen Coffee', false]
+];
+const c = this.state.closed;
+return {
+theme: this.props.theme ?? 'dark',
+secs: S.map(([k, label, shape, rows, summary, bulk], si) => ({
+label, shape, bulk, n: rows.length, open: !c[k], arrow: c[k] ? '▸' : '▾', summary: c[k] ? summary : '',
+toggle: () => this.setState({ closed: Object.assign({}, c, { [k]: !c[k] }) }),
+rows: rows.map((r, i) => ({ from: r[0], subject: r[1], snippet: r[2], time: r[3], shape: shape, cls: 'r' + (r[4] ? ' u' : '') + (si === 0 ? ' sel cur' : '') }))
+}))
+};
+}
+}
+</script>
+</body>
+</html>

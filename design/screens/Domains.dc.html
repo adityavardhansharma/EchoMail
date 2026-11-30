@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Domains</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.st{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--i)}.st.ok{background:var(--i)}.st.wait{background:conic-gradient(var(--i) 50%,transparent 0)}.st.bad{border-style:dashed;border-color:var(--i2)}.dm{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--l)}.dm.on{background:var(--ib);color:var(--ii)}.dm.on .d3{color:inherit;opacity:.65}.dm.on .st{border-color:var(--ii)}.dm.on .st.ok{background:var(--ii)}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ privacy / domains / relay.halcyon.dev</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="domains" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn l" style="width:300px">
+<div class="ph"><span class="pt">Domains</span><span class="sp"></span><span class="btn s">Add<span class="k">N</span></span></div>
+<div class="dm"><span class="st ok"></span><div class="col"><span class="hd">halcyon.dev</span><span class="m d3">3 addresses · verified</span></div></div>
+<div class="dm on"><span class="st wait"></span><div class="col"><span class="hd">relay.halcyon.dev</span><span class="m d3">aliases · 2 of 4 records</span></div></div>
+</section>
+<section class="pn">
+<div style="padding:26px 28px 20px;border-bottom:1px solid var(--l);flex:none">
+<span class="m c d3">Under verification · eu-west-1</span>
+<h1 class="h1" style="margin:6px 0 16px">relay.halcyon.dev</h1>
+<div class="row g16 m c"><span class="row g6"><span class="st ok"></span>Added</span><span class="d3">——</span><span class="row g6"><span class="st ok"></span>Records copied</span><span class="d3">——</span><span class="row g6"><span class="st wait"></span>Checking DNS</span><span class="d3">——</span><span class="row g6 d3"><span class="st" style="border-color:var(--i3)"></span>Ready</span></div>
+</div>
+<table class="tbl">
+<thead><tr><th></th><th>Type</th><th>Name</th><th>Value</th><th>Prio</th><th class="rt">Copy</th></tr></thead>
+<tbody>
+<tr><td style="width:40px"><span class="st ok" aria-label="Verified"></span></td><td class="m">MX</td><td class="m">relay</td><td class="m d2">feedback-smtp.eu-west-1.amazonses.com</td><td class="m">10</td><td class="rt"><span class="k">1</span></td></tr>
+<tr><td><span class="st ok" aria-label="Verified"></span></td><td class="m">TXT</td><td class="m">send.relay</td><td class="m d2">v=spf1 include:amazonses.com ~all</td><td class="m"></td><td class="rt"><span class="k">2</span></td></tr>
+<tr><td><span class="st wait" aria-label="Pending"></span></td><td class="m">TXT</td><td class="m">resend._domainkey.relay</td><td class="m d2">p=MIGfMA0GCSqGSIb3DQEBAQUAA4GN…</td><td class="m"></td><td class="rt"><span class="k">3</span></td></tr>
+<tr><td><span class="st bad" aria-label="Failed"></span></td><td class="m">MX</td><td class="m">relay</td><td class="m d2">inbound-smtp.eu-west-1.amazonaws.com</td><td class="m">10</td><td class="rt"><span class="k">4</span></td></tr>
+</tbody>
+</table>
+<div class="row g10" style="margin:18px 28px;padding:12px 14px;border:1px solid var(--l2);border-radius:10px;background:var(--r)"><span class="st bad"></span><span class="sp t2" style="color:var(--i)">Your registrar shows priority 20 for the inbound MX. Change it to 10, then check again.</span><span class="btn s">Check now<span class="k">V</span></span></div>
+</section>
+</div>
+<footer class="el"><span class="mode">Domains</span><span>checked 40s ago · next check in 2m</span><span class="sp"></span><span class="hn"><span class="k">1</span>…<span class="k">4</span>copy a record</span><span class="hn"><span class="k">V</span>check now</span><span class="live">WATCHING</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return { theme: this.props.theme ?? 'dark' }; }
+}
+</script>
+</body>
+</html>

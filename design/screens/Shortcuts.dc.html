@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Keyboard map</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.kr{display:flex;gap:8px}.key{width:84px;height:76px;flex:none;display:flex;flex-direction:column;justify-content:space-between;padding:8px 9px;border:1px solid var(--l2);border-bottom-width:2px;border-radius:12px;background:linear-gradient(var(--k),var(--r));box-shadow:inset 0 1px 0 var(--hi);text-align:left}.key b{font:500 14px var(--m)}.key span{font-size:11.5px;line-height:13px;color:var(--i2)}.key.no{opacity:.28}.key.hot{background:linear-gradient(var(--pb1),var(--pb2));color:var(--pi);border-color:transparent}.key.hot span{color:inherit;opacity:.75}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ keyboard</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd" style="flex-direction:column;padding:30px 0 0 60px;gap:8px">
+<div class="row g16" style="margin-bottom:18px"><h1 class="h1">Every key does one thing</h1><span class="sp"></span><span class="seg" style="margin-right:60px"><span class="on">Inbox</span><span>Write</span><span>Search</span></span></div>
+<sc-for list="{{rows}}" as="row" hint-placeholder-count="3">
+<div class="kr" style="{{row.indent}}">
+<sc-for list="{{row.keys}}" as="k" hint-placeholder-count="10">
+<button class="{{k.cls}}" onMouseEnter="{{k.hover}}"><b>{{k.k}}</b><span>{{k.a}}</span></button>
+</sc-for>
+</div>
+</sc-for>
+<div class="kr" style="margin-left:92px;margin-top:0"><button class="key" style="width:180px" onMouseEnter="{{spaceHover}}"><b>Shift</b><span>with E: clear a section · with R: reply all</span></button><button class="key" style="width:380px"><b>Space</b><span>next issue in Feed</span></button><button class="key" style="width:180px"><b>Ctrl K</b><span>everything else</span></button></div>
+</div>
+<footer class="el"><span class="mode">Keys</span><span class="say">{{said}}</span><span class="sp"></span><span class="hn"><span class="k">?</span>open this map</span><span class="hn"><span class="k">Esc</span>close</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { hot: 'E' }; }
+renderVals() {
+const A = { Q: '', W: '', E: 'Done', R: 'Reply', T: '', Y: 'Approve sender', U: 'Unsubscribe', I: 'Load images', O: 'Open', P: 'Pin',
+A: 'Set aside', S: 'Send to split', D: 'Destination', F: 'Forward', G: 'Go to…', H: 'Snooze', J: 'Next', K: 'Previous', L: 'Reply later',
+Z: 'Undo', X: 'Turn alias off', C: 'Compose', V: 'Check DNS', B: '', N: 'Block sender', M: 'Move to tab' };
+const R = [['QWERTYUIOP', 0], ['ASDFGHJKL', 30], ['ZXCVBNM', 62]];
+const hot = this.state.hot;
+return {
+theme: this.props.theme ?? 'dark',
+said: hot + ' · ' + (A[hot] || 'free'),
+spaceHover: () => this.setState({ hot: 'E' }),
+rows: R.map(([s, ind]) => ({ indent: 'margin-left:' + ind + 'px', keys: s.split('').map((k) => ({ k, a: A[k] || '—', cls: 'key' + (A[k] ? '' : ' no') + (k === hot ? ' hot' : ''), hover: () => this.setState({ hot: k }) })) }))
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox, Split view</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.spl{display:flex;flex-direction:column;gap:2px;justify-content:center;flex:1;min-width:0;padding:0 16px;height:64px;border:0;border-right:1px solid var(--l);background:none;text-align:left}.spl .big{font-size:22px;line-height:24px}.spl.on{background:var(--ib);color:var(--ii)}.spl.on .d3{color:inherit;opacity:.65}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ inbox / split / {{splitName}}</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="inbox" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn">
+<div class="row" style="border-bottom:1px solid var(--l);flex:none">
+<sc-for list="{{splits}}" as="s" hint-placeholder-count="5">
+<button class="{{s.cls}}" onClick="{{s.pick}}"><span class="m c d3">{{s.key}} · {{s.label}}</span><span class="big">{{s.n}}</span></button>
+</sc-for>
+<button class="spl" style="flex:none;width:64px;align-items:center" aria-label="New split"><span class="big d3">+</span></button>
+</div>
+<div class="sc">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+<a class="{{r.cls}}"><i class="{{r.shape}}"></i><span class="f e1">{{r.from}}</span><span class="b"><b>{{r.subject}}</b> <span>— {{r.snippet}}</span></span><span class="m d3">{{r.meta}}</span><span class="m d3 t">{{r.time}}</span></a>
+</sc-for>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Split</span><span class="say">Archived “Coffee next week?”</span><span class="hn"><span class="k">Z</span>undo</span><span class="sp"></span><span class="hn"><span class="k">Tab</span>next split</span><span class="hn"><span class="k">E</span>done</span><span class="hn"><span class="k">S</span>send to split</span><span class="live">LIVE</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { s: 0 }; }
+renderVals() {
+const S = [['Important', '4'], ['Other', '14'], ['Team', '3'], ['support@', '4'], ['Shopping aliases', '6']];
+const imp = [['g pe','Maya Chen','Q1 launch plan, final review','Two open questions on pricing','3','10:42',1],['g pe','Daniel Okafor','Re: Contract for the Lisbon office','Countersigned copy attached','4','09:15',1],['g pe','Elena Petrova','Photos from the offsite','Uploaded the full set','14 files','Yesterday',0],['g pe','Jonah Reyes','Notes from Thursday','Three follow-ups, all small','','Mon',0]];
+const oth = [['g nl','Fieldnotes Weekly','Issue 112: The quiet power of defaults','Most people never change a setting','','08:30',1],['g','Harbor Air','Booking confirmed: BLR → LIS','Seat 14A','1 file','08:03',1],['g up','Orbit CI','Build #4821 passed on main','6m 12s','','07:44',0],['g','Lumen Coffee','Receipt for order #10442','Total ₹1,180','','Yesterday',0],['g nl','The Margin','Why small teams ship faster','Fewer handoffs','','Yesterday',0],['g up','Tidewater Bank','Your November statement is ready','Sign in to view','','Mon',0]];
+const list = this.state.s === 0 ? imp : oth;
+return {
+theme: this.props.theme ?? 'dark',
+splitName: S[this.state.s][0].toLowerCase(),
+splits: S.map(([label, n], i) => ({ key: i + 1, label, n, cls: 'spl' + (i === this.state.s ? ' on' : ''), pick: () => this.setState({ s: i }) })),
+rows: list.map((r, i) => ({ shape: r[0], from: r[1], subject: r[2], snippet: r[3], meta: r[4], time: r[5], cls: 'r o' + (r[6] ? ' u' : '') + (i === 0 ? ' cur' : '') }))
+};
+}
+}
+</script>
+</body>
+</html>

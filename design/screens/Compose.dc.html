@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compose</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.fl{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;min-height:42px;border-bottom:1px solid var(--l);padding:0 20px}.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 7px;border:1px solid var(--l2);border-radius:5px;font-size:12px;margin-right:6px}.when{display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 10px;border:0;border-radius:6px;background:none;text-align:left;font-size:12.5px}.when.on{background:var(--ib);color:var(--ii)}.when.on .d3{color:inherit;opacity:.65}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ inbox / reply</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="drafts" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn">
+<div class="ph"><span class="pt">Reply</span><span class="m d3">draft saved 2s ago</span><span class="sp"></span><span class="hn m d3"><span class="k">Esc</span>keep as draft</span></div>
+<div class="fl"><span class="m c d3">From</span><span class="row g10"><span>Alex Morgan</span><span class="m d3">me@halcyon.dev</span><span class="k">F</span></span></div>
+<div class="fl"><span class="m c d3">To</span><span><span class="chip"><span class="av" style="width:16px;height:16px;font-size:7px;border-radius:4px">MC</span>Maya Chen</span><span class="chip"><span class="av" style="width:16px;height:16px;font-size:7px;border-radius:4px">DO</span>Daniel Okafor</span></span></div>
+<div class="fl"><span class="m c d3">Subject</span><span class="hd">Re: Q1 launch plan, final review</span></div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 300px;flex:1;min-height:0">
+<div style="padding:22px 20px 0 92px;font-size:14.5px;line-height:24px">
+<p style="margin:0 0 12px">Hi Maya,</p>
+<p style="margin:0 0 12px">Let's keep the annual discount at 20% and hold the team plan for February. That gives support a clean week after launch.</p>
+<p style="margin:0">Thursday at 15:00 works.<span class="caret"></span></p>
+<p class="d3" style="margin:22px 0 0;font-size:12.5px">— Alex · Halcyon</p>
+</div>
+<aside style="border-left:1px solid var(--l);padding:16px 14px" class="col g6">
+<span class="m c d3" style="margin:0 0 6px 10px">Send later</span>
+<sc-for list="{{whens}}" as="w" hint-placeholder-count="4">
+<button class="{{w.cls}}" onClick="{{w.pick}}"><span class="k">{{w.key}}</span>{{w.label}}<span class="sp"></span><span class="m d3">{{w.at}}</span></button>
+</sc-for>
+<div style="height:1px;background:var(--l);margin:10px 0"></div>
+<span class="m c d3" style="margin:0 0 6px 10px">If nobody replies</span>
+<div class="row g10" style="padding:0 10px;height:30px"><span class="sw on"></span><span>Bring it back in 3 days</span></div>
+</aside>
+</div>
+<div class="row g10" style="height:56px;padding:0 20px;border-top:1px solid var(--l);flex:none">
+<span class="btn p">{{sendLabel}}<span class="k">Ctrl</span><span class="k">↵</span></span>
+<span class="btn q">Attach<span class="k">Ctrl</span><span class="k">U</span></span><span class="btn q">Template<span class="k">;</span></span>
+<span class="sp"></span><span class="m d3">held 10s after send · Z to undo</span>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Write</span><span>2 recipients · 41 words</span><span class="hn"><span class="k">Ctrl</span><span class="k">↵</span>send</span><span class="hn"><span class="k">1</span>…<span class="k">4</span>send later</span><span class="hn"><span class="k">;</span>template</span><span class="sp"></span><span class="live">LIVE</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { w: -1 }; }
+renderVals() {
+const W = [['Tomorrow morning', 'Tue 08:00'], ['Tomorrow afternoon', 'Tue 13:00'], ['Monday morning', 'Mon 08:00'], ['Pick a time', '…']];
+const w = this.state.w;
+return {
+theme: this.props.theme ?? 'dark',
+sendLabel: w < 0 ? 'Send' : 'Send ' + W[w][1],
+whens: W.map(([label, at], i) => ({ key: i + 1, label, at, cls: 'when' + (i === w ? ' on' : ''), pick: () => this.setState({ w: i === w ? -1 : i }) }))
+};
+}
+}
+</script>
+</body>
+</html>

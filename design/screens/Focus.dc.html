@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Focus mode</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.ticks{display:flex;gap:3px}.ticks i{width:10px;height:4px;background:var(--l2)}.ticks i.d{background:var(--i)}.ticks i.n{background:var(--i);height:8px;margin-top:-2px}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ focus</span><span class="sp"></span>
+<div class="ticks" aria-label="Thread 3 of 14"><i class="d"></i><i class="d"></i><i class="n"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<span class="m d3" style="margin-left:10px">3 / 14</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd" style="justify-content:center">
+<div class="fr" style="width:780px;margin-top:40px;align-self:flex-start">
+<span class="tk tl"></span><span class="tk tr"></span><span class="tk bl"></span><span class="tk br"></span>
+<div class="row g10"><span class="av">DO</span><span class="nm">Daniel Okafor</span><span class="m d3">daniel@okafor.legal</span><span class="sp"></span><span class="m d3">09:15 · 4 in thread</span></div>
+<h1 class="h1" style="margin:20px 0 18px">Re: Contract for the Lisbon office</h1>
+<div style="font-size:15.5px;line-height:26px;max-width:660px"><p style="margin:0 0 12px">Alex,</p><p style="margin:0 0 12px">Legal signed off on the revised indemnity clause this morning. I've attached the countersigned copy and a redline against v3 so you can see exactly what moved.</p><p style="margin:0 0 12px">The only open item is the start date. The landlord can do 1 February or 15 February. Can you confirm by Friday so I can send the final?</p><p style="margin:0">Daniel</p></div>
+<div class="row g10" style="margin-top:20px"><span class="att"><span class="tg x">PDF</span>Lisbon-lease-countersigned<span class="m d3">1.1 MB</span></span><span class="att"><span class="tg x">PDF</span>redline-v3-v4<span class="m d3">640 KB</span></span></div>
+<div class="row g10" style="margin-top:34px;padding-top:18px;border-top:1px solid var(--l)">
+<span class="btn p">Reply<span class="k">↵</span></span><span class="btn">Done<span class="k">E</span></span><span class="btn">Reply later<span class="k">L</span></span><span class="btn">Snooze<span class="k">H</span></span><span class="btn">Set aside<span class="k">A</span></span><span class="sp"></span><span class="btn q">Previous<span class="k">K</span></span><span class="btn q">Next<span class="k">J</span></span>
+</div>
+</div>
+</div>
+<footer class="el"><span class="mode">Focus</span><span>one thread at a time · sidebar hidden</span><span class="sp"></span><span class="say">2 done · 0 left for later</span><span class="hn"><span class="k">Esc</span>leave focus</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return { theme: this.props.theme ?? 'dark' }; }
+}
+</script>
+</body>
+</html>

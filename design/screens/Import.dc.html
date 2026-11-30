@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Import</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}.log{font:500 11px/20px var(--m);font-stretch:75%;color:var(--i3)}.log b{color:var(--i);font-weight:500}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ import</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn" style="padding:26px 32px 0;overflow:hidden">
+<span class="m c d3">work-archive-2019-2025.mbox · 4.2 GB · read on this computer</span>
+<div class="row" style="align-items:flex-end;gap:14px;margin:10px 0 16px"><span class="h1" style="font-family:var(--m);font-stretch:75%;font-weight:500;font-size:64px;line-height:60px">66%</span><span class="big d3" style="margin-bottom:4px">12,480 / 18,902 messages</span><span class="sp"></span><span class="btn">Pause<span class="k">P</span></span></div>
+<div class="bar" style="height:22px"><i style="width:66%"></i></div>
+<div class="gr4" style="margin-top:24px">
+<div class="cd" style="padding:14px 16px"><span class="m c d3">Threads rebuilt</span><div class="big" style="margin-top:6px">4,211</div></div>
+<div class="cd" style="padding:14px 16px"><span class="m c d3">Attachments</span><div class="big" style="margin-top:6px">2,930</div></div>
+<div class="cd" style="padding:14px 16px"><span class="m c d3">Already here, skipped</span><div class="big" style="margin-top:6px">318</div></div>
+<div class="cd" style="padding:14px 16px"><span class="m c d3">Labels kept</span><div class="big" style="margin-top:6px">14</div></div>
+</div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;margin-top:24px">
+<div class="cd" style="padding:14px 16px"><span class="m c d3">Live</span>
+<div class="log" style="margin-top:8px"><div>11:42:08 <b>2023 · Q3 offsite</b> · 84 messages</div><div>11:42:06 <b>Invoices</b> · 212 messages · 190 files</div><div>11:42:01 <b>Lisbon lease</b> · thread rebuilt from 31 parts</div><div>11:41:57 skipped 12 already in EchoMail</div><div>11:41:52 <b>Newsletters</b> → Feed</div></div></div>
+<div class="fr" style="display:grid;place-items:center;text-align:center"><span class="tk tl"></span><span class="tk tr"></span><span class="tk bl"></span><span class="tk br"></span><div><div class="hd">Drop .mbox or .eml</div><p class="t2" style="margin-top:4px">Imports queue behind this one.<br>No sending quota is used.</p></div></div>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Import</span><span class="say">about 4 minutes left</span><span class="sp"></span><span class="hn"><span class="k">P</span>pause</span><span class="hn"><span class="k">O</span>open a file</span><span class="live">RUNNING</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return { theme: this.props.theme ?? 'dark' }; }
+}
+</script>
+</body>
+</html>

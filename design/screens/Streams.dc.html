@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox, Streams view</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="echo.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=Martian+Mono:wdth,wght@75..112.5,100..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="em {{theme}}">
+<header class="tb"><span class="mark"></span><b class="wm">EchoMail</b><span class="m d3">/ inbox / streams / feed</span><span class="sp"></span><button class="wb" aria-label="Minimize">–</button><button class="wb" aria-label="Maximize">□</button><button class="wb" aria-label="Close">×</button></header>
+<div class="bd">
+<dc-import name="Side" active="inbox" theme="{{theme}}" hint-size="212px,100%"></dc-import>
+<section class="pn">
+<div class="tabs"><span class="tab"><i class="g pe"></i>Inbox<span class="m d3">3</span></span><span class="tab on"><i class="g nl"></i>Feed<span class="m">12</span></span><span class="tab"><i class="g"></i>Records<span class="m d3">4</span></span><span class="sp"></span><span class="m d3">12 issues from 6 senders · scrolling past marks them read</span><button class="btn s q">Mark all read<span class="k">Shift</span><span class="k">E</span></button></div>
+<div class="sc" style="padding:0 0 0 0">
+<article style="display:grid;grid-template-columns:200px minmax(0,640px);gap:32px;padding:28px 40px;border-bottom:1px solid var(--l)">
+<div class="col g6"><span class="m c d3">08:30 · 6 min</span><span class="hd">Fieldnotes Weekly</span><span class="m d3">issue@fieldnotes.news</span><span class="tg x" style="align-self:flex-start;margin-top:6px">Reading</span></div>
+<div><h2 class="h1" style="font-size:38px;line-height:40px">Issue 112: The quiet power of defaults</h2>
+<p style="font-size:15px;line-height:25px;margin-top:14px;color:var(--i2)">Most people never open settings. Whatever ships switched on is, for nearly everyone, the product. This week: how three teams picked their defaults, and the one they regret.</p>
+<div class="hatch" style="height:110px;margin-top:18px;border:1px solid var(--l);display:grid;place-items:center"><span class="m c d3" style="background:var(--bg);padding:2px 8px">Image held · I to load</span></div>
+<div class="row g10" style="margin-top:16px"><span class="btn s">Open full issue<span class="k">↵</span></span><span class="btn s q">Set aside<span class="k">A</span></span><span class="btn s q">Unsubscribe<span class="k">U</span></span></div></div>
+</article>
+<article style="display:grid;grid-template-columns:200px minmax(0,640px);gap:32px;padding:28px 40px;border-bottom:1px solid var(--l)">
+<div class="col g6"><span class="m c d3">Yesterday · 4 min</span><span class="hd">The Margin</span><span class="m d3">hello@themargin.news</span></div>
+<div><h2 class="h1" style="font-size:38px;line-height:40px">Why small teams ship faster</h2>
+<p style="font-size:15px;line-height:25px;margin-top:14px;color:var(--i2)">Fewer handoffs, shorter feedback loops, and one person whose job is to say no. We looked at forty launches to see what actually sped teams up.</p></div>
+</article>
+<article style="display:grid;grid-template-columns:200px minmax(0,640px);gap:32px;padding:28px 40px;opacity:.55">
+<div class="col g6"><span class="m c d3">Sun · 9 min · read</span><span class="hd">Low Tide</span></div>
+<div><h2 class="h1" style="font-size:38px;line-height:40px">Notes from a year of writing every morning</h2></div>
+</article>
+</div>
+</section>
+</div>
+<footer class="el"><span class="mode">Feed</span><span>issue 1 of 12</span><span class="hn"><span class="k">Space</span>next issue</span><span class="hn"><span class="k">↵</span>open</span><span class="hn"><span class="k">U</span>unsubscribe</span><span class="hn"><span class="k">Tab</span>next stream</span><span class="sp"></span><span class="hn"><span class="k">Ctrl</span><span class="k">K</span>commands</span><span class="live">LIVE</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return { theme: this.props.theme ?? 'dark' }; }
+}
+</script>
+</body>
+</html>
