@@ -312,6 +312,14 @@ Regular addresses and inboxes stay as in Phase 1. **Aliases** are a separate pri
 * Disabled aliases stay blocked.
 * When off, unknown recipients are dropped (still counted by Resend).
 
+### Phase 3 Decisions
+* **Aliases and real inboxes never share an address:** new aliases default to the domain marked `forAliases` (typically a `relay.` subdomain) and reserve the `rv.` prefix for reverse aliases.
+* **Outside mailboxes** must confirm via a one-time `/destinations/verify` link before any alias can forward to them.
+* **Reverse aliases** (`rv.<12 chars>@<alias-domain>`) are minted per `(alias, external destination, sender)`; replies from the confirmed outside mailbox are relayed back out from the alias address without exposing the outside address, and strangers mailing a reverse alias are blocked.
+* **Leak detection:** an alias trusts the organization domain of its first sender (and any explicitly trusted later); mail from other organizations flags a leak warning with one-click disable or trust.
+* **Catch-all** is off by default per domain, creates a labeled alias on first mail into the chosen inbox, and keeps turned-off or deleted aliases permanently blocked.
+* **Quick alias:** `CommandOrControl+Shift+A` (or `New alias` in the tray menu) opens the quick-alias sheet and copies the new address to the clipboard.
+
 ---
 
 ## Phase 4 — Migration, Teams & Data
