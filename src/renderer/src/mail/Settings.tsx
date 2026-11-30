@@ -341,6 +341,51 @@ function Rules({ prefill }: { prefill: RuleDraft | null }) {
   );
 }
 
+/** Mailboxes outside EchoMail that aliases may forward to. Each confirms by link first. */
+function OutsideMailboxes() {
+  const { token, attempt, say } = useMail();
+  const list = useQuery(api.aliases.destinations, { sessionToken: token }) ?? [];
+  const add = useMutation(api.aliases.addDestination);
+  const remove = useMutation(api.aliases.removeDestination);
+  const [email, setEmail] = useState("");
+  return (
+    <section className="mb-6">
+      <h2 className="m-0 mb-1 text-[13px] font-semibold">Outside mailboxes</h2>
+      <p className="m-0 mb-2 text-[12px] text-ink-soft">Aliases can forward here. Replies go back out from the alias through a reverse alias, so this address never shows.</p>
+      {list.map((d) => (
+        <Row key={d.id} title={d.email} note={d.verified ? "confirmed" : d.sentAt ? `waiting for the link sent ${ago(d.sentAt)}` : "sending a link…"}>
+          {!d.verified && (
+            <Button className="s ghost" onClick={() => void attempt(async () => (await add({ sessionToken: token, email: d.email }), say(`Sent another link to ${d.email}`)))}>
+              Send again
+            </Button>
+          )}
+          <Button className="s ghost" onClick={() => void attempt(() => remove({ sessionToken: token, id: d.id }))}>
+            Remove
+          </Button>
+        </Row>
+      ))}
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void attempt(async () => {
+            await add({ sessionToken: token, email });
+            say(`Sent a confirmation link to ${email}`);
+            setEmail("");
+          });
+        }}
+      >
+        <span className="inp flex-1">
+          <input placeholder="you@gmail.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Outside mailbox" />
+        </span>
+        <Button type="submit" disabled={!email.includes("@")}>
+          Add mailbox
+        </Button>
+      </form>
+    </section>
+  );
+}
+
 function Senders() {
   const { token, attempt } = useMail();
   const lists = useQuery(api.people.lists, { sessionToken: token }) ?? [];
@@ -366,7 +411,8 @@ function Senders() {
           {!group(l).length && <span className="d3 text-[12px]">None yet.</span>}
         </section>
       ))}
-      <h2 className="m-0 mb-1 text-[13px] font-semibold">Images always load from</h2>
+      <OutsideMailboxes />
+      <h2 className="m-0 mb-1 mt-6 text-[13px] font-semibold">Images always load from</h2>
       <p className="m-0 mb-2 text-[12px] text-ink-soft">Everyone else's images wait for you, and trackers are always removed.</p>
       {images.map((e) => (
         <Row key={e.id} title={e.sender}>
