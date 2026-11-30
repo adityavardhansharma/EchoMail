@@ -15,18 +15,24 @@ import {
   parseAddressList,
   parseMessageIds,
   snippetOf,
+  formatAddress,
+  textToHtml,
   type Addr,
+  type MailKind as Kind,
 } from "./lib/mail";
-import { getReceivedEmail, listReceivedAttachments, listReceivedEmails, ResendError, type ReceivedEmail } from "./lib/resend";
+import { getReceivedEmail, listReceivedAttachments, listReceivedEmails, ResendError, sendEmail, type OutgoingAttachment, type OutgoingEmail, type ReceivedEmail } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
 import { parseInvite } from "./lib/ics";
-import { parseListId, parseUnsubscribe, spamScore } from "./lib/inboundSignals";
-import { bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
+import { parseListId, parseUnsubscribe, spamScore, SPAM_THRESHOLD } from "./lib/inboundSignals";
+import { randomUUID } from "node:crypto";
+import { base64FromBytes, bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
 
 /** HTML bodies above this go to blob storage (Convex documents max out at 1 MB). */
 export const INLINE_HTML_MAX = 500_000;
 const INLINE_TEXT_MAX = 200_000;
 const ATTACHMENT_MAX = 50 * 1024 * 1024;
+/** Resend's 40 MB per email is after base64; keep forwarded files under ~28 MB of raw bytes. */
+const FORWARD_MAX = 28 * 1024 * 1024;
 
 type AttachmentRow = {
   filename: string;
@@ -69,26 +75,55 @@ async function download(url: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+type Downloaded = { row: AttachmentRow; bytes?: Uint8Array };
+
+/** Sends with the user's Resend connection; used for alias forwards and reverse-alias replies. */
+async function relay(ctx: ActionCtx, connectionId: Id<"resendConnections">, email: OutgoingEmail, key: string) {
+  const domain = parseAddress(email.from)?.address.split("@")[1] ?? "echomail.invalid";
+  return withResend(ctx, connectionId, (b) => sendEmail(b, { ...email, headers: { "Message-ID": `<${randomUUID()}@${domain}>`, ...(email.headers ?? {}) } }, key));
+}
+
+function outgoingFiles(files: Downloaded[]): { attachments: OutgoingAttachment[]; skipped: number } {
+  const attachments: OutgoingAttachment[] = [];
+  let total = 0;
+  let skipped = 0;
+  for (const f of files) {
+    if (!f.bytes) continue;
+    if (total + f.bytes.length > FORWARD_MAX) {
+      skipped++;
+      continue;
+    }
+    total += f.bytes.length;
+    attachments.push({ filename: f.row.filename, content: base64FromBytes(f.bytes), content_type: f.row.contentType, ...(f.row.inline && f.row.contentId ? { content_id: f.row.contentId } : {}) });
+  }
+  return { attachments, skipped };
+}
+
 async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, emailId: string): Promise<string> {
   const conn = await ctx.runQuery(internal.users.connectionById, { id: connectionId });
   if (!conn) return "no-connection";
   const userId = conn.userId;
   const prior = await ctx.runQuery(internal.mail.seen, { resendId: emailId });
-  if (prior === "stored" || prior === "dropped") return prior;
+  if (prior) return prior;
 
   const email = await withResend(ctx, connectionId, (b) => getReceivedEmail(b, emailId));
   const n = normalizeReceived(email);
 
-  // Only mail for one of the user's addresses becomes a message; the rest is dropped (catch-all arrives in Phase 3).
+  // An inbox, an alias, a reverse alias, or catch-all on the domain. Anything else is dropped.
   const candidates = [...n.receivedFor, ...n.to.map((a) => a.address), ...n.cc.map((a) => a.address), ...(email.to ?? []).map((x) => x.toLowerCase())];
-  const inbox = await ctx.runQuery(internal.mail.recipientInbox, { userId, candidates });
-  if (!inbox) {
-    await ctx.runMutation(internal.mail.markSeen, { resendId: emailId, userId, outcome: "dropped" });
-    return "dropped";
+  const route = await ctx.runMutation(internal.aliases.route, { userId, candidates });
+  const finish = async (outcome: string) => {
+    await ctx.runMutation(internal.mail.markSeen, { resendId: emailId, userId, outcome });
+    return outcome;
+  };
+  if (!route) return finish("dropped");
+  if (route.type === "blocked") {
+    await ctx.runMutation(internal.aliases.recordCount, { aliasId: route.aliasId, field: "blocked" });
+    return finish("blocked");
   }
 
-  // Attachments: copy to our storage now; Resend's download links expire.
-  const attachments: AttachmentRow[] = [];
+  // Files: download now (Resend's links expire), keep in storage only when the mail is stored.
+  const files: Downloaded[] = [];
   let invite: ReturnType<typeof parseInvite> = null;
   if ((email.attachments ?? []).length) {
     const metas = await withResend(ctx, connectionId, (b) => listReceivedAttachments(b, emailId));
@@ -101,56 +136,116 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
         inline: m.content_disposition === "inline" && !!m.content_id,
         status: "failed",
       };
+      const f: Downloaded = { row };
       try {
         if (!m.download_url) throw new Error("No download link.");
-        const bytes = await download(m.download_url);
-        if (!invite && (/text\/calendar/i.test(row.contentType) || /\.ics$/i.test(row.filename)) && bytes.length < 512_000) {
-          invite = parseInvite(new TextDecoder().decode(bytes));
+        f.bytes = await download(m.download_url);
+        if (!invite && (/text\/calendar/i.test(row.contentType) || /\.ics$/i.test(row.filename)) && f.bytes.length < 512_000) {
+          invite = parseInvite(new TextDecoder().decode(f.bytes));
         }
-        row.blob = await putBlob(ctx, userId, bytes, row.contentType);
-        row.size = bytes.length;
-        row.status = "stored";
+        row.size = f.bytes.length;
       } catch {
         /* kept as failed: the message still arrives, the file shows as unavailable */
       }
-      attachments.push(row);
+      files.push(f);
     }
   }
 
-  // Inline data: images move to storage and the HTML points at cid: references instead.
+  // Inline data: images become cid: attachments.
   let html = email.html ?? undefined;
   if (html) {
     const extracted = extractDataUris(html);
     html = extracted.html;
     for (const img of extracted.images) {
       const bytes = bytesFromBase64(img.base64);
-      attachments.push({
-        filename: `${img.cid}.${img.contentType.split("/")[1]?.replace(/[^a-z0-9]/g, "") || "img"}`,
-        contentType: img.contentType,
-        size: bytes.length,
-        contentId: img.cid,
-        inline: true,
-        blob: await putBlob(ctx, userId, bytes, img.contentType),
-        status: "stored",
+      files.push({
+        row: { filename: `${img.cid}.${img.contentType.split("/")[1]?.replace(/[^a-z0-9]/g, "") || "img"}`, contentType: img.contentType, size: bytes.length, contentId: img.cid, inline: true, status: "failed" },
+        bytes,
       });
     }
   }
   const text = (email.text ?? (html ? htmlToText(html) : "")).slice(0, INLINE_TEXT_MAX);
+  const auth = email.authentication ?? undefined;
+  const spam = spamScore({ from: n.from, replyTo: n.replyTo, subject: n.subject, text, auth });
+
+  // A verified outside mailbox replied to a reverse alias: send it on from the alias. Their address never shows.
+  if (route.type === "reverse") {
+    if (!route.destinations.includes(n.from.address)) return finish("blocked");
+    const scrub = (s: string) => route.destinations.reduce((acc, d) => acc.split(d).join(route.aliasAddress), s);
+    const { attachments } = outgoingFiles(files);
+    await relay(
+      ctx,
+      connectionId,
+      {
+        from: route.aliasAddress,
+        to: [formatAddress({ name: route.contactName ?? undefined, address: route.contact })],
+        subject: n.subject || "(no subject)",
+        text: scrub(email.text ?? htmlToText(html ?? "")),
+        html: scrub(html ?? textToHtml(email.text ?? "")),
+        headers: route.lastMessageId ? { "In-Reply-To": route.lastMessageId, References: route.lastMessageId } : {},
+        ...(attachments.length ? { attachments } : {}),
+      },
+      `echomail-rv-${emailId}`,
+    );
+    await ctx.runMutation(internal.aliases.recordCount, { aliasId: route.aliasId, field: "replied" });
+    return finish("relayed");
+  }
+
+  // Forward alias mail to verified outside mailboxes, from a reverse alias on the user's own domain (DKIM-signed, never spoofed).
+  let forwarded = 0;
+  if (route.type === "alias" && route.forwardTo.length && spam.score < SPAM_THRESHOLD) {
+    const reverse = await ctx.runMutation(internal.aliases.reverseFor, { aliasId: route.aliasId, contact: n.from.address, contactName: n.from.name, messageId: n.messageId });
+    const { attachments, skipped } = outgoingFiles(files);
+    const note = skipped ? `\n\n[EchoMail: ${skipped} attachment(s) were too large to forward.]` : "";
+    for (const to of route.forwardTo) {
+      try {
+        await relay(
+          ctx,
+          connectionId,
+          {
+            from: formatAddress({ name: `${n.from.name ?? n.from.address} via ${route.address.split("@")[0]}`, address: reverse }),
+            reply_to: [reverse],
+            to: [to],
+            subject: n.subject || "(no subject)",
+            text: text + note,
+            html: html ?? textToHtml(text + note),
+            headers: { "X-EchoMail-Alias": route.address },
+            ...(attachments.length ? { attachments } : {}),
+          },
+          `echomail-fwd-${emailId}-${to}`,
+        );
+        forwarded++;
+      } catch {
+        /* the alias still counts the delivery; a failed forward shows in the alias stats */
+      }
+    }
+  }
+
+  const addressId = route.type === "address" ? route.addressId : route.toAddressId;
+  if (!addressId) {
+    await ctx.runMutation(internal.aliases.recordInbound, { aliasId: (route as { aliasId: Id<"aliases"> }).aliasId, sender: n.from.address, forwarded });
+    return finish("forwarded");
+  }
+
+  const attachments: AttachmentRow[] = [];
+  for (const f of files) {
+    if (f.bytes) {
+      f.row.blob = await putBlob(ctx, userId, f.bytes, f.row.contentType);
+      f.row.status = "stored";
+    }
+    attachments.push(f.row);
+  }
   let bodyBlob: BlobRef | undefined;
   if (html && html.length > INLINE_HTML_MAX) {
     bodyBlob = await putBlob(ctx, userId, new TextEncoder().encode(html), "text/html; charset=utf-8", "body");
     html = undefined;
   }
-
   const visibleNames = attachments.filter((a) => !a.inline).map((a) => a.filename);
-  const auth = email.authentication ?? undefined;
-  const unsubscribe = parseUnsubscribe(email.headers) ?? undefined;
-  const listId = parseListId(email.headers);
-  const spam = spamScore({ from: n.from, replyTo: n.replyTo, subject: n.subject, text, auth });
   const result = await ctx.runMutation(internal.mail.insertInbound, {
     userId,
-    addressId: inbox.addressId,
-    recipientAddress: inbox.address,
+    addressId,
+    recipientAddress: route.address,
+    ...(route.type === "alias" ? { aliasId: route.aliasId, ...(route.toKind ? { forceKind: route.toKind as Kind } : {}) } : {}),
     resendId: emailId,
     messageId: n.messageId,
     inReplyTo: n.inReplyTo,
@@ -171,12 +266,13 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     searchText: buildSearchText({ subject: n.subject, from: n.from, to: n.to, cc: n.cc, text, attachmentNames: visibleNames }),
     kind: invite ? "person" : guessKind({ from: n.from as Addr, subject: n.subject, headers: email.headers }),
     attachments,
-    unsubscribe,
-    listId,
+    unsubscribe: parseUnsubscribe(email.headers) ?? undefined,
+    listId: parseListId(email.headers),
     invite: invite ?? undefined,
     spam: spam.score > 0 ? spam : undefined,
   });
-  await ctx.runMutation(internal.mail.markSeen, { resendId: emailId, userId, outcome: "stored" });
+  if (route.type === "alias") await ctx.runMutation(internal.aliases.recordInbound, { aliasId: route.aliasId, sender: n.from.address, forwarded });
+  await finish("stored");
   return result.stored ? "stored" : "duplicate";
 }
 
