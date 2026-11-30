@@ -100,7 +100,7 @@ const MAP: [string, string[][]][] = [
 export function KeyMap({ onClose }: { onClose: () => void }) {
   return (
     <div className="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog flex max-h-[80vh] w-[860px] flex-col gap-5 overflow-y-auto" role="dialog" aria-label="Keyboard shortcuts">
+      <div className="dialog flex max-h-[80vh] flex-col gap-5 overflow-y-auto" style={{ width: "min(860px, 100%)" }} role="dialog" aria-label="Keyboard shortcuts">
         <div className="flex items-center gap-3">
           <h1 className="m-0 flex-1 text-[26px] leading-[30px] font-semibold tracking-[-0.03em]">Every key does one thing</h1>
           <span className="k">Esc</span>

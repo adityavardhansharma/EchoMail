@@ -239,7 +239,7 @@ function AliasDetail({ a, onDelete, onViewMail }: { a: Alias; onDelete: () => vo
             {a.address}
           </h2>
         </div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {(
             [
               ["received", a.received],
@@ -360,7 +360,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
             {data.off ? ` · ${data.off} off` : ""} · {data.blocked} blocked
           </span>
           <span className="flex-1" />
-          <span className="inp !h-7 w-[180px]">
+          <span className="inp !h-7 w-[140px] sm:w-[180px]">
             <input placeholder="Filter" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter aliases" />
           </span>
           <Button className="s" variant="primary" keys={["Ctrl", "Shift", "A"]} onClick={onNew}>

@@ -116,7 +116,7 @@ function InviteCard({ m }: { m: Message }) {
   };
   if (inv.method === "CANCEL")
     return (
-      <div className="card mt-3 ml-[34px] flex max-w-[720px] items-center gap-3 px-4 py-3">
+      <div className="card mt-3 ml-0 flex max-w-[720px] items-center gap-3 px-4 py-3 md:ml-[34px]">
         <span className="st bad" />
         <span className="flex-1">
           <b className="font-semibold">Cancelled:</b> {inv.summary}
@@ -124,7 +124,7 @@ function InviteCard({ m }: { m: Message }) {
       </div>
     );
   return (
-    <div className="card kx mt-3 ml-[34px] flex max-w-[720px] flex-col gap-3 px-4 py-3.5">
+    <div className="card kx mt-3 ml-0 flex max-w-[720px] flex-col gap-3 px-4 py-3.5 md:ml-[34px]">
       <div className="flex items-start gap-3">
         <span className="tg x mono">ICS</span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -355,7 +355,7 @@ export function ThreadView({
             </div>
           )}
           {t.folder === "spam" && (
-            <div className="mt-3 flex max-w-[760px] items-center gap-3 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
+            <div className="mt-3 flex max-w-[760px] flex-wrap items-center gap-3 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
               <span className="h-2 w-2 rotate-45 bg-ink" aria-hidden />
               <span className="flex-1 text-[12.5px]">
                 <b className="font-semibold">In Spam.</b>{" "}
