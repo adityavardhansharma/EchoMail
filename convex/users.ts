@@ -207,7 +207,25 @@ export const recordWebhookEvent = internalMutation({
   handler: async (ctx, a) => {
     const seen = await ctx.db.query("webhookEvents").withIndex("by_svix", (q) => q.eq("svixId", a.svixId)).unique();
     if (seen) return false; // Resend retries; each delivery is stored once.
-    await ctx.db.insert("webhookEvents", { ...a, receivedAt: Date.now() });
+    // Received-mail payloads only carry metadata, but keep the row small regardless.
+    await ctx.db.insert("webhookEvents", { ...a, payload: a.payload.slice(0, 64_000), receivedAt: Date.now() });
     return true;
+  },
+});
+
+export const setWebhookOutcome = internalMutation({
+  args: { svixId: v.string(), outcome: v.string() },
+  handler: async (ctx, { svixId, outcome }) => {
+    const e = await ctx.db.query("webhookEvents").withIndex("by_svix", (q) => q.eq("svixId", svixId)).unique();
+    if (e) await ctx.db.patch(e._id, { outcome });
+  },
+});
+
+/** Connections that can talk to Resend, for background jobs. */
+export const activeConnections = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("resendConnections").collect();
+    return all.filter((c) => c.status === "ok").map((c) => ({ id: c._id, userId: c.userId }));
   },
 });
