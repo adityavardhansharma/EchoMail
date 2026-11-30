@@ -182,6 +182,16 @@
 ### 1.11 Trash
 * Auto-delete after 30 days, including R2 objects.
 
+### Phase 1 Decisions
+* **Storage:** R2 when `R2_*` is set on the deployment; otherwise Convex file storage, so local development needs no bucket. Every file goes through one ownership-checked action that returns a link valid ~5 minutes.
+* **Received mail** is fetched with `html_format=cid`: inline images stay attachments we store, and stray `data:` images are moved out of the HTML too.
+* **Unknown recipients** on a verified domain are dropped until catch-all (Phase 3). Each Resend email id is recorded once (stored or dropped), so webhook retries and the 10-minute reconciliation never double up.
+* **Threading:** `In-Reply-To` / `References` first; then same normalized subject and exact participants within 7 days. A reply to an archived thread returns it to the inbox; trash stays trash.
+* **New sent conversations** are filed under Done and Sent, not the inbox.
+* **Mail frames** can't be measured without same-origin access, so their height is estimated from structure and they scroll past it. Link destinations show as the native tooltip.
+* **Categories** are a first guess at ingest (list headers → newsletter, receipt-like subjects → record, no-reply senders → update, else people), shown as row shapes; Phase 2 adds overrides.
+* **Folders in Phase 1:** Inbox, Starred, Sent, Done, Trash, Drafts. Reply later, Set aside and Snoozed arrive with Phase 2.
+
 ---
 
 ## Phase 2 — Productivity & Views
