@@ -9,6 +9,8 @@
  */
 
 import type * as account from "../account.js";
+import type * as aliasActions from "../aliasActions.js";
+import type * as aliases from "../aliases.js";
 import type * as crons from "../crons.js";
 import type * as domainActions from "../domainActions.js";
 import type * as domains from "../domains.js";
@@ -18,6 +20,7 @@ import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as ingest from "../ingest.js";
 import type * as lib_actionUser from "../lib/actionUser.js";
+import type * as lib_aliases from "../lib/aliases.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_domainState from "../lib/domainState.js";
@@ -53,6 +56,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   account: typeof account;
+  aliasActions: typeof aliasActions;
+  aliases: typeof aliases;
   crons: typeof crons;
   domainActions: typeof domainActions;
   domains: typeof domains;
@@ -62,6 +67,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   ingest: typeof ingest;
   "lib/actionUser": typeof lib_actionUser;
+  "lib/aliases": typeof lib_aliases;
   "lib/auth": typeof lib_auth;
   "lib/crypto": typeof lib_crypto;
   "lib/domainState": typeof lib_domainState;
