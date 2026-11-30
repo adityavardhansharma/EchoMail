@@ -153,6 +153,10 @@ export default defineSchema({
     records: v.array(dnsRecord),
     createdAt: v.number(),
     checkedAt: v.number(),
+    // Phase 3
+    forAliases: v.optional(v.boolean()), // an alias subdomain like relay.example.com
+    catchAll: v.optional(v.boolean()), // unknown addresses here become aliases on first mail
+    catchAllTo: v.optional(v.id("addresses")), // the inbox catch-all aliases deliver to
   })
     .index("by_user", ["userId", "name"])
     .index("by_resend", ["resendId"]),
@@ -197,6 +201,7 @@ export default defineSchema({
     noReply: v.optional(v.boolean()), // follow-up came due with no answer
     hiddenFromInbox: v.optional(v.boolean()), // a sender inbox took it out of the main inbox
     lastFromAddress: v.optional(v.string()),
+    aliasId: v.optional(v.id("aliases")), // Phase 3: the alias it arrived on
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -238,6 +243,7 @@ export default defineSchema({
     unsubscribedAt: v.optional(v.number()),
     invite: v.optional(inviteInfo),
     spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
+    aliasId: v.optional(v.id("aliases")),
     auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
     searchText: v.string(),
     hasAttachments: v.boolean(),
@@ -300,6 +306,7 @@ export default defineSchema({
     sendJob: v.optional(v.id("_scheduled_functions")),
     sendKind: v.optional(v.union(v.literal("undo"), v.literal("later"))),
     followUpDays: v.optional(v.number()),
+    fromAliasId: v.optional(v.id("aliases")), // Phase 3: send from an alias instead of an address
   })
     .index("by_send_at", ["userId", "sendAt"])
     .index("by_user", ["userId", "updatedAt"])
@@ -379,6 +386,61 @@ export default defineSchema({
     query: v.string(),
     order: v.number(),
   }).index("by_user", ["userId", "order"]),
+
+  // ---------------- Phase 3: privacy & addressing ----------------
+
+  /** A private address that delivers to an inbox and/or verified outside mailboxes. */
+  aliases: defineTable({
+    userId: v.id("users"),
+    domainId: v.id("domains"),
+    address: v.string(), // lowercase, full
+    kind: v.union(v.literal("random"), v.literal("custom"), v.literal("catchall")),
+    label: v.string(),
+    note: v.optional(v.string()),
+    status: v.union(v.literal("on"), v.literal("off"), v.literal("deleted")), // deleted = tombstone: blocked forever, never reissued
+    toAddressId: v.optional(v.id("addresses")), // deliver into this EchoMail inbox
+    toKind: v.optional(kind), // e.g. newsletter = the Feed
+    forwardTo: v.array(v.id("forwardDestinations")),
+    received: v.number(),
+    forwarded: v.number(),
+    replied: v.number(),
+    sent: v.number(),
+    blocked: v.number(),
+    lastAt: v.optional(v.number()),
+    trusted: v.array(v.string()), // sender organizations this alias was made for
+    leak: v.optional(v.object({ domains: v.array(v.string()), messages: v.number(), senders: v.array(v.string()), since: v.number() })),
+    createdAt: v.number(),
+  })
+    .index("by_user", ["userId", "createdAt"])
+    .index("by_address", ["address"]),
+
+  /** Outside mailboxes aliases may forward to; each must confirm by link first. */
+  forwardDestinations: defineTable({
+    userId: v.id("users"),
+    email: v.string(),
+    verified: v.boolean(),
+    tokenHash: v.optional(v.string()),
+    sentAt: v.optional(v.number()),
+    verifiedAt: v.optional(v.number()),
+  })
+    .index("by_user", ["userId", "email"])
+    .index("by_token", ["tokenHash"]),
+
+  /**
+   * One per (alias, outside sender). Forwards come from it; a reply sent to it from a verified
+   * destination goes back out from the alias, so the destination's address never shows.
+   */
+  reverseAliases: defineTable({
+    userId: v.id("users"),
+    aliasId: v.id("aliases"),
+    address: v.string(),
+    contact: v.string(),
+    contactName: v.optional(v.string()),
+    lastMessageId: v.optional(v.string()), // the contact's latest Message-ID, for threading replies
+    createdAt: v.number(),
+  })
+    .index("by_address", ["address"])
+    .index("by_alias_contact", ["aliasId", "contact"]),
 
   /** Senders whose remote images always load. */
   imageAllow: defineTable({
