@@ -132,6 +132,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side .si .n { font: 450 11px var(--font-mono); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .side .si.on .n { color: var(--ink-soft); }
 .si.ad { font-family: var(--font-mono); font-size: 11.5px; }
+.acct { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px 0 6px; border: 1px solid transparent; border-radius: 9px; background: none; font-weight: 600; text-align: left; color: var(--ink); }
+.acct:hover, .acct.open { background: var(--lift); }
+.acct.here { border-color: var(--line); }
+.acct svg { color: var(--ink-faint); }
+.menu.acct-menu { top: calc(100% + 4px); left: 0; right: 0; min-width: 0; }
+.menu button[aria-current="page"] { color: var(--ink); background: var(--lift); }
+.menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.side-gap { height: 10px; flex: none; }
 .si.more { gap: 6px; color: var(--ink-faint); font-size: 12px; }
 .si .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 

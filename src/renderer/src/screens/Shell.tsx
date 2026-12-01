@@ -8,6 +8,7 @@ import { useKeys } from "../lib/keys";
 import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
+import { AccountMenu } from "../mail/AccountMenu";
 import { ThreadList } from "../mail/ThreadList";
 import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/ThreadView";
 import { Compose } from "../mail/Compose";
@@ -836,10 +837,15 @@ function Window() {
       <div className="flex min-h-0 pr-2">
         {!focus && (
           <nav className="side" aria-label="Mailboxes">
-            <div className="mb-2 flex h-8 flex-none items-center gap-2 px-1.5 font-semibold">
-              <span className="av">{me?.username.slice(0, 2) ?? "··"}</span>
-              <span className="truncate">{me?.username ?? "…"}</span>
-            </div>
+            <AccountMenu
+              name={me?.username ?? "…"}
+              current={route.view}
+              aliases={aliasData?.on ?? 0}
+              resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
+              onGo={(view) => go({ view })}
+              onReconnect={() => setOverlay("reconnect")}
+              onSignOut={() => void signOut()}
+            />
             <Button variant="primary" block keys={["C"]} onClick={() => void compose("new")}>
               Compose
             </Button>
@@ -911,38 +917,11 @@ function Window() {
                 <span className="n">{team.invites.length}</span>
               </button>
             )}
-            <div className="side-label">Reach</div>
+            <div className="side-gap" />
             <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
             </button>
-            <div className="side-label">Privacy</div>
-            <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
-              Aliases
-              {!!aliasData?.on && <span className="n">{aliasData.on}</span>}
-            </button>
-            <div className="side-label">Setup</div>
-            <button className={route.view === "domains" ? "si on" : "si"} onClick={() => go({ view: "domains" })}>
-              Domains
-            </button>
-            <button className={route.view === "settings" ? "si on" : "si"} onClick={() => go({ view: "settings" })}>
-              Settings
-              <span className="n inline-flex gap-1">
-                <Kbd keys={["Ctrl", ","]} />
-              </span>
-            </button>
             <span className="flex-1" />
-            <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">
-              <button className="si" onClick={() => (needsReconnect ? setOverlay("reconnect") : undefined)}>
-                Resend
-                <span className="n">{needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}</span>
-              </button>
-              <button className="si" onClick={() => void signOut()}>
-                Sign out
-                <span className="n inline-flex gap-1">
-                  <Kbd keys={["Ctrl", "Q"]} />
-                </span>
-              </button>
-            </div>
           </nav>
         )}
         <main className={`sheet relative flex min-w-0 flex-1 flex-col ${focus ? "ml-2" : ""}`}>
