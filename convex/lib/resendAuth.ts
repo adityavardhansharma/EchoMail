@@ -58,22 +58,24 @@ export async function bearerForConnection(ctx: ActionCtx, id: Id<"resendConnecti
 /** Runs a Resend call; a 401 flips the connection to "reconnect" so the app shows the Reconnect prompt. */
 export async function withResend<T>(ctx: ActionCtx, id: Id<"resendConnections">, fn: (bearer: string) => Promise<T>): Promise<T> {
   const bearer = await bearerForConnection(ctx, id);
+  let stopped: "daily" | "monthly" | undefined;
   try {
     return await fn(bearer);
   } catch (e) {
     if (e instanceof ResendError && e.status === 401) await ctx.runMutation(internal.users.markReconnect, { id });
+    if (e instanceof ResendError && (e.code === "daily_quota_exceeded" || e.code === "monthly_quota_exceeded")) stopped = e.code === "daily_quota_exceeded" ? "daily" : "monthly";
     throw e;
   } finally {
-    await storeUsage(ctx, id, bearer);
+    await storeUsage(ctx, id, bearer, stopped);
   }
 }
 
 /** Keep the usage Resend just reported. Never lets bookkeeping break the call it rode on. */
-async function storeUsage(ctx: ActionCtx, id: Id<"resendConnections">, bearer: string) {
+async function storeUsage(ctx: ActionCtx, id: Id<"resendConnections">, bearer: string, stopped?: "daily" | "monthly") {
   const u = takeUsage(bearer);
-  if (!u) return;
+  if (!u && !stopped) return;
   try {
-    await ctx.runMutation(internal.usage.record, { connectionId: id, ...u });
+    await ctx.runMutation(internal.usage.record, { connectionId: id, ...u, stopped });
   } catch {
     /* usage is informational */
   }

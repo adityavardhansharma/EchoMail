@@ -12,8 +12,9 @@ export const record = internalMutation({
     rateLimit: v.optional(v.number()),
     rateRemaining: v.optional(v.number()),
     rateReset: v.optional(v.number()),
+    stopped: v.optional(v.union(v.literal("daily"), v.literal("monthly"))),
   },
-  handler: async (ctx, { connectionId, rateReset: _reset, ...seen }) => {
+  handler: async (ctx, { connectionId, rateReset: _reset, stopped, ...seen }) => {
     const conn = await ctx.db.get(connectionId);
     if (!conn) return;
     const now = Date.now();
@@ -28,6 +29,11 @@ export const record = internalMutation({
       monthlyUsed: seen.monthlyUsed ?? (prev?.month === month ? prev.monthlyUsed : undefined),
       rateLimit: seen.rateLimit ?? prev?.rateLimit,
       rateRemaining: seen.rateRemaining ?? prev?.rateRemaining,
+      stopped: stopped
+        ? { kind: stopped, at: now }
+        : prev?.stopped && (prev.stopped.kind === "daily" ? dayKey(prev.stopped.at) === day : monthKey(prev.stopped.at) === month)
+          ? prev.stopped
+          : undefined,
       at: now,
     };
     if (prev) await ctx.db.patch(prev._id, next);
