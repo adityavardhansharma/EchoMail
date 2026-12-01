@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
-import { initials, shortTime } from "../lib/format";
+import { initials, longTime, plural, shortTime } from "../lib/format";
 import { useMail } from "../lib/mail";
 
 export type ContactRow = { address: string; name: string | null; nameSource: "you" | "self" | "others" | null; sent: number; received: number; lastAt: number };
@@ -19,6 +19,79 @@ function ContactListRow({ c, on, onClick }: { c: ContactRow; on: boolean; onClic
         <span>{c.name ? c.address : `${c.sent} sent · ${c.received} received`}</span>
       </div>
     </button>
+  );
+}
+
+const SOURCE: Record<string, string> = {
+  you: "Name set by you",
+  self: "The name their mail is sent with",
+  others: "Name from a To or Cc line",
+};
+
+function ContactDetail({ address }: { address: string }) {
+  const { token } = useMail();
+  const c = useQuery(api.people.contact, { sessionToken: token, address });
+  if (c === undefined) return <div className="pane" aria-busy />;
+  if (c === null) return <div className="pane empty d3">This contact is gone.</div>;
+  return (
+    <div className="pane">
+      <div className="scroll">
+        <div className="contact-page">
+          <div className="flex items-center gap-4">
+            <span className="av lg">{initials({ name: c.name ?? undefined, address: c.address })}</span>
+            <div className="min-w-0 flex-1">
+              <h1 className={`m-0 truncate text-[26px] leading-[32px] font-semibold tracking-[-0.03em] ${c.name ? "" : "mono text-[20px]"}`} data-selectable>
+                {c.name ?? c.address}
+              </h1>
+              {c.name && (
+                <div className="mono d2 mt-0.5 truncate" data-selectable>
+                  {c.address}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="mt-2 text-[12px] text-ink-faint">{c.name ? SOURCE[c.nameSource ?? "others"] : "No name yet. It fills in when they write to you."}</div>
+
+          <div className="contact-stats">
+            <div>
+              <b>{c.received}</b>
+              <span>from them</span>
+            </div>
+            <div>
+              <b>{c.sent}</b>
+              <span>from you</span>
+            </div>
+            <div>
+              <b>{shortTime(c.lastAt)}</b>
+              <span>last mail</span>
+            </div>
+            <div>
+              <b>{shortTime(c.since)}</b>
+              <span>first mail</span>
+            </div>
+          </div>
+
+          <section className="mt-7">
+            <div className="sec-head">
+              <span>Latest from them</span>
+            </div>
+            {c.recent.length ? (
+              c.recent.map((m) => (
+                <div key={m.id} className="contact-mail">
+                  <span className="truncate font-medium">{m.subject || "(no subject)"}</span>
+                  <span className="d3 truncate">{m.snippet}</span>
+                  <span className="mono d3 flex-none" title={longTime(m.date)}>
+                    {shortTime(m.date)}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="d3 py-2 text-[12.5px]">{c.sent ? `Nothing from them yet; you've written ${plural(c.sent, "time")}.` : "Nothing from them yet."}</div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -67,7 +140,7 @@ export function ContactsScreen() {
           ))}
         </div>
       </div>
-      <div className="pane" />
+      {cur ? <ContactDetail key={cur.address} address={cur.address} /> : <div className="pane" />}
     </div>
   );
 }

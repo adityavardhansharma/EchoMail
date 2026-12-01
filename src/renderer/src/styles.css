@@ -161,6 +161,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .contact-search:focus-within { border-color: var(--edge); }
 .contact-search input { all: unset; flex: 1; min-width: 0; font-size: 13px; color: var(--ink); user-select: text; }
 .contact-search input::placeholder { color: var(--ink-faint); }
+.contact-page { max-width: 720px; padding: 32px 36px 48px; }
+.av.lg { width: 52px; height: 52px; border-radius: 16px; font-size: 15px; }
+.contact-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 24px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.contact-stats > div { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; }
+.contact-stats > div + div { border-left: 1px solid var(--line); }
+.contact-stats b { font: 600 17px/1.1 var(--font-sans); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.contact-stats span { font-size: 11.5px; color: var(--ink-faint); }
+.contact-mail { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 12.5px; }
 .pane.domains-list { flex: none; width: 300px; border-right: 1px solid var(--line); }
 .pane.settings-nav { flex: none; width: 220px; border-right: 1px solid var(--line); }
 .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 46px; flex: none; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--line); }
