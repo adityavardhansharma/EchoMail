@@ -163,7 +163,20 @@ function InviteCard({ m }: { m: Message }) {
   );
 }
 
-export function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply: (mode: ReplyMode, id: Id<"messages">) => void; loadKey: number; kind: string }) {
+export function MessageCard({
+  m,
+  onReply,
+  loadKey,
+  kind,
+  replyHere = true,
+}: {
+  m: Message;
+  onReply: (mode: ReplyMode, id: Id<"messages">) => void;
+  loadKey: number;
+  kind: string;
+  /** The last message gets the reply bar under the thread instead, so it skips its own button. */
+  replyHere?: boolean;
+}) {
   const { token, say, attempt } = useMail();
   const allow = useMutation(api.mail.allowImages);
   const unsubscribe = useAction(api.mailActions.unsubscribe);
@@ -191,9 +204,11 @@ export function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply
         <AuthWarning m={m} />
         <span className="flex-1" />
         <span className="mono d3 whitespace-nowrap">{longTime(m.date)}</span>
-        <Button className="s" keys={["R"]} onClick={() => onReply("reply", m.id)}>
-          Reply
-        </Button>
+        {replyHere && (
+          <Button className="s ghost" title="Reply to this message" onClick={() => onReply("reply", m.id)}>
+            Reply
+          </Button>
+        )}
       </div>
       {m.unsubscribe && m.direction === "in" && (kind === "newsletter" || !!m.listId) && (
         <div className="strip">
@@ -382,10 +397,10 @@ export function ThreadView({
                   <span className="mono d3">{longTime(m.date)}</span>
                 </button>
               );
-            return <MessageCard key={m.id} m={m} onReply={onReply} loadKey={m.id === last.id ? loadImagesKey : 0} kind={t.folder === "spam" ? "spam" : t.kind} />;
+            return <MessageCard key={m.id} m={m} onReply={onReply} loadKey={m.id === last.id ? loadImagesKey : 0} kind={t.folder === "spam" ? "spam" : t.kind} replyHere={m.id !== last.id} />;
           })}
           {last && (
-            <div className="mt-2 flex gap-2 pl-[34px]">
+            <div className="reply-bar">
               <Button keys={["R"]} onClick={() => onReply("reply", last.id)}>
                 Reply
               </Button>

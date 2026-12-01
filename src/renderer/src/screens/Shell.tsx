@@ -121,7 +121,8 @@ function Window() {
   const settings = useQuery(api.settings.get, { sessionToken: token });
   const updateSettings = useMutation(api.settings.update);
   const counts = useQuery(api.mail.counts, { sessionToken: token });
-  const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const addressList = useQuery(api.domains.addresses, { sessionToken: token });
+  const addresses = addressList ?? [];
   const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
   const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
   const aliasData = useQuery(api.aliases.list, { sessionToken: token });
@@ -534,7 +535,8 @@ function Window() {
     (threadView ?? <div className="pane empty d3">{route.view === "search" ? "Pick a result to read it." : "Nothing selected."}</div>)
   );
 
-  const noAddresses = addresses.length === 0;
+  // Only "no addresses" once the list has loaded; while it loads the inbox stays blank rather than asking for setup.
+  const noAddresses = addressList !== undefined && addressList.length === 0;
   const inboxZero =
     route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
   const doneToday = settings?.doneToday;
@@ -577,9 +579,10 @@ function Window() {
       />
     );
   else if (isScreener && !composeId) body = <Screener onOpen={(sender) => searchFor(`in:screener from:${sender}`)} />;
+  else if (inboxZero && !composeId && addressList === undefined) body = <div className="pane" aria-busy />;
   else if (inboxZero && !composeId)
     body = (
-      <div className="pane relative grid place-items-center">
+      <div className="pane stage">
         <div className="rings pointer-events-none absolute inset-0" aria-hidden />
         <div className="relative flex flex-col items-center gap-2.5 text-center">
           <span className="mark mb-3.5" style={{ width: 64, height: 64, borderWidth: 3, background: "radial-gradient(circle, var(--ink) 0 10px, transparent 11px)" }} />
@@ -915,7 +918,10 @@ function Window() {
               Domains
             </button>
             <button className={route.view === "settings" ? "si on" : "si"} onClick={() => go({ view: "settings" })}>
-              Settings <span className="n">,</span>
+              Settings
+              <span className="n inline-flex gap-1">
+                <Kbd keys={["Ctrl", ","]} />
+              </span>
             </button>
             <span className="flex-1" />
             <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">

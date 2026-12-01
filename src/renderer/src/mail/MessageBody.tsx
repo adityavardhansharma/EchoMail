@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { prepareMessageHtml } from "../lib/sanitize";
+import { prepareMessageHtml, type Palette } from "../lib/sanitize";
 import { useMail } from "../lib/mail";
 
 type Att = { id: Id<"attachments">; inline: boolean; contentId: string | null; status: string };
@@ -34,6 +34,28 @@ function useInlineUrls(atts: Att[], needed: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, needed, token]);
   return { urls, loading: needed && ids.length > 0 && Object.keys(urls).length === 0 };
+}
+
+/** The app's live colors (they follow the system theme), so undesigned mail reads like the rest of the app. */
+function usePalette(): Palette {
+  const read = (): Palette => {
+    const css = getComputedStyle(document.documentElement);
+    const v = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
+    return { bg: v("--sheet", "#131315"), ink: v("--ink", "#ededef"), soft: v("--ink-soft", "#a0a0a8"), faint: v("--ink-faint", "#7d7d86"), line: v("--edge", "#33333a"), dark: css.colorScheme !== "light" };
+  };
+  const [palette, setPalette] = useState(read);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => setPalette(read());
+    mq.addEventListener("change", update);
+    const obs = new MutationObserver(update);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      mq.removeEventListener("change", update);
+      obs.disconnect();
+    };
+  }, []);
+  return palette;
 }
 
 /** Quoted lines in plain-text mail are dimmed. */
@@ -87,9 +109,10 @@ export function MessageBody({
 
   const source = html ?? stored;
   const { urls, loading } = useInlineUrls(attachments, !!source);
+  const palette = usePalette();
   const prepared = useMemo(
-    () => (source && !loading ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls }) : null),
-    [source, loading, allowRemote, urls],
+    () => (source && !loading ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls, palette }) : null),
+    [source, loading, allowRemote, urls, palette],
   );
 
   useEffect(() => {
@@ -103,9 +126,9 @@ export function MessageBody({
   }
   if (!prepared) return <div className="mb d3">Loading…</div>;
   // Without same-origin access the frame can't be measured, so size it from its structure and let it scroll beyond that.
-  const estimate = Math.min(1800, Math.max(120, prepared.heightHint));
+  const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
   return (
-    <div className="mb">
+    <div className={`mb ${prepared.adaptive ? "flush" : "page"}`}>
       <iframe
         title="Message"
         sandbox="allow-popups allow-popups-to-escape-sandbox"
