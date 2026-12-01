@@ -96,14 +96,22 @@ function AddDomain({ onDone, onCancel }: { onDone: (id: Id<"domains">) => void; 
   );
 }
 
-function NewAddress({ d }: { d: Domain }) {
+function NewAddress({ d, startOpen }: { d: Domain; startOpen: boolean }) {
   const { token, say } = useMail();
   const create = useMutation(api.domains.createAddress);
   const [local, setLocal] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(startOpen);
   if (!d.unlocked)
-    return <div className="note mt-3">Addresses unlock once the records above verify. Add them at your registrar, then press V to check.</div>;
+    return <div className="note mt-3">Addresses unlock once the DNS records below verify. Add them at your registrar, then press V to check.</div>;
+  if (!open)
+    return (
+      <button className="addr-row add" onClick={() => setOpen(true)}>
+        <span className="mono d3 w-[7px] text-center">+</span>
+        New address
+      </button>
+    );
   return (
     <form
       className="mt-4 flex flex-col gap-3"
@@ -122,7 +130,7 @@ function NewAddress({ d }: { d: Domain }) {
     >
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[180px] flex-1 max-w-[260px]">
-          <Field label="New address" mono placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
+          <Field label="New address" mono autoFocus={!startOpen} placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
         </div>
         <div className="min-w-[160px] flex-1 max-w-[240px]">
           <Field label="Name on sent mail" placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
@@ -130,6 +138,11 @@ function NewAddress({ d }: { d: Domain }) {
         <Button type="submit" variant="primary" disabled={!local.trim()} className="mb-[4px]">
           Create inbox
         </Button>
+        {!startOpen && (
+          <Button variant="ghost" className="mb-[4px]" onClick={() => (setOpen(false), setLocal(""), setName(""), setError(null))}>
+            Cancel
+          </Button>
+        )}
       </div>
       <ErrorNote>{error}</ErrorNote>
     </form>
@@ -246,6 +259,35 @@ function DomainDetail({ d }: { d: Domain }) {
             </p>
           )}
         </header>
+        <section className="mt-7">
+          <div className="sec-head">
+            <span>Addresses</span>
+            <span className="mono d3">{d.addresses.length}</span>
+          </div>
+          {d.addresses.map((a) => (
+            <div key={a.id} className="addr-row">
+              <span className="g person x" />
+              <span className="mono" data-selectable>
+                {a.address}
+              </span>
+              <span className="d3 truncate">{a.displayName}</span>
+              <span className="flex-1" />
+              <Button
+                variant="ghost"
+                className="s reveal"
+                onClick={() =>
+                  void attempt(async () => {
+                    await remove({ sessionToken: token, addressId: a.id });
+                    say(`${a.address} removed. Its mail stays in All Inboxes.`);
+                  })
+                }
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+          <NewAddress d={d} startOpen={d.addresses.length === 0} />
+        </section>
       <table className="tbl">
         <colgroup>
           <col style={{ width: 40 }} />
@@ -287,32 +329,6 @@ function DomainDetail({ d }: { d: Domain }) {
         </tbody>
       </table>
       <DomainOptions d={d} />
-      <div className="mt-8 mb-1 d3">Addresses</div>
-      {d.addresses.length > 0 && (
-        <div className="flex flex-col">
-          {d.addresses.map((a) => (
-            <div key={a.id} className="flex h-10 items-center gap-3 border-b border-line">
-              <span className="g person x" />
-              <span className="mono">{a.address}</span>
-              <span className="d3">{a.displayName}</span>
-              <span className="flex-1" />
-              <Button
-                variant="ghost"
-                className="s"
-                onClick={() =>
-                  void attempt(async () => {
-                    await remove({ sessionToken: token, addressId: a.id });
-                    say(`${a.address} removed. Its mail stays in All Inboxes.`);
-                  })
-                }
-              >
-                Remove
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-      <NewAddress d={d} />
       </div>
     </div>
   );
