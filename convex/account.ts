@@ -390,3 +390,44 @@ export const disableTwoFactor = action({
     return { ok: true };
   },
 });
+
+/**
+ * Deletes the account for good: every mail, file and setting in Convex and R2, EchoMail's webhook in Resend,
+ * and the stored Resend credentials (OAuth grants are revoked). Needs the password, and the code when 2FA is on.
+ */
+export const deleteAccount = action({
+  args: { sessionToken: v.string(), password: v.string(), code: v.optional(v.string()), confirm: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; removed: number } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    const user = r.user;
+    if (a.confirm.trim().toLowerCase() !== user.username) return fail(`Type your username, ${user.username}, to confirm.`);
+    if (user.totp && !(await secondFactorOk(ctx, user._id, a.code ?? ""))) return fail("Enter the code from your authenticator app.");
+    await ctx.runMutation(internal.users.setDeleting, { userId: user._id });
+
+    // Resend first, while the credentials still exist. Failures here don't stop the deletion.
+    const conn = await ctx.runQuery(internal.users.connectionByUser, { userId: user._id });
+    if (conn) {
+      try {
+        const bearer = await bearerForConnection(ctx, conn._id);
+        await deleteWebhook(bearer, conn.webhookId);
+      } catch {
+        /* access already revoked, or the webhook is gone */
+      }
+      try {
+        const creds = await decryptJson<StoredCredentials>(conn.credentials);
+        if (creds.kind === "oauth") await revokeGrant({ clientId: oauthClientId(), refreshToken: creds.refreshToken });
+      } catch {
+        /* nothing left to revoke */
+      }
+    }
+    let removed = 0;
+    for (let i = 0; i < 2000; i++) {
+      const step = await ctx.runMutation(internal.purge.chunk, { userId: user._id });
+      removed += step.removed;
+      if (step.keys.length) await deleteR2Keys(step.keys);
+      if (step.done) break;
+    }
+    return { ok: true, removed };
+  },
+});
