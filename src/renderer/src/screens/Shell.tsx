@@ -855,6 +855,7 @@ function Window() {
     boxItem("spam", false, counts?.spam, !!counts?.spam),
     boxItem("trash", false),
   ];
+  const limit = useQuery(api.usage.status, { sessionToken: token });
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
@@ -1053,6 +1054,17 @@ function Window() {
           )
         )}
         <span className="flex-1" />
+        {limit && (
+          <button
+            className="echo-limit"
+            title="Open Usage and limits"
+            onClick={() => (setSettingsAt({ section: "Usage and limits" }), go({ view: "settings" }))}
+          >
+            {limit.stopped
+              ? `Resend stopped ${limit.kind === "daily" ? "today's" : "this month's"} mail`
+              : `${limit.pct}% of ${limit.kind === "daily" ? "today's" : "this month's"} Resend limit · ${limit.left} left`}
+          </button>
+        )}
         {hints.map(([keys, label]) => (
           <span key={label} className="echo-hint">
             <Kbd keys={keys} />

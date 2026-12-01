@@ -95,6 +95,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .echo-mode::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
 .echo-say { color: var(--ink); animation: fade .18s ease-out both; }
 .echo-hint { display: inline-flex; align-items: center; gap: 6px; }
+.echo-limit { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border: 1px dashed var(--ink-faint); border-radius: 7px; background: none; color: var(--ink); font: inherit; }
+.echo-limit::before { content: ""; width: 6px; height: 6px; transform: rotate(45deg); background: var(--ink); }
+.echo-limit:hover { background: var(--lift); }
 @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
 
 /* brand moment */

@@ -3,7 +3,7 @@
 import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
 import { maybeUser } from "./lib/auth";
-import { dayKey, FREE, monthKey, planOf, untilUtcMidnight } from "./lib/usage";
+import { dayKey, FREE, monthKey, planOf, untilUtcMidnight, warning } from "./lib/usage";
 
 export const record = internalMutation({
   args: {
@@ -66,5 +66,36 @@ export const get = query({
       storage: { bytes: files.reduce((s, f) => s + (f.copiedFrom ? 0 : f.size), 0), files: files.length, partial: files.length === STORAGE_SCAN },
       stopped: u?.stopped && (u.stopped.kind === "daily" ? dayKey(u.stopped.at) === dayKey(now) : monthKey(u.stopped.at) === monthKey(now)) ? u.stopped : null,
     };
+  },
+});
+
+/**
+ * What the echo line needs, and nothing more: null while usage is under the user's line.
+ * Kept separate from `get` so the whole app doesn't subscribe to the storage scan.
+ */
+export const status = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return null;
+    const conn = await ctx.db.query("resendConnections").withIndex("by_user", (q) => q.eq("userId", userId)).first();
+    const u = conn ? await ctx.db.query("usage").withIndex("by_connection", (q) => q.eq("connectionId", conn._id)).unique() : null;
+    if (!u) return null;
+    const now = Date.now();
+    const s = await ctx.db.query("settings").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+    const line = s?.usageWarnAt ?? 80;
+    const day = dayKey(now);
+    if (u.stopped && (u.stopped.kind === "daily" ? dayKey(u.stopped.at) === day : monthKey(u.stopped.at) === monthKey(now)))
+      return { kind: u.stopped.kind, stopped: true as const, left: 0, pct: 100, day, notify: s?.notifyLowQuota !== false };
+    const free = planOf(u) === "free";
+    if (free && u.day === day && u.dailyUsed !== undefined) {
+      const w = warning(u.dailyUsed, FREE.daily, line);
+      if (w.over) return { kind: "daily" as const, stopped: false as const, left: w.left, pct: w.pct, day, notify: s?.notifyLowQuota !== false, resetsIn: untilUtcMidnight(now) };
+    }
+    if (free && u.month === monthKey(now) && u.monthlyUsed !== undefined) {
+      const w = warning(u.monthlyUsed, FREE.monthly, line);
+      if (w.over) return { kind: "monthly" as const, stopped: false as const, left: w.left, pct: w.pct, day, notify: false };
+    }
+    return null;
   },
 });
