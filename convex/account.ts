@@ -341,3 +341,52 @@ export const changePassword = action({
     return { ok: true, sessionToken: await newSession(ctx, userId, a.device) };
   },
 });
+
+// ---------- Phase 4: two-factor setup and account deletion ----------
+
+async function userWithPassword(ctx: ActionCtx, sessionToken: string, password: string): Promise<{ error: string } | { user: Doc<"users"> }> {
+  const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken });
+  if (!userId) return { error: "You're signed out. Sign in again." };
+  const user = await ctx.runQuery(internal.users.byId, { userId });
+  if (!user || !(await verifySecret(password, user.passwordHash))) return { error: "That password is wrong." };
+  return { user };
+}
+
+/** Starts two-factor setup: a new secret the app shows as a key and an otpauth link. Not on until the first code. */
+export const beginTwoFactor = action({
+  args: { sessionToken: v.string(), password: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; secret: string; uri: string } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    if (r.user.totp) return fail("Two-factor sign-in is already on.");
+    const secret = base32Encode(randomBytes(20));
+    await ctx.runMutation(internal.users.setTotpPending, { userId: r.user._id, secret: await encryptJson(secret) });
+    return { ok: true, secret, uri: otpauthUri({ secret, account: r.user.username }) };
+  },
+});
+
+export const confirmTwoFactor = action({
+  args: { sessionToken: v.string(), code: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
+    if (!userId) return fail("You're signed out. Sign in again.");
+    const user = await ctx.runQuery(internal.users.byId, { userId });
+    if (!user?.totpPending) return fail("Start the setup again.");
+    const step = await verifyTotp(await decryptJson<string>(user.totpPending), a.code);
+    if (step === null) return fail("That code doesn't match. Check the time on your phone and try the next code.");
+    await ctx.runMutation(internal.users.enableTotp, { userId, step });
+    return { ok: true };
+  },
+});
+
+export const disableTwoFactor = action({
+  args: { sessionToken: v.string(), password: v.string(), code: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    if (!r.user.totp) return { ok: true };
+    if (!(await secondFactorOk(ctx, r.user._id, a.code))) return fail("That code is wrong or was already used.");
+    await ctx.runMutation(internal.users.disableTotp, { userId: r.user._id });
+    return { ok: true };
+  },
+});
