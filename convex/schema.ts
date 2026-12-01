@@ -71,7 +71,26 @@ export default defineSchema({
     username: v.string(), // lowercase, unique
     passwordHash: v.string(), // scrypt$N$r$p$salt$hash
     createdAt: v.number(),
+    // Phase 4: two-factor sign-in (TOTP). The secret is encrypted; pending holds a secret until its first code.
+    totp: v.optional(encrypted),
+    totpPending: v.optional(encrypted),
+    totpLastStep: v.optional(v.number()), // a code is accepted once
+    totpEnabledAt: v.optional(v.number()),
+    deleting: v.optional(v.boolean()), // account deletion in progress: sign-in refused
   }).index("by_username", ["username"]),
+
+  /** A password was right but a second factor is still needed (sign-in, or a Resend-based reset). */
+  loginTickets: defineTable({
+    userId: v.id("users"),
+    ticketHash: v.string(),
+    purpose: v.union(v.literal("signin"), v.literal("reset")),
+    device: v.string(),
+    payload: v.optional(encrypted), // reset: the new password hash and Resend credentials, applied after the code
+    tries: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_ticket", ["ticketHash"])
+    .index("by_user", ["userId"]),
 
   sessions: defineTable({
     userId: v.id("users"),
@@ -137,7 +156,8 @@ export default defineSchema({
     outcome: v.optional(v.string()),
   })
     .index("by_svix", ["svixId"])
-    .index("by_received", ["receivedAt"]),
+    .index("by_received", ["receivedAt"])
+    .index("by_connection", ["connectionId"]),
 
   // ---------------- Phase 1: core mail ----------------
 
@@ -251,6 +271,7 @@ export default defineSchema({
     folder,
     unread: v.boolean(),
     starred: v.boolean(),
+    importId: v.optional(v.id("imports")), // Phase 4: came from an .mbox / .eml import
   })
     .index("by_resend", ["resendId"])
     .index("by_message_id", ["userId", "messageId"])
@@ -285,7 +306,9 @@ export default defineSchema({
     userId: v.id("users"),
     outcome: v.string(), // stored | dropped | failed
     at: v.number(),
-  }).index("by_resend", ["resendId"]),
+  })
+    .index("by_resend", ["resendId"])
+    .index("by_user", ["userId"]),
 
   drafts: defineTable({
     userId: v.id("users"),
@@ -442,11 +465,36 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_address", ["address"])
-    .index("by_alias_contact", ["aliasId", "contact"]),
+    .index("by_alias_contact", ["aliasId", "contact"])
+    .index("by_user", ["userId"]),
 
   /** Senders whose remote images always load. */
   imageAllow: defineTable({
     userId: v.id("users"),
     sender: v.string(),
   }).index("by_user", ["userId", "sender"]),
+
+  // ---------------- Phase 4: migration, teams & data ----------------
+
+  /** An .mbox or .eml import. Progress lives here so it can resume after a restart. */
+  imports: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    format: v.union(v.literal("mbox"), v.literal("eml")),
+    size: v.number(),
+    fingerprint: v.string(), // size + mtime + head hash, to resume only the same file
+    placeIn: v.union(v.literal("archive"), v.literal("inbox")), // where mail without folder info goes
+    status: v.union(v.literal("running"), v.literal("paused"), v.literal("done"), v.literal("failed")),
+    offset: v.number(), // bytes read (mbox) or files done (eml)
+    imported: v.number(),
+    duplicates: v.number(),
+    failed: v.number(),
+    error: v.optional(v.string()),
+    startedAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId", "startedAt"])
+    .index("by_fingerprint", ["userId", "fingerprint"]),
+
+
 });
