@@ -563,8 +563,20 @@ function Window() {
   let body: React.ReactNode;
   if (composeId && (route.view === "shared" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
-  else if (route.view === "lists") body = <ListsScreen />;
-  else if (route.view === "broadcasts") body = <BroadcastsScreen onOpenThread={(id) => go({ view: "thread", id })} />;
+  else if (route.view === "lists" || route.view === "broadcasts")
+    body = (
+      <div className="pane">
+        <div className="tabs" role="tablist" aria-label="Broadcasts">
+          <button role="tab" aria-selected={route.view === "broadcasts"} className={`tab ${route.view === "broadcasts" ? "on" : ""}`} onClick={() => go({ view: "broadcasts" })}>
+            Broadcasts
+          </button>
+          <button role="tab" aria-selected={route.view === "lists"} className={`tab ${route.view === "lists" ? "on" : ""}`} onClick={() => go({ view: "lists" })}>
+            Lists
+          </button>
+        </div>
+        {route.view === "lists" ? <ListsScreen /> : <BroadcastsScreen onOpenThread={(id) => go({ view: "thread", id })} />}
+      </div>
+    );
   else if (route.view === "thread")
     body = (
       <div className="panes">
@@ -899,12 +911,9 @@ function Window() {
                 <span className="n">{team.invites.length}</span>
               </button>
             )}
-            <div className="side-label">Broadcasts</div>
-            <button className={route.view === "broadcasts" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
+            <div className="side-label">Reach</div>
+            <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
-            </button>
-            <button className={route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "lists" })}>
-              Lists
             </button>
             <div className="side-label">Privacy</div>
             <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
