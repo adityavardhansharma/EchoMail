@@ -5,7 +5,9 @@ export const RESEND_API = "https://api.resend.com";
 export const apiBase = (): string => (process.env.RESEND_API_BASE || RESEND_API).replace(/\/$/, "");
 
 /** Webhook events EchoMail subscribes to in every connected account. */
-export const WEBHOOK_EVENTS = ["email.received", "domain.updated"] as const;
+export const WEBHOOK_EVENTS = ["email.received", "domain.updated", "email.delivered", "email.bounced", "email.complained", "email.opened", "email.clicked"] as const;
+/** Bumped when WEBHOOK_EVENTS changes, so older connections get their webhook updated once. */
+export const WEBHOOK_EVENTS_VERSION = 2;
 
 export class ResendError extends Error {
   constructor(
@@ -95,6 +97,11 @@ export async function createWebhook(bearer: string, endpoint: string): Promise<{
 export async function deleteWebhook(bearer: string, id: string): Promise<void> {
   const res = await fetch(`${apiBase()}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: `Bearer ${bearer}` } });
   if (!res.ok && res.status !== 404) throw await readError(res);
+}
+
+/** Subscribes an existing webhook to the current event list (Phase 5 adds delivery, open and click events). */
+export async function updateWebhookEvents(bearer: string, id: string, endpoint: string): Promise<void> {
+  await resendFetch(bearer, `/webhooks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ endpoint, events: WEBHOOK_EVENTS }) });
 }
 
 /** Our webhook URL for a route id, on this Convex deployment's HTTP host. */
@@ -230,4 +237,14 @@ export async function sendEmail(bearer: string, email: OutgoingEmail, idempotenc
     headers: { "Idempotency-Key": idempotencyKey.slice(0, 256) },
     body: JSON.stringify(email),
   });
+}
+
+/** Up to 100 emails in one request (broadcasts). Returns Resend's ids in the same order. */
+export async function sendBatch(bearer: string, emails: OutgoingEmail[], idempotencyKey: string): Promise<string[]> {
+  const out = await resendFetch<{ data?: { id: string }[] }>(bearer, "/emails/batch", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey.slice(0, 256) },
+    body: JSON.stringify(emails),
+  });
+  return (out.data ?? []).map((d) => d.id);
 }

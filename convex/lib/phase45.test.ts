@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { base32Decode, base32Encode, hotp, otpauthUri, stepAt, verifyTotp } from "./totp";
 import { buildEml, decodeWords, mboxEntry, parseEml, parseParams, splitMbox, bytesToBinary } from "./mime";
+import { broadcastProblem, contactsFromCsv, matchesSegment, parseCsv, personalize, renderBroadcast, segmentLabel } from "./lists";
 
 const enc = new TextEncoder();
 const bin = (s: string) => bytesToBinary(enc.encode(s));
@@ -125,5 +126,55 @@ describe("MIME", () => {
     const rest = splitMbox(all.slice(partial.consumed), true);
     expect(rest.messages).toEqual(["Subject: two\n\nhi\n"]);
     expect(rest.consumed).toBe(b.length);
+  });
+});
+
+describe("lists", () => {
+  it("parses CSV with quotes and picks columns", () => {
+    expect(parseCsv('a,b\n"x, y","say ""hi"""\n')).toEqual([["a", "b"], ["x, y", 'say "hi"']]);
+    const r = contactsFromCsv("Email;First name;Last name;Company;Tags\nana@x.test;Ana;Lee;Northwind;vip, beta\nnot-an-email;B;C;D;\nana@x.test;dup;;;\n");
+    expect(r.skipped).toBe(2);
+    expect(r.contacts).toEqual([{ email: "ana@x.test", name: "Ana Lee", fields: { company: "Northwind", first_name: "Ana" }, tags: ["vip", "beta"] }]);
+  });
+
+  it("matches segments", () => {
+    const c = { status: "subscribed", tags: ["vip"], fields: { plan: "Pro" }, opens: 0, clicks: 0 };
+    expect(matchesSegment(c, undefined)).toBe(true);
+    expect(matchesSegment({ ...c, status: "unsubscribed" }, undefined)).toBe(false);
+    expect(matchesSegment(c, { tags: ["VIP"], field: { key: "Plan", value: "pro" } })).toBe(true);
+    expect(matchesSegment(c, { engagement: "opened" })).toBe(false);
+    expect(matchesSegment(c, { engagement: "notOpened" })).toBe(true);
+    expect(segmentLabel({ tags: ["vip"], engagement: "clicked" })).toBe("tagged vip, clicked before");
+  });
+
+  it("personalizes with fallbacks", () => {
+    expect(personalize("Hi {{firstName|there}}, {{field.company}} · {{email}}", { email: "a@x.test", name: "Ana Lee", fields: { company: "NW" } })).toBe("Hi Ana, NW · a@x.test");
+    expect(personalize("Hi {{ firstName | there }}", { email: "a@x.test" })).toBe("Hi there");
+  });
+
+  it("renders blocks with the required footer and escapes content", () => {
+    const { html, text } = renderBroadcast(
+      [
+        { type: "heading", text: "Hello {{firstName}}" },
+        { type: "text", text: "We **shipped** <script>. See [notes](https://x.test/n)." },
+        { type: "button", label: "Open", url: "https://x.test/?u={{email}}" },
+        { type: "button", label: "Bad", url: "javascript:alert(1)" },
+        { type: "image", url: "http://insecure.test/a.png" },
+        { type: "divider" },
+      ],
+      { email: "a@x.test", name: "Ana" },
+      { unsubscribeUrl: "https://s.test/u?t=1", postalAddress: "1 Main St\nTown", senderName: "Halcyon", preheader: "News" },
+    );
+    expect(html).toContain("Hello Ana");
+    expect(html).toContain("<strong>shipped</strong> &lt;script&gt;");
+    expect(html).toContain('href="https://x.test/n"');
+    expect(html).toContain("https://x.test/?u=a@x.test");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("insecure.test");
+    expect(html).toContain("1 Main St<br>Town");
+    expect(html).toContain('href="https://s.test/u?t=1"');
+    expect(text).toContain("Unsubscribe: https://s.test/u?t=1");
+    expect(broadcastProblem({ subject: "x", blocks: [{ type: "text", text: "hi" }], postalAddress: "" })).toMatch(/postal address/);
+    expect(broadcastProblem({ subject: "x", blocks: [{ type: "text", text: "hi" }], postalAddress: "1 Main" })).toBeNull();
   });
 });

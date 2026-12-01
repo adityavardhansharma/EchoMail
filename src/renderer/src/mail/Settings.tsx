@@ -13,7 +13,7 @@ import { VIEW_LABEL, type ViewMode } from "./Views";
 import { DataSection, TwoFactor } from "./Data";
 import { TeamSettings } from "./Team";
 
-const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Team", "Account", "Data"] as const;
+const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Team", "Broadcasts", "Account", "Data"] as const;
 type SectionName = (typeof SECTIONS)[number];
 
 const VIEW_NOTES: Record<ViewMode, string> = {
@@ -454,6 +454,33 @@ function Account({ onReconnect }: { onReconnect: () => void }) {
   );
 }
 
+function BroadcastSettings() {
+  const { token, attempt, say } = useMail();
+  const s = useQuery(api.settings.get, { sessionToken: token });
+  const update = useMutation(api.settings.update);
+  const [postal, setPostal] = useState<string | null>(null);
+  if (!s) return null;
+  const value = postal ?? s.postalAddress ?? "";
+  return (
+    <>
+      <h2 className="m-0 mb-1 text-[13px] font-semibold">Postal address</h2>
+      <p className="m-0 mb-2 text-[12px] text-ink-soft">Anti-spam laws require a physical address in the footer of every broadcast, next to the unsubscribe link. Broadcasts can't be sent without one.</p>
+      <textarea className="plain" style={{ minHeight: 70 }} placeholder={"Halcyon Studio\n12 Harbour Road, Bristol BS1 5TT, UK"} value={value} onChange={(e) => setPostal(e.target.value)} />
+      {postal !== null && postal !== (s.postalAddress ?? "") && (
+        <div className="mt-2">
+          <Button className="s" variant="primary" onClick={() => void attempt(() => update({ sessionToken: token, postalAddress: postal })).then(() => (setPostal(null), say("Postal address saved")))}>
+            Save
+          </Button>
+        </div>
+      )}
+      <h2 className="m-0 mt-6 mb-1 text-[13px] font-semibold">How broadcasts are sent</h2>
+      <p className="m-0 text-[12px] leading-[19px] text-ink-soft">
+        Each person gets their own email through Resend (100 per request), so every recipient counts toward your Resend quota. Delivery, opens, clicks, bounces and spam reports come back through EchoMail's webhook. Opens and clicks need open and click tracking turned on for the domain in Resend.
+      </p>
+    </>
+  );
+}
+
 export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconnect: () => void; initial?: SectionName; rulePrefill?: RuleDraft | null }) {
   const [section, setSection] = useState<SectionName>(initial ?? "Views and features");
   useEffect(() => initial && setSection(initial), [initial]);
@@ -482,6 +509,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
             {section === "Rules" && <Rules prefill={rulePrefill ?? null} />}
             {section === "Senders and privacy" && <Senders />}
             {section === "Team" && <TeamSettings />}
+            {section === "Broadcasts" && <BroadcastSettings />}
             {section === "Account" && <Account onReconnect={onReconnect} />}
             {section === "Data" && <DataSection />}
           </div>

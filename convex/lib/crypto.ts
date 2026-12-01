@@ -126,3 +126,26 @@ export function normalizeRecoveryCode(input: string): string {
   const s = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
   return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : s;
 }
+
+async function linkMac(keyB64: string, purpose: string, id: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", fromB64(keyB64), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`echomail-link:${purpose}:${id}`)));
+  return toB64Url(mac.subarray(0, 18));
+}
+
+/**
+ * A link token for a public endpoint (list confirm / unsubscribe): `<id>.<v>.<mac>`. Unforgeable without the
+ * deployment's key, so nothing random has to be stored, and mutations (which can't make secure randomness) never need to.
+ */
+export async function signLink(purpose: string, id: string, ring: Keyring = keyringFromEnv()): Promise<string> {
+  return `${id}.${ring.current}.${await linkMac(ring.keys[String(ring.current)], purpose, id)}`;
+}
+
+/** The id inside a valid link token, or null. */
+export async function verifyLink(purpose: string, token: string, ring: Keyring = keyringFromEnv()): Promise<string | null> {
+  const m = token.match(/^([A-Za-z0-9_-]{1,64})\.(\d{1,4})\.([A-Za-z0-9_-]{24})$/);
+  if (!m) return null;
+  const key = ring.keys[m[2]];
+  if (!key) return null;
+  return timingSafeEqual(await linkMac(key, purpose, m[1]), m[3]) ? m[1] : null;
+}
