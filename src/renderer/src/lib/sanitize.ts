@@ -81,13 +81,31 @@ const SAFE_LINK = /^(https?:|mailto:)/i;
 const REMOTE = /^https?:\/\//i;
 const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
 
-function rewriteCssUrls(css: string, opts: PrepareOptions, counts: { held: number }): string {
-  return css.replace(CSS_URL, (_m, _q, url: string) => {
+const unescapeCss = (s: string) =>
+  s
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, h) => {
+      const cp = parseInt(h, 16);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/\\(.)/g, "$1");
+
+function rewriteCssUrls(
+  css: string,
+  opts: PrepareOptions,
+  counts: { held: number; trackers: number },
+  el?: { width?: string | null; height?: string | null; style?: string | null },
+): string {
+  const decoded = unescapeCss(css).replace(/(-webkit-)?image-set\([^)]*\)/gi, "none");
+  return decoded.replace(CSS_URL, (_m, _q, url: string) => {
     if (url.startsWith("cid:")) {
       const u = opts.inline[url.slice(4)];
       return u ? `url("${u}")` : "none";
     }
     if (REMOTE.test(url)) {
+      if (looksLikeTracker({ src: url, width: el?.width, height: el?.height, style: el?.style })) {
+        counts.trackers++;
+        return "none";
+      }
       if (!opts.allowRemote) {
         counts.held++;
         return "none";
@@ -112,8 +130,7 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   }) as unknown as HTMLElement;
 
   const adaptive = !!opts.palette && !isDesigned(body);
-  let trackers = 0;
-  const counts = { held: 0 };
+  const counts = { held: 0, trackers: 0 };
   let mismatchedLinks = 0;
   const doc = body.ownerDocument;
 
@@ -131,7 +148,7 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
       continue;
     }
     if (looksLikeTracker({ src, width: img.getAttribute("width"), height: img.getAttribute("height"), style: img.getAttribute("style") })) {
-      trackers++;
+      counts.trackers++;
       img.remove();
       continue;
     }
@@ -145,19 +162,26 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   }
 
   for (const el of Array.from(body.querySelectorAll("[style]"))) {
-    const s = el.getAttribute("style") ?? "";
-    if (/url\(/i.test(s)) el.setAttribute("style", rewriteCssUrls(s, opts, counts));
+    const s = unescapeCss(el.getAttribute("style") ?? "");
+    if (/url\(|image-set\(/i.test(s)) {
+      el.setAttribute("style", rewriteCssUrls(s, opts, counts, { width: el.getAttribute("width"), height: el.getAttribute("height"), style: s }));
+    }
   }
   for (const el of Array.from(body.querySelectorAll("[background]"))) {
     const bg = el.getAttribute("background") ?? "";
     el.removeAttribute("background");
     if (REMOTE.test(bg)) {
-      if (opts.allowRemote) el.setAttribute("style", `${el.getAttribute("style") ?? ""};background-image:url("${opts.proxy ? opts.proxy + encodeURIComponent(bg) : bg}")`);
-      else counts.held++;
+      if (looksLikeTracker({ src: bg, width: el.getAttribute("width"), height: el.getAttribute("height"), style: el.getAttribute("style") })) {
+        counts.trackers++;
+      } else if (opts.allowRemote) {
+        el.setAttribute("style", `${el.getAttribute("style") ?? ""};background-image:url("${opts.proxy ? opts.proxy + encodeURIComponent(bg) : bg}")`);
+      } else {
+        counts.held++;
+      }
     }
   }
   for (const st of Array.from(body.querySelectorAll("style"))) {
-    st.textContent = rewriteCssUrls((st.textContent ?? "").replace(/@import[^;]+;?/gi, ""), opts, counts);
+    st.textContent = rewriteCssUrls(unescapeCss(st.textContent ?? "").replace(/@import[^;]+;?/gi, ""), opts, counts);
   }
 
   for (const a of Array.from(body.querySelectorAll("a"))) {
@@ -217,5 +241,5 @@ table{max-width:100%}pre{white-space:pre-wrap}`;
   const docHtml = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>
 ${style}
 </style></head><body>${body.innerHTML}</body></html>`;
-  return { doc: docHtml, trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint, adaptive };
+  return { doc: docHtml, trackers: counts.trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint, adaptive };
 }
