@@ -32,10 +32,15 @@ win:
 
 linux:
   category: Network;Email
+  maintainer: EchoMail
+  synopsis: Fast, keyboard-first desktop mail on Resend
   target:
     - target: AppImage
       arch:
         - x64
     - target: deb
+      arch:
+        - x64
+    - target: pacman
       arch:
         - x64
