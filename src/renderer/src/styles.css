@@ -249,7 +249,7 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 .empty { display: grid; place-items: center; flex: 1; text-align: center; padding: 40px; }
 
 /* ---------------- Phase 2 ---------------- */
-.menu.static { position: static; min-width: 0; }
+.menu.static { position: static; min-width: 0; border: 0; background: none; padding: 0; box-shadow: none; animation: none; }
 .sw { width: 30px; height: 18px; border-radius: 99px; background: var(--edge); position: relative; flex: none; display: inline-block; border: 0; padding: 0; }
 .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-soft); transition: left .12s; }
 .sw.on { background: var(--ink); }
