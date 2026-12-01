@@ -108,6 +108,10 @@ export const createAccount = action({
 
     const pending = await ctx.runMutation(internal.users.takePending, { claimHash: await sha256Hex(a.claimToken) });
     if (!pending) return fail("Your Resend connection timed out. Connect Resend again.");
+    if (await ctx.runQuery(internal.users.byUsername, { username })) {
+      await ctx.runMutation(internal.users.putPending, { claimHash: await sha256Hex(a.claimToken), kind: pending.kind, credentials: pending.credentials, scope: pending.scope });
+      return fail("That username is taken. Try another.");
+    }
     const creds = await decryptJson<StoredCredentials>(pending.credentials);
 
     const routeId = randomToken(18);
@@ -119,20 +123,27 @@ export const createAccount = action({
     }
 
     const [passwordHash, recovery] = await Promise.all([hashSecret(a.password), newRecoveryCodes()]);
-    const created = await ctx.runMutation(internal.users.createUser, {
-      username,
-      passwordHash,
-      recoveryHashes: recovery.hashes,
-      connection: {
-        kind: creds.kind,
-        credentials: pending.credentials,
-        scope: pending.scope,
-        webhookId: hook.id,
-        routeId,
-        webhookSecret: await encryptJson(hook.signingSecret),
-      },
-    });
+    let created;
+    try {
+      created = await ctx.runMutation(internal.users.createUser, {
+        username,
+        passwordHash,
+        recoveryHashes: recovery.hashes,
+        connection: {
+          kind: creds.kind,
+          credentials: pending.credentials,
+          scope: pending.scope,
+          webhookId: hook.id,
+          routeId,
+          webhookSecret: await encryptJson(hook.signingSecret),
+        },
+      });
+    } catch (e) {
+      await deleteWebhook(bearerOf(creds), hook.id).catch(() => undefined);
+      throw e;
+    }
     if (!created.ok) {
+      await deleteWebhook(bearerOf(creds), hook.id).catch(() => undefined);
       await ctx.runMutation(internal.users.putPending, { claimHash: await sha256Hex(a.claimToken), kind: pending.kind, credentials: pending.credentials, scope: pending.scope });
       return fail("That username was just taken. Try another.");
     }

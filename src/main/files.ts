@@ -1,8 +1,8 @@
 // Attachments leaving the app: Save As, and dragging a file out of a message.
 // Only short-lived signed links from our own storage are fetched.
 import { app, dialog, nativeImage, session, type BrowserWindow, type WebContents } from "electron";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { readCapped } from "../../convex/lib/safeFetch";
 
@@ -55,16 +55,45 @@ export async function saveAs(win: BrowserWindow | null, url: string, filename: s
   }
 }
 
-const prepared = new Map<string, string>();
+const prepared = new Map<string, { path: string; at: number }>();
+const usedDragDirs: Array<{ dir: string; at: number }> = [];
+const DRAG_ROOT = () => join(app.getPath("temp"), "echomail-drag");
 
-/** Downloads ahead of a drag (startDrag needs a real file at dragstart). Returns a token. */
+function sweep(maxAgeMs = 10 * 60_000) {
+  const now = Date.now();
+  for (const [t, p] of prepared) {
+    if (now - p.at > maxAgeMs) {
+      rmSync(dirname(p.path), { recursive: true, force: true });
+      prepared.delete(t);
+    }
+  }
+  while (usedDragDirs.length && now - usedDragDirs[0].at > maxAgeMs) {
+    const old = usedDragDirs.shift()!;
+    rmSync(old.dir, { recursive: true, force: true });
+  }
+}
+
+export function initDragCleanup(): void {
+  rmSync(DRAG_ROOT(), { recursive: true, force: true });
+  app.on("will-quit", () => rmSync(DRAG_ROOT(), { recursive: true, force: true }));
+}
+
+/** Downloads ahead of a drag (startDrag needs a real file at dragstart). Returns a single-use token. */
 export async function prepareDrag(url: string, filename: string): Promise<string> {
-  const dir = join(app.getPath("temp"), "echomail-drag", randomBytes(8).toString("hex"));
+  sweep();
+  while (prepared.size >= 50) {
+    const oldest = prepared.keys().next().value;
+    if (!oldest) break;
+    const entry = prepared.get(oldest)!;
+    rmSync(dirname(entry.path), { recursive: true, force: true });
+    prepared.delete(oldest);
+  }
+  const dir = join(DRAG_ROOT(), randomBytes(8).toString("hex"));
   mkdirSync(dir, { recursive: true });
   const path = join(dir, safeFilename(filename));
   writeFileSync(path, await fetchBytes(url));
   const token = randomBytes(12).toString("hex");
-  prepared.set(token, path);
+  prepared.set(token, { path, at: Date.now() });
   return token;
 }
 
@@ -79,6 +108,9 @@ function icon() {
 }
 
 export function startDrag(contents: WebContents, token: string): void {
-  const file = prepared.get(token);
-  if (file) contents.startDrag({ file, icon: icon() });
+  const entry = prepared.get(token);
+  if (!entry) return;
+  prepared.delete(token);
+  usedDragDirs.push({ dir: dirname(entry.path), at: Date.now() });
+  contents.startDrag({ file: entry.path, icon: icon() });
 }

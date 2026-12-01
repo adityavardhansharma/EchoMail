@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
 import { clearSession, getDeviceId, getSession, setSession } from "./sessionStore";
-import { isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
+import { initDragCleanup, isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
@@ -178,6 +178,7 @@ function registerIpc() {
 app.whenReady().then(() => {
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  initDragCleanup();
   handleImageScheme();
   registerIpc();
   createWindow();
