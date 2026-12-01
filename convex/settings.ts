@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { viewMode } from "./schema";
 import { maybeUser, requireUser } from "./lib/auth";
 
-export const DEFAULTS = { viewMode: "classic" as const, undoSeconds: 10, screener: false, followUpDays: 0, coach: true, onboarded: false };
+export const DEFAULTS = { viewMode: "classic" as const, undoSeconds: 10, screener: false, followUpDays: 0, coach: true, onboarded: false, usageWarnAt: 80, notifyLowQuota: true };
 export type Settings = Omit<Doc<"settings">, "_id" | "_creationTime" | "userId">;
 
 export async function settingsFor(ctx: QueryCtx, userId: Id<"users">): Promise<Settings & { _id?: Id<"settings"> }> {
@@ -33,11 +33,14 @@ export const update = mutation({
     coach: v.optional(v.boolean()),
     onboarded: v.optional(v.boolean()),
     postalAddress: v.optional(v.string()),
+    usageWarnAt: v.optional(v.number()),
+    notifyLowQuota: v.optional(v.boolean()),
   },
   handler: async (ctx, { sessionToken, ...patch }) => {
     const userId = await requireUser(ctx, sessionToken);
     if (patch.undoSeconds !== undefined) patch.undoSeconds = Math.max(0, Math.min(30, Math.round(patch.undoSeconds)));
     if (patch.followUpDays !== undefined) patch.followUpDays = Math.max(0, Math.min(60, Math.round(patch.followUpDays)));
+    if (patch.usageWarnAt !== undefined) patch.usageWarnAt = [70, 80, 90].includes(patch.usageWarnAt) ? patch.usageWarnAt : 80;
     if (patch.postalAddress !== undefined) patch.postalAddress = patch.postalAddress.trim().slice(0, 300);
     const existing = await ctx.db.query("settings").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
     const extra = patch.screener && !existing?.screener ? { screenerSince: Date.now() } : {};
