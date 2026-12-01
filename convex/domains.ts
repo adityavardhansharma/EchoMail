@@ -1,0 +1,161 @@
+// Domains as Resend reports them, plus the addresses (inboxes) on each.
+import { v } from "convex/values";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { dnsRecord } from "./schema";
+import { fail, maybeUser, requireUser } from "./lib/auth";
+import { addressesUnlocked, canReceive, canSend, localPartProblem, recordsVerified } from "./lib/domainState";
+
+export const resendDomainArg = v.object({
+  id: v.string(),
+  name: v.string(),
+  status: v.string(),
+  region: v.string(),
+  sending: v.boolean(),
+  receiving: v.boolean(),
+  records: v.array(dnsRecord),
+});
+
+function view(d: Doc<"domains">, addresses: Doc<"addresses">[]) {
+  return {
+    id: d._id,
+    name: d.name,
+    region: d.region,
+    status: d.status,
+    records: d.records,
+    checkedAt: d.checkedAt,
+    canReceive: canReceive(d),
+    canSend: canSend(d),
+    unlocked: addressesUnlocked(d),
+    progress: recordsVerified(d),
+    addresses: addresses.map((a) => ({ id: a._id, address: a.address, displayName: a.displayName ?? null })),
+  };
+}
+
+export const list = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return [];
+    const domains = await ctx.db.query("domains").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    return Promise.all(
+      domains.map(async (d) => view(d, await ctx.db.query("addresses").withIndex("by_domain", (q) => q.eq("domainId", d._id)).collect())),
+    );
+  },
+});
+
+/** Every address the user can send from, for the From picker and the sidebar. */
+export const addresses = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return [];
+    const all = await ctx.db.query("addresses").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    const out = [];
+    for (const a of all) {
+      const d = await ctx.db.get(a.domainId);
+      out.push({ id: a._id, address: a.address, displayName: a.displayName ?? null, canSend: d ? canSend(d) : false });
+    }
+    return out;
+  },
+});
+
+export const createAddress = mutation({
+  args: { sessionToken: v.string(), domainId: v.id("domains"), localPart: v.string(), displayName: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const domain = await ctx.db.get(a.domainId);
+    if (!domain || domain.userId !== userId) fail("That domain isn't in your account.");
+    if (!addressesUnlocked(domain)) fail(`Addresses on ${domain.name} unlock once its DNS records verify.`);
+    const local = a.localPart.trim().toLowerCase();
+    const problem = localPartProblem(local);
+    if (problem) fail(problem);
+    const address = `${local}@${domain.name}`;
+    const taken = await ctx.db.query("addresses").withIndex("by_address", (q) => q.eq("address", address)).first();
+    if (taken) fail(taken.userId === userId ? `${address} already exists.` : `${address} belongs to another account.`);
+    const displayName = a.displayName?.trim().slice(0, 80) || undefined;
+    return await ctx.db.insert("addresses", { userId, domainId: domain._id, address, displayName, createdAt: Date.now() });
+  },
+});
+
+export const renameAddress = mutation({
+  args: { sessionToken: v.string(), addressId: v.id("addresses"), displayName: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const addr = await ctx.db.get(a.addressId);
+    if (!addr || addr.userId !== userId) fail("That address isn't yours.");
+    await ctx.db.patch(addr._id, { displayName: a.displayName.trim().slice(0, 80) || undefined });
+  },
+});
+
+/** Removes the inbox. Its mail stays in All Inboxes; new mail to it is no longer accepted. */
+export const removeAddress = mutation({
+  args: { sessionToken: v.string(), addressId: v.id("addresses") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const addr = await ctx.db.get(a.addressId);
+    if (!addr || addr.userId !== userId) fail("That address isn't yours.");
+    await ctx.db.delete(addr._id);
+  },
+});
+
+// ---------- internal ----------
+
+export const upsert = internalMutation({
+  args: { userId: v.id("users"), domain: resendDomainArg },
+  handler: async (ctx, { userId, domain: d }): Promise<Id<"domains">> => {
+    const now = Date.now();
+    const existing = await ctx.db.query("domains").withIndex("by_resend", (q) => q.eq("resendId", d.id)).unique();
+    const fields = { name: d.name, region: d.region, status: d.status, sending: d.sending, receiving: d.receiving, records: d.records, checkedAt: now };
+    if (existing) {
+      if (existing.userId !== userId) throw new Error("Domain belongs to another user.");
+      await ctx.db.patch(existing._id, fields);
+      return existing._id;
+    }
+    return await ctx.db.insert("domains", { userId, resendId: d.id, createdAt: now, ...fields });
+  },
+});
+
+/** Drops domains that no longer exist in Resend (and their addresses' inbox entries; mail stays). */
+export const pruneMissing = internalMutation({
+  args: { userId: v.id("users"), keepResendIds: v.array(v.string()) },
+  handler: async (ctx, { userId, keepResendIds }) => {
+    const keep = new Set(keepResendIds);
+    const all = await ctx.db.query("domains").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    for (const d of all) {
+      if (keep.has(d.resendId)) continue;
+      const addrs = await ctx.db.query("addresses").withIndex("by_domain", (q) => q.eq("domainId", d._id)).collect();
+      for (const a of addrs) await ctx.db.delete(a._id);
+      await ctx.db.delete(d._id);
+    }
+  },
+});
+
+/** `domain.updated` webhook: same shape as GET /domains/{id}. */
+export const applyWebhook = internalMutation({
+  args: { userId: v.id("users"), domain: resendDomainArg },
+  handler: async (ctx, { userId, domain: d }) => {
+    const existing = await ctx.db.query("domains").withIndex("by_resend", (q) => q.eq("resendId", d.id)).unique();
+    if (existing && existing.userId !== userId) return;
+    const fields = { name: d.name, region: d.region, status: d.status, sending: d.sending, receiving: d.receiving, records: d.records, checkedAt: Date.now() };
+    if (existing) await ctx.db.patch(existing._id, fields);
+    else await ctx.db.insert("domains", { userId, resendId: d.id, createdAt: Date.now(), ...fields });
+  },
+});
+
+export const getOwned = internalQuery({
+  args: { userId: v.id("users"), domainId: v.id("domains") },
+  handler: async (ctx, { userId, domainId }) => {
+    const d = await ctx.db.get(domainId);
+    return d && d.userId === userId ? d : null;
+  },
+});
+
+/** Domains still waiting on DNS, for the periodic check. */
+export const unverified = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("domains").collect();
+    return all.filter((d) => d.status !== "verified").map((d) => ({ userId: d.userId, resendId: d.resendId }));
+  },
+});

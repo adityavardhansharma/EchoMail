@@ -1,8 +1,12 @@
-import { app, BrowserWindow, clipboard, ipcMain, session, shell, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, Notification, session, shell, type WebContents } from "electron";
 import { join } from "node:path";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
 import { clearSession, getSession, setSession } from "./sessionStore";
+import { isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
+import { handleImageScheme, registerImageScheme } from "./imageProxy";
+
+registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
@@ -78,11 +82,46 @@ function registerIpc() {
   ipcMain.on(IPC.copy, (_e, text: unknown) => {
     if (typeof text === "string" && text.length < 10_000) clipboard.writeText(text);
   });
+
+  ipcMain.on(IPC.notify, (e, n: unknown) => {
+    const x = n as { title?: unknown; body?: unknown; threadId?: unknown };
+    if (!Notification.isSupported() || typeof x?.title !== "string" || typeof x.body !== "string" || typeof x.threadId !== "string") return;
+    const note = new Notification({ title: x.title.slice(0, 120), body: x.body.slice(0, 240), silent: false });
+    const sender = e.sender;
+    note.on("click", () => {
+      const w = BrowserWindow.fromWebContents(sender);
+      if (w) {
+        if (w.isMinimized()) w.restore();
+        w.focus();
+      }
+      if (!sender.isDestroyed()) sender.send(IPC.openThread, x.threadId);
+    });
+    note.show();
+  });
+  ipcMain.on(IPC.badge, (_e, count: unknown) => {
+    if (typeof count === "number" && Number.isFinite(count)) app.setBadgeCount(Math.max(0, Math.min(99_999, Math.floor(count))));
+  });
+
+  ipcMain.handle(IPC.saveAs, (e, url: unknown, filename: unknown) =>
+    typeof url === "string" && typeof filename === "string" && isStorageUrl(url) ? saveAs(winOf(e), url, filename) : { ok: false, error: "Not a storage link." },
+  );
+  ipcMain.handle(IPC.prepareDrag, async (_e, url: unknown, filename: unknown) => {
+    if (typeof url !== "string" || typeof filename !== "string" || !isStorageUrl(url)) return null;
+    try {
+      return await prepareDrag(url, filename);
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.on(IPC.startDrag, (e, token: unknown) => {
+    if (typeof token === "string") startDrag(e.sender, token);
+  });
 }
 
 app.whenReady().then(() => {
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  handleImageScheme();
   registerIpc();
   createWindow();
   app.on("activate", () => {

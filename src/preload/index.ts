@@ -20,6 +20,21 @@ const bridge: EchoBridge = {
   },
   openExternal: (url) => ipcRenderer.send(IPC.openExternal, url),
   copy: (text) => ipcRenderer.send(IPC.copy, text),
+  mail: {
+    notify: (n) => ipcRenderer.send(IPC.notify, n),
+    setBadge: (count) => ipcRenderer.send(IPC.badge, count),
+    onOpenThread: (cb) => {
+      const fn = (_e: unknown, id: unknown) => typeof id === "string" && cb(id);
+      ipcRenderer.on(IPC.openThread, fn);
+      return () => ipcRenderer.off(IPC.openThread, fn);
+    },
+  },
+  files: {
+    saveAs: (url, filename) => ipcRenderer.invoke(IPC.saveAs, url, filename) as Promise<{ ok: boolean; error?: string; path?: string }>,
+    prepareDrag: (url, filename) => ipcRenderer.invoke(IPC.prepareDrag, url, filename) as Promise<string | null>,
+    startDrag: (token) => ipcRenderer.send(IPC.startDrag, token),
+  },
+  imageProxy: "echoimg://proxy/?u=",
 };
 
 contextBridge.exposeInMainWorld("echo", bridge);

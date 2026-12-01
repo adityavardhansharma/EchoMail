@@ -4,15 +4,18 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
 
-/** Production-only CSP (dev needs Vite's inline preamble). Convex is the only network peer. */
+/**
+ * Production-only CSP (dev needs Vite's inline preamble). Convex and our private storage are the only network peers.
+ * Mail bodies render in sandboxed srcdoc frames, which inherit this policy: remote images only via the echoimg: proxy.
+ */
 function contentSecurityPolicy(): Plugin {
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    "img-src 'self' data:",
-    "connect-src 'self' https://*.convex.cloud wss://*.convex.cloud http://127.0.0.1:* ws://127.0.0.1:*",
+    "img-src 'self' data: blob: echoimg: https://*.r2.cloudflarestorage.com https://*.convex.cloud http://127.0.0.1:*",
+    "connect-src 'self' https://*.convex.cloud wss://*.convex.cloud https://*.convex.site https://*.r2.cloudflarestorage.com http://127.0.0.1:* ws://127.0.0.1:*",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",

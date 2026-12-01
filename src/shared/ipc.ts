@@ -22,6 +22,22 @@ export interface EchoBridge {
   };
   openExternal(url: string): void;
   copy(text: string): void;
+  mail: {
+    /** A desktop notification; clicking it opens the thread. */
+    notify(n: { title: string; body: string; threadId: string }): void;
+    /** Unread count on the dock / taskbar. */
+    setBadge(count: number): void;
+    onOpenThread(cb: (threadId: string) => void): () => void;
+  };
+  files: {
+    /** Asks where to save, then downloads a signed storage link there. */
+    saveAs(url: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string }>;
+    /** Downloads ahead of a drag; returns a token for startDrag. */
+    prepareDrag(url: string, filename: string): Promise<string | null>;
+    startDrag(token: string): void;
+  };
+  /** URL scheme that proxies remote images (no cookies, no referrer). */
+  imageProxy: string;
 }
 
 export const IPC = {
@@ -34,4 +50,10 @@ export const IPC = {
   resendConnect: "resend:connect",
   openExternal: "open-external",
   copy: "clipboard:copy",
+  notify: "mail:notify",
+  badge: "mail:badge",
+  openThread: "mail:open-thread",
+  saveAs: "files:save-as",
+  prepareDrag: "files:prepare-drag",
+  startDrag: "files:start-drag",
 } as const;

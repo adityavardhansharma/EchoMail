@@ -17,6 +17,18 @@ export function installDevBridge() {
     resend: { connect: async () => ({ ok: false, error: "Browser preview can't open the Resend sign-in. Paste an API key instead." }) },
     openExternal: (url) => void window.open(url, "_blank", "noopener"),
     copy: (text) => void navigator.clipboard?.writeText(text),
+    mail: {
+      notify: (n) => console.info("[notify]", n.title, n.body),
+      setBadge: () => {},
+      onOpenThread: () => () => {},
+    },
+    files: {
+      saveAs: async (url) => (window.open(url, "_blank", "noopener"), { ok: true }),
+      prepareDrag: async () => null,
+      startDrag: () => {},
+    },
+    // No proxy in a plain browser: remote images load directly in the preview.
+    imageProxy: "",
   };
   window.echo = bridge;
 }
