@@ -842,8 +842,9 @@ function Window() {
               <span className="mono d3 w-3">{moreFolded ? "▸" : "▾"}</span>
               {moreFolded ? "More" : "Less"}
             </button>
-            {addresses.length > 0 && <div className="side-label">Inboxes</div>}
-            {addresses.map((a) => {
+            {/* With one address its inbox is just Inbox, so the group only appears from two on. */}
+            {addresses.length > 1 && <div className="side-label">Inboxes</div>}
+            {addresses.length > 1 && addresses.map((a) => {
               const on = route.view === "mail" && route.addressId === a.id;
               const n = counts?.byAddress[a.id] ?? 0;
               return (
