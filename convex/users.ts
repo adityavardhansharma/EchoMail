@@ -3,6 +3,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { encrypted } from "./schema";
+import { WEBHOOK_EVENTS_VERSION } from "./lib/resend";
 
 const kind = v.union(v.literal("oauth"), v.literal("apiKey"));
 
@@ -38,7 +39,7 @@ export const createUser = internalMutation({
     if (taken) return { ok: false as const, reason: "taken" as const };
     const now = Date.now();
     const userId = await ctx.db.insert("users", { username: a.username, passwordHash: a.passwordHash, createdAt: now });
-    await ctx.db.insert("resendConnections", { userId, ...a.connection, status: "ok", connectedAt: now });
+    await ctx.db.insert("resendConnections", { userId, ...a.connection, status: "ok", connectedAt: now, eventsVersion: WEBHOOK_EVENTS_VERSION });
     for (const codeHash of a.recoveryHashes) await ctx.db.insert("recoveryCodes", { userId, codeHash });
     return { ok: true as const, userId };
   },
@@ -176,7 +177,14 @@ export const setCredentials = internalMutation({
 export const setWebhook = internalMutation({
   args: { id: v.id("resendConnections"), webhookId: v.string(), routeId: v.string(), webhookSecret: encrypted },
   handler: async (ctx, { id, ...rest }) => {
-    await ctx.db.patch(id, rest);
+    await ctx.db.patch(id, { ...rest, eventsVersion: WEBHOOK_EVENTS_VERSION });
+  },
+});
+
+export const setEventsVersion = internalMutation({
+  args: { id: v.id("resendConnections"), version: v.number() },
+  handler: async (ctx, { id, version }) => {
+    await ctx.db.patch(id, { eventsVersion: version });
   },
 });
 
