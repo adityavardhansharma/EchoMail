@@ -10,8 +10,9 @@ import { useSession } from "../lib/session";
 import { Button, ErrorNote, Field, Kbd } from "../ui/kit";
 import { KINDS } from "./Pickers";
 import { VIEW_LABEL, type ViewMode } from "./Views";
+import { DataSection, TwoFactor } from "./Data";
 
-const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Account"] as const;
+const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Account", "Data"] as const;
 type SectionName = (typeof SECTIONS)[number];
 
 const VIEW_NOTES: Record<ViewMode, string> = {
@@ -444,9 +445,10 @@ function Account({ onReconnect }: { onReconnect: () => void }) {
           Reconnect
         </Button>
       </Row>
-      <Row title="Recovery codes left" note="Each code resets your password once if you forget it.">
+      <Row title="Recovery codes left" note="Each code resets your password once if you forget it, or stands in for a two-factor code.">
         <span className="mono">{me?.recoveryCodesLeft ?? "–"}</span>
       </Row>
+      <TwoFactor />
     </>
   );
 }
@@ -479,6 +481,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
             {section === "Rules" && <Rules prefill={rulePrefill ?? null} />}
             {section === "Senders and privacy" && <Senders />}
             {section === "Account" && <Account onReconnect={onReconnect} />}
+            {section === "Data" && <DataSection />}
           </div>
         </div>
       </div>
