@@ -579,7 +579,7 @@ function Window() {
   else if (isScreener && !composeId) body = <Screener onOpen={(sender) => searchFor(`in:screener from:${sender}`)} />;
   else if (inboxZero && !composeId)
     body = (
-      <div className="pane relative grid place-items-center">
+      <div className="pane stage">
         <div className="rings pointer-events-none absolute inset-0" aria-hidden />
         <div className="relative flex flex-col items-center gap-2.5 text-center">
           <span className="mark mb-3.5" style={{ width: 64, height: 64, borderWidth: 3, background: "radial-gradient(circle, var(--ink) 0 10px, transparent 11px)" }} />
