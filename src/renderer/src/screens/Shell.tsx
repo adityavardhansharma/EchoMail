@@ -89,6 +89,9 @@ const EMPTY: Partial<Record<Box, { shape: StageShape; title: string; text: strin
   trash: { shape: "dashed-square", title: "Trash is empty", text: "Deleted mail waits here for 30 days, then it's gone for good." },
 };
 
+/** A notification "thread" that opens Settings › Usage and limits instead of mail. */
+const USAGE_LINK = "settings:usage";
+
 export function Shell() {
   return (
     <MailProvider>
@@ -251,6 +254,11 @@ function Window() {
     () =>
       window.echo.mail.onOpenThread((id) => {
         setComposeId(null);
+        if (id === USAGE_LINK) {
+          setSettingsAt({ section: "Usage and limits" });
+          setRoute({ view: "settings" });
+          return;
+        }
         setRoute({ view: "mail", box: "inbox" });
         const i = list.results.findIndex((r) => r.id === id);
         if (i >= 0) setCursor(i);
@@ -856,6 +864,22 @@ function Window() {
     boxItem("trash", false),
   ];
   const limit = useQuery(api.usage.status, { sessionToken: token });
+  // Once a day, a desktop notification when Free's daily 100 is down to 5 (receiving stops at 0).
+  useEffect(() => {
+    if (!limit || limit.kind !== "daily" || !limit.notify || limit.left > 5) return;
+    const key = `echomail.lowQuota.${limit.day}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch {
+      /* without storage, notify anyway */
+    }
+    window.echo.mail.notify({
+      title: limit.stopped ? "Resend stopped today's mail" : `${limit.left} emails left today`,
+      body: limit.stopped ? "Free accounts start again at midnight UTC." : "Your Resend Free plan stops receiving at 100 a day. It resets at midnight UTC.",
+      threadId: USAGE_LINK,
+    });
+  }, [limit]);
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
