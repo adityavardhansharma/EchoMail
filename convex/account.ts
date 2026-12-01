@@ -318,15 +318,22 @@ export const reconnectResend = action({
   },
 });
 
+async function guarded(ctx: ActionCtx, userId: Id<"users">, check: () => Promise<boolean>): Promise<boolean | Fail> {
+  const key = `acct:${userId}`;
+  const r = await ctx.runMutation(internal.users.reserveAttempt, { key });
+  if (r.lockedMs > 0) return fail(`Too many tries. Try again in ${minutes(r.lockedMs)}.`);
+  const ok = await check();
+  if (ok) await ctx.runMutation(internal.users.recordAttempt, { key, ok: true });
+  return ok;
+}
+
 export const regenerateRecoveryCodes = action({
   args: { sessionToken: v.string(), password: v.string() },
   handler: async (ctx, a): Promise<{ ok: true; recoveryCodes: string[] } | Fail> => {
-    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
-    if (!userId) return fail("You're signed out. Sign in again.");
-    const user = await ctx.runQuery(internal.users.byId, { userId });
-    if (!user || !(await verifySecret(a.password, user.passwordHash))) return fail("That password is wrong.");
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
     const recovery = await newRecoveryCodes();
-    await ctx.runMutation(internal.users.replaceRecoveryCodes, { userId, hashes: recovery.hashes });
+    await ctx.runMutation(internal.users.replaceRecoveryCodes, { userId: r.user._id, hashes: recovery.hashes });
     return { ok: true, recoveryCodes: recovery.codes };
   },
 });
@@ -334,14 +341,12 @@ export const regenerateRecoveryCodes = action({
 export const changePassword = action({
   args: { sessionToken: v.string(), currentPassword: v.string(), newPassword: v.string(), device: v.string() },
   handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
-    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
-    if (!userId) return fail("You're signed out. Sign in again.");
     const pProblem = passwordProblem(a.newPassword);
     if (pProblem) return fail(pProblem);
-    const user = await ctx.runQuery(internal.users.byId, { userId });
-    if (!user || !(await verifySecret(a.currentPassword, user.passwordHash))) return fail("Your current password is wrong.");
-    await ctx.runMutation(internal.users.setPassword, { userId, passwordHash: await hashSecret(a.newPassword) });
-    return { ok: true, sessionToken: await newSession(ctx, userId, a.device) };
+    const r = await userWithPassword(ctx, a.sessionToken, a.currentPassword);
+    if ("error" in r) return fail(r.error === "That password is wrong." ? "Your current password is wrong." : r.error);
+    await ctx.runMutation(internal.users.setPassword, { userId: r.user._id, passwordHash: await hashSecret(a.newPassword) });
+    return { ok: true, sessionToken: await newSession(ctx, r.user._id, a.device) };
   },
 });
 
@@ -351,7 +356,10 @@ async function userWithPassword(ctx: ActionCtx, sessionToken: string, password: 
   const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken });
   if (!userId) return { error: "You're signed out. Sign in again." };
   const user = await ctx.runQuery(internal.users.byId, { userId });
-  if (!user || !(await verifySecret(password, user.passwordHash))) return { error: "That password is wrong." };
+  if (!user) return { error: "That password is wrong." };
+  const g = await guarded(ctx, userId, () => verifySecret(password, user.passwordHash));
+  if (typeof g !== "boolean") return { error: g.error };
+  if (!g) return { error: "That password is wrong." };
   return { user };
 }
 
@@ -375,8 +383,13 @@ export const confirmTwoFactor = action({
     if (!userId) return fail("You're signed out. Sign in again.");
     const user = await ctx.runQuery(internal.users.byId, { userId });
     if (!user?.totpPending) return fail("Start the setup again.");
-    const step = await verifyTotp(await decryptJson<string>(user.totpPending), a.code);
-    if (step === null) return fail("That code doesn't match. Check the time on your phone and try the next code.");
+    let step: number | null = null;
+    const g = await guarded(ctx, userId, async () => {
+      step = await verifyTotp(await decryptJson<string>(user.totpPending!), a.code, Date.now(), user.totpLastStep ?? -1);
+      return step !== null;
+    });
+    if (typeof g !== "boolean") return g;
+    if (!g || step === null) return fail("That code doesn't match. Check the time on your phone and try the next code.");
     await ctx.runMutation(internal.users.enableTotp, { userId, step });
     return { ok: true };
   },
@@ -388,7 +401,9 @@ export const disableTwoFactor = action({
     const r = await userWithPassword(ctx, a.sessionToken, a.password);
     if ("error" in r) return fail(r.error);
     if (!r.user.totp) return { ok: true };
-    if (!(await secondFactorOk(ctx, r.user._id, a.code))) return fail("That code is wrong or was already used.");
+    const g = await guarded(ctx, r.user._id, () => secondFactorOk(ctx, r.user._id, a.code));
+    if (typeof g !== "boolean") return g;
+    if (!g) return fail("That code is wrong or was already used.");
     await ctx.runMutation(internal.users.disableTotp, { userId: r.user._id });
     return { ok: true };
   },
@@ -405,7 +420,11 @@ export const deleteAccount = action({
     if ("error" in r) return fail(r.error);
     const user = r.user;
     if (a.confirm.trim().toLowerCase() !== user.username) return fail(`Type your username, ${user.username}, to confirm.`);
-    if (user.totp && !(await secondFactorOk(ctx, user._id, a.code ?? ""))) return fail("Enter the code from your authenticator app.");
+    if (user.totp) {
+      const g = await guarded(ctx, user._id, () => secondFactorOk(ctx, user._id, a.code ?? ""));
+      if (typeof g !== "boolean") return g;
+      if (!g) return fail("Enter the code from your authenticator app.");
+    }
     await ctx.runMutation(internal.users.setDeleting, { userId: user._id });
 
     // Resend first, while the credentials still exist. Failures here don't stop the deletion.
