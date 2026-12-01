@@ -372,6 +372,8 @@ export default defineSchema({
     userId: v.id("users"),
     address: v.string(),
     name: v.optional(v.string()),
+    // Where the name came from: "you" (set by hand) > "self" (their own From line) > "others" (a To/Cc someone typed).
+    nameSource: v.optional(v.union(v.literal("you"), v.literal("self"), v.literal("others"))),
     sent: v.number(), // times I wrote to them
     received: v.number(), // times they wrote to me
     lastAt: v.number(),

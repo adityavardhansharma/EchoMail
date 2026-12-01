@@ -5,16 +5,26 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { domainOf, type Addr } from "./lib/mail";
+import { cleanName, pickName, type NameSource } from "./lib/contactName";
 
+/**
+ * Counts correspondence and learns names. Received mail is passed as [from], so its name is the one the person
+ * sends with ("self"); sent mail passes the recipients, whose names someone typed ("others").
+ */
 export async function touchContacts(ctx: MutationCtx, userId: Id<"users">, people: Addr[], dir: "sent" | "received", at: number, mine: Set<string>) {
   const seen = new Set<string>();
+  const source: NameSource = dir === "received" ? "self" : "others";
   for (const p of people) {
     const address = p.address.toLowerCase();
     if (mine.has(address) || seen.has(address)) continue;
     seen.add(address);
+    const name = cleanName(p.name, address);
     const c = await ctx.db.query("contacts").withIndex("by_user", (q) => q.eq("userId", userId).eq("address", address)).unique();
-    if (c) await ctx.db.patch(c._id, { [dir]: c[dir] + 1, lastAt: Math.max(c.lastAt, at), ...(p.name && !c.name ? { name: p.name } : {}) });
-    else await ctx.db.insert("contacts", { userId, address, name: p.name, sent: dir === "sent" ? 1 : 0, received: dir === "received" ? 1 : 0, lastAt: at, createdAt: at });
+    if (c) {
+      const better = pickName({ name: c.name, source: c.nameSource }, { name, source });
+      await ctx.db.patch(c._id, { [dir]: c[dir] + 1, lastAt: Math.max(c.lastAt, at), ...(better ? { name: better.name, nameSource: better.source } : {}) });
+    } else
+      await ctx.db.insert("contacts", { userId, address, name, nameSource: name ? source : undefined, sent: dir === "sent" ? 1 : 0, received: dir === "received" ? 1 : 0, lastAt: at, createdAt: at });
   }
 }
 

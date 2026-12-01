@@ -27,6 +27,7 @@ import type * as ingest from "../ingest.js";
 import type * as lib_actionUser from "../lib/actionUser.js";
 import type * as lib_aliases from "../lib/aliases.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_contactName from "../lib/contactName.js";
 import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_domainState from "../lib/domainState.js";
 import type * as lib_ics from "../lib/ics.js";
@@ -86,6 +87,7 @@ declare const fullApi: ApiFromModules<{
   "lib/actionUser": typeof lib_actionUser;
   "lib/aliases": typeof lib_aliases;
   "lib/auth": typeof lib_auth;
+  "lib/contactName": typeof lib_contactName;
   "lib/crypto": typeof lib_crypto;
   "lib/domainState": typeof lib_domainState;
   "lib/ics": typeof lib_ics;
