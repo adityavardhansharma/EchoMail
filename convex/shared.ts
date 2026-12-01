@@ -255,3 +255,61 @@ export const heartbeat = mutation({
     for (const p of await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", a.threadId).lt("at", now - 5 * 60_000)).take(20)) await ctx.db.delete(p._id);
   },
 });
+
+/** A member's reply from the shared address. The draft is theirs; it goes out through the owner's Resend. */
+export const startReply = mutation({
+  args: { sessionToken: v.string(), threadId: v.id("threads"), mode: v.union(v.literal("reply"), v.literal("replyAll"), v.literal("forward")) },
+  handler: async (ctx, a): Promise<Id<"drafts">> => {
+    const { userId, thread: t, access } = await writable(ctx, a.sessionToken, a.threadId);
+    const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).order("desc").take(30);
+    const m = msgs.find((x) => x.direction === "in") ?? msgs[0];
+    if (!m) fail("That thread has no messages.");
+    const existing = (await ctx.db.query("drafts").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect()).find((d) => d.userId === userId && d.mode === a.mode && !d.sending);
+    if (existing) return existing._id;
+    const fromLabel = m.from.name ? `${m.from.name} <${m.from.address}>` : m.from.address;
+    const original = m.text ?? m.snippet;
+    let to = "";
+    let cc = "";
+    let subject = replySubject(m.subject);
+    let body = `\n\n${quoteText({ fromLabel, date: m.date, text: original })}`;
+    if (a.mode === "reply") to = (m.direction === "out" ? m.to : m.replyTo.length ? m.replyTo : [m.from]).map(formatAddress).join(", ");
+    else if (a.mode === "replyAll") {
+      const r = replyAllRecipients({ from: m.from, replyTo: m.replyTo, to: m.to, cc: m.cc, mine: [access.address.address] });
+      to = r.to.map(formatAddress).join(", ");
+      cc = r.cc.map(formatAddress).join(", ");
+    } else {
+      subject = forwardSubject(m.subject);
+      body = `\n\n${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: original })}`;
+    }
+    return ctx.db.insert("drafts", {
+      userId,
+      mode: a.mode,
+      threadId: t._id,
+      replyToMessageId: m._id,
+      fromAddressId: access.address._id,
+      to,
+      cc,
+      bcc: "",
+      subject,
+      body: withSignature(body, undefined, access.address.signature),
+      updatedAt: Date.now(),
+    });
+  },
+});
+
+/** Shared addresses this user may send from as a member (for the From picker). */
+export const sendable = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return [];
+    const out = [];
+    for (const m of await ctx.db.query("inboxMembers").withIndex("by_user", (i) => i.eq("userId", userId)).collect()) {
+      if (m.status !== "active" || m.role !== "member") continue;
+      const a = await ctx.db.get(m.addressId);
+      const d = a ? await ctx.db.get(a.domainId) : null;
+      if (a && d) out.push({ id: a._id, address: a.address, displayName: a.displayName ?? null, canSend: canSend(d), signature: a.signature ?? null });
+    }
+    return out;
+  },
+});
