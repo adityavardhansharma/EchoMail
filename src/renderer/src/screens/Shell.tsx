@@ -568,6 +568,7 @@ function Window() {
   const inboxZero =
     route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
   const doneToday = settings?.doneToday;
+  const addressEmpty = route.view === "mail" && !!route.addressId && box === "inbox" && list.status !== "LoadingFirstPage" && list.results.length === 0;
   // An empty folder is one centered page across the sheet, not an empty list beside an empty reading pane.
   const folderEmpty =
     route.view === "mail" && !route.addressId && !!EMPTY[box] && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
@@ -669,6 +670,21 @@ function Window() {
       </div>
     );
   else if (folderEmpty && !composeId) body = <EmptyStage {...EMPTY[box]!} />;
+  else if (addressEmpty && !composeId && address)
+    body = (
+      <EmptyStage
+        shape="ring"
+        title="Nothing here yet"
+        text={
+          <>
+            Mail sent to <span className="mono text-ink">{address.address}</span> lands here, and in Inbox with the rest.
+          </>
+        }
+        keys={[[["C"], "compose from it"], [["G", "I"], "all inboxes"]]}
+      />
+    );
+  else if (route.view === "drafts" && drafts?.length === 0 && !composeId)
+    body = <EmptyStage shape="dashed-square" title="No drafts" text="Anything you start and leave is kept here, and so is mail scheduled to send later." keys={[[["C"], "compose"], [["Esc"], "in compose keeps a draft"]]} />;
   else if (route.view === "drafts")
     body = (
       <div className="panes">
