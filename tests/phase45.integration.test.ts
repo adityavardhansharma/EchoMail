@@ -168,6 +168,49 @@ run("Phases 4 and 5 on a live deployment", () => {
     expect(back.system).toContain("inbox");
   });
 
+  it("shares an inbox: invite, assign, notes, presence, and a member's reply goes out from the shared address", async () => {
+    const o = users.owner.token;
+    const m = users.mate.token;
+    await expect(client.mutation(api.shared.invite, { sessionToken: m, addressId: supportId, username: users.owner.username, role: "member" })).rejects.toThrow(/owner/);
+    const inviteId = await client.mutation(api.shared.invite, { sessionToken: o, addressId: supportId, username: users.mate.username, role: "viewer" });
+    const mine = await client.query(api.shared.mine, { sessionToken: m });
+    expect(mine.invites).toEqual([expect.objectContaining({ id: inviteId, address: support, role: "viewer" })]);
+    expect(await client.query(api.shared.list, { sessionToken: m, addressId: supportId, view: "open" })).toBeNull();
+    await client.mutation(api.shared.respond, { sessionToken: m, memberId: inviteId, accept: true });
+
+    expect(await receive({ from: "bo@client.test", to: [support], subject: "Login broken" })).toBe("stored");
+    const list = (await client.query(api.shared.list, { sessionToken: m, addressId: supportId, view: "open" }))!;
+    expect(list.role).toBe("viewer");
+    const th = list.rows.find((r) => r.subject === "Login broken")!;
+    expect(th).toMatchObject({ teamStatus: "open", assignee: null });
+    await expect(client.mutation(api.shared.assign, { sessionToken: m, threadId: th.id, assigneeId: users.mate.userId })).rejects.toThrow(/Viewers/);
+    await client.mutation(api.shared.addNote, { sessionToken: m, threadId: th.id, body: "Probably the SSO change." });
+
+    await client.mutation(api.shared.setRole, { sessionToken: o, memberId: inviteId, role: "member" });
+    await client.mutation(api.shared.assign, { sessionToken: o, threadId: th.id, assigneeId: users.mate.userId });
+    await client.mutation(api.shared.heartbeat, { sessionToken: m, threadId: th.id, state: "replying" });
+    const seen = (await client.query(api.shared.thread, { sessionToken: o, threadId: th.id }))!;
+    expect(seen.presence).toEqual([{ username: users.mate.username, state: "replying" }]);
+    expect(seen.notes[0]).toMatchObject({ author: users.mate.username, body: "Probably the SSO change." });
+    expect((await client.query(api.shared.list, { sessionToken: m, addressId: supportId, view: "mine" }))!.rows.map((r) => r.id)).toEqual([th.id]);
+
+    const draftId = await client.mutation(api.shared.startReply, { sessionToken: m, threadId: th.id, mode: "reply" });
+    await client.mutation(api.drafts.save, { sessionToken: m, draftId, body: "Fixed now, try again." });
+    const before = fake.sent.length;
+    const sent = await client.action(api.sendActions.send, { sessionToken: m, draftId });
+    expect(sent).toEqual({ ok: true, threadId: th.id });
+    expect(sentSince(before)[0]).toMatchObject({ from: `Support <${support}>`, to: ["bo@client.test"] });
+    const after = (await client.query(api.shared.thread, { sessionToken: o, threadId: th.id }))!;
+    expect(after.teamStatus).toBe("pending");
+    expect(after.messages.at(-1)).toMatchObject({ direction: "out", sentBy: users.mate.username });
+
+    // The customer answers: back to open.
+    await receive({ from: "bo@client.test", to: [support], subject: "Re: Login broken" });
+    expect((await client.query(api.shared.thread, { sessionToken: m, threadId: th.id }))!.teamStatus).toBe("open");
+    await client.mutation(api.shared.setStatus, { sessionToken: m, threadIds: [th.id], status: "done" });
+    expect((await client.query(api.shared.list, { sessionToken: m, addressId: supportId, view: "done" }))!.rows.map((r) => r.id)).toContain(th.id);
+  });
+
   it("deletes an account with everything in it", async () => {
     const m = users.mate;
     expect((await client.action(api.account.deleteAccount, { sessionToken: m.token, password: m.password, confirm: "someone-else" })).ok).toBe(false);
@@ -176,5 +219,7 @@ run("Phases 4 and 5 on a live deployment", () => {
     expect(fake.webhookCalls).toContain(`DELETE /webhooks/wh_p45_mate_${sfx}`);
     expect(await client.query(api.sessions.me, { sessionToken: m.token })).toBeNull();
     expect((await client.action(api.account.signIn, { username: m.username, password: m.password, device: "x" })).ok).toBe(false);
+    // The owner's shared inbox no longer lists them.
+    expect(await client.query(api.shared.members, { sessionToken: users.owner.token, addressId: supportId })).toEqual([]);
   });
 });
