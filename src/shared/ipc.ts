@@ -3,6 +3,34 @@ export type OAuthResult =
   | { ok: true; code: string; codeVerifier: string; redirectUri: string }
   | { ok: false; error: string };
 
+import type { ParsedMail } from "../../convex/lib/mime";
+
+type A = { name?: string; address: string };
+
+/** A file (or set of .eml files) picked for import. Paths stay in the main process. */
+export type ImportSource = { handle: string; name: string; format: "mbox" | "eml"; size: number; fingerprint: string; count: number | null };
+/** One parsed message as it crosses IPC. Attachments are base64. */
+export type ImportedWire = Omit<ParsedMail, "unread"> & { system: string[]; unread?: boolean };
+export type ImportChunk = { ok: true; messages: ImportedWire[]; failed: number; nextOffset: number; done: boolean } | { ok: false; error: string };
+/** What exportActions.page returns per message: fields plus short-lived links to the body and files. */
+export type ExportItemWire = {
+  from: A;
+  to: A[];
+  cc: A[];
+  bcc: A[];
+  replyTo: A[];
+  subject: string;
+  date: number;
+  messageId: string;
+  inReplyTo?: string;
+  references: string[];
+  text: string;
+  html: string | null;
+  htmlUrl: string | null;
+  attachments: { filename: string; contentType: string; contentId?: string; inline: boolean; url: string }[];
+  keywords: string[];
+};
+
 export interface EchoBridge {
   platform: string;
   device: string;
@@ -36,6 +64,16 @@ export interface EchoBridge {
     prepareDrag(url: string, filename: string): Promise<string | null>;
     startDrag(token: string): void;
   };
+  /** Phase 4: import and export, done locally. */
+  mailFiles: {
+    pickImport(): Promise<ImportSource | { error: string } | null>;
+    reopenImport(fingerprint: string): Promise<ImportSource | null>;
+    readImport(handle: string, offset: number, max: number): Promise<ImportChunk>;
+    beginExport(format: "mbox" | "zip"): Promise<{ handle: string; path: string } | null>;
+    writeExport(handle: string, items: ExportItemWire[]): Promise<{ ok: boolean; written: number; error?: string }>;
+    finishExport(handle: string, cancel: boolean): Promise<{ ok: boolean; path?: string }>;
+    showInFolder(path: string): void;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -59,4 +97,11 @@ export const IPC = {
   prepareDrag: "files:prepare-drag",
   startDrag: "files:start-drag",
   quickAlias: "alias:quick",
+  pickImport: "import:pick",
+  reopenImport: "import:reopen",
+  readImport: "import:read",
+  beginExport: "export:begin",
+  writeExport: "export:write",
+  finishExport: "export:finish",
+  showInFolder: "export:show",
 } as const;

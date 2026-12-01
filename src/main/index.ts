@@ -6,6 +6,7 @@ import { clearSession, getSession, setSession } from "./sessionStore";
 import { isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
+import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 
 registerImageScheme();
 
@@ -116,6 +117,30 @@ function registerIpc() {
   });
   ipcMain.on(IPC.startDrag, (e, token: unknown) => {
     if (typeof token === "string") startDrag(e.sender, token);
+  });
+
+  const str = (x: unknown, max = 200) => typeof x === "string" && x.length <= max;
+  ipcMain.handle(IPC.pickImport, async (e) => {
+    try {
+      return await pickImport(winOf(e));
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Couldn't open that file." };
+    }
+  });
+  ipcMain.handle(IPC.reopenImport, (_e, fp: unknown) => (str(fp) ? reopenImport(fp as string) : null));
+  ipcMain.handle(IPC.readImport, (_e, handle: unknown, offset: unknown, max: unknown) => {
+    if (!str(handle, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
+    try {
+      return readImport(handle as string, offset, Math.max(1, Math.min(200, max)));
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Reading the file failed." };
+    }
+  });
+  ipcMain.handle(IPC.beginExport, (e, format: unknown) => (format === "mbox" || format === "zip" ? beginExport(winOf(e), format) : null));
+  ipcMain.handle(IPC.writeExport, (_e, handle: unknown, items: unknown) => (str(handle, 40) && Array.isArray(items) ? writeExport(handle as string, items) : { ok: false, written: 0, error: "Bad request." }));
+  ipcMain.handle(IPC.finishExport, (_e, handle: unknown, cancel: unknown) => (str(handle, 40) ? finishExport(handle as string, cancel === true) : { ok: false }));
+  ipcMain.on(IPC.showInFolder, (_e, path: unknown) => {
+    if (str(path, 4096)) showInFolder(path as string);
   });
 }
 

@@ -91,6 +91,12 @@ export async function createWebhook(bearer: string, endpoint: string): Promise<{
   return { id: out.id, signingSecret: out.signing_secret };
 }
 
+/** Removes EchoMail's webhook from the user's Resend account (account deletion). A missing webhook is fine. */
+export async function deleteWebhook(bearer: string, id: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: `Bearer ${bearer}` } });
+  if (!res.ok && res.status !== 404) throw await readError(res);
+}
+
 /** Our webhook URL for a route id, on this Convex deployment's HTTP host. */
 export function webhookUrl(routeId: string, siteUrl = process.env.CONVEX_SITE_URL): string {
   if (!siteUrl) throw new Error("CONVEX_SITE_URL is not available.");

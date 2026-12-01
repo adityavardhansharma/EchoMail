@@ -1,6 +1,6 @@
 // Sandboxed preload: the renderer's only door to the main process.
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, type EchoBridge, type OAuthResult } from "../shared/ipc";
+import { IPC, type EchoBridge, type ExportItemWire, type ImportChunk, type ImportSource, type OAuthResult } from "../shared/ipc";
 
 const bridge: EchoBridge = {
   platform: process.platform,
@@ -33,6 +33,15 @@ const bridge: EchoBridge = {
     saveAs: (url, filename) => ipcRenderer.invoke(IPC.saveAs, url, filename) as Promise<{ ok: boolean; error?: string; path?: string }>,
     prepareDrag: (url, filename) => ipcRenderer.invoke(IPC.prepareDrag, url, filename) as Promise<string | null>,
     startDrag: (token) => ipcRenderer.send(IPC.startDrag, token),
+  },
+  mailFiles: {
+    pickImport: () => ipcRenderer.invoke(IPC.pickImport) as Promise<ImportSource | { error: string } | null>,
+    reopenImport: (fingerprint) => ipcRenderer.invoke(IPC.reopenImport, fingerprint) as Promise<ImportSource | null>,
+    readImport: (handle, offset, max) => ipcRenderer.invoke(IPC.readImport, handle, offset, max) as Promise<ImportChunk>,
+    beginExport: (format) => ipcRenderer.invoke(IPC.beginExport, format) as Promise<{ handle: string; path: string } | null>,
+    writeExport: (handle, items: ExportItemWire[]) => ipcRenderer.invoke(IPC.writeExport, handle, items) as Promise<{ ok: boolean; written: number; error?: string }>,
+    finishExport: (handle, cancel) => ipcRenderer.invoke(IPC.finishExport, handle, cancel) as Promise<{ ok: boolean; path?: string }>,
+    showInFolder: (path) => ipcRenderer.send(IPC.showInFolder, path),
   },
   onQuickAlias: (cb) => {
     const fn = () => cb();

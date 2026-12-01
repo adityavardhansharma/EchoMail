@@ -5,6 +5,7 @@ import { useSession } from "../lib/session";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, ErrorNote, Field } from "../ui/kit";
 import { AuthFrame } from "./AuthFrame";
+import { SecondFactor } from "./SecondFactor";
 
 export function ResetPassword({ back }: { back: () => void }) {
   const withResend = useAction(api.account.resetWithResend);
@@ -16,11 +17,16 @@ export function ResetPassword({ back }: { back: () => void }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<string | null>(null);
 
   const ready = username.trim().length > 0 && password.length > 0;
 
   async function onGrant(grant: Grant) {
     const r = await withResend({ username, grant, newPassword: password, device: window.echo.device });
+    if (!r.ok && "needsCode" in r) {
+      setTicket(r.ticket);
+      return null;
+    }
     if (!r.ok) return r.error;
     await begin(r.sessionToken);
     return null;
@@ -35,6 +41,13 @@ export function ResetPassword({ back }: { back: () => void }) {
     if (r.ok) await begin(r.sessionToken);
     else setError(r.error);
   }
+
+  if (ticket)
+    return (
+      <AuthFrame mode="Reset password" say="Your new password is set once the code checks out." hints={[[["↵"], "continue"]]}>
+        <SecondFactor ticket={ticket} onCancel={() => setTicket(null)} />
+      </AuthFrame>
+    );
 
   return (
     <AuthFrame mode="Reset password" say="Every other device is signed out after a reset." hints={[[["Esc"], "back to sign in"]]}>

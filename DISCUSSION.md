@@ -22,7 +22,7 @@
 * **Zero Resend API calls for UI actions**: navigating, archiving and searching are local to Convex, so the UI stays instant and the 10 req/s team limit is untouched.
 * **Quota awareness**: read Resend's quota and rate-limit response headers to show a live usage meter and warn Free-tier users before the daily cap (sent and received mail both count).
 
-> ⚠️ Verify against current Resend docs: inbox limits and pricing, OAuth 2.1 (PKCE), quota headers, received mail counting toward quota, `GET /emails/receiving`, and the contacts/segments + broadcasts APIs.
+> ⚠️ Verify against current Resend docs: inbox limits and pricing, OAuth 2.1 (PKCE), quota headers, received mail counting toward quota, `GET /emails/receiving`, `DELETE /webhooks/{id}`, and the contacts/segments + broadcasts APIs.
 
 ---
 
@@ -344,6 +344,14 @@ Regular addresses and inboxes stay as in Phase 1. **Aliases** are a separate pri
 ### 4.5 Two-Factor Authentication
 * TOTP, required at login and after any Resend-based reset.
 * Passkeys later (check Electron WebAuthn support).
+
+### Phase 4 Decisions
+* **Import** is parsed in the desktop app (mbox chunks read by byte offset, .eml sets by file index). Files and large bodies upload straight to storage; Convex only stores messages. The offset is saved after each batch, so an import resumes after a restart (the app remembers the picked file locally; Convex only sees a fingerprint).
+* **Dedupe** by Message-ID per account; mail without one gets a stable synthetic id. Already-known messages skip their uploads. Threads rebuild through the same header + subject matching as live mail.
+* **Folders and labels** come from `X-Gmail-Labels` / `X-Keywords` / `X-Folder` (Inbox, Spam, Trash, Starred, Unread, the rest as labels). Mail with no folder info goes to Done or the inbox, as chosen. Past correspondents count as known for the Screener.
+* **Export** pages messages with 5-minute links to their files; the app downloads them and writes one .mbox (mboxrd) or a zip of .eml files. Folder, read state, pin and labels are written as `X-Keywords`, so an export imports back as it was.
+* **Two-factor** is TOTP (SHA-1, 30 s, 6 digits) with one step of drift and no code reuse. A right password (or a Resend reset) returns a 10-minute ticket that the code completes; five wrong codes burn it. Recovery codes stand in for the app.
+* **Account deletion** needs the password (and code), deletes EchoMail's webhook in Resend, revokes the OAuth grant, then removes every row and stored file in bounded chunks.
 
 ---
 

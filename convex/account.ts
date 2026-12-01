@@ -3,11 +3,13 @@
 import { v } from "convex/values";
 import { action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
-import { encryptJson, decryptJson, newRecoveryCode, normalizeRecoveryCode, randomToken, sha256Hex } from "./lib/crypto";
+import type { Doc, Id } from "./_generated/dataModel";
+import { encryptJson, decryptJson, newRecoveryCode, normalizeRecoveryCode, randomBytes, randomToken, sha256Hex } from "./lib/crypto";
+import { deleteR2Keys } from "./lib/storage";
 import { burnTime, hashSecret, passwordProblem, verifySecret } from "./lib/password";
-import { createWebhook, echoRouteIds, exchangeCode, explainResendError, listWebhooks, webhookUrl } from "./lib/resend";
-import { bearerOf, oauthClientId, type StoredCredentials } from "./lib/resendAuth";
+import { createWebhook, deleteWebhook, echoRouteIds, exchangeCode, explainResendError, listWebhooks, revokeGrant, webhookUrl } from "./lib/resend";
+import { bearerForConnection, bearerOf, oauthClientId, type StoredCredentials } from "./lib/resendAuth";
+import { base32Encode, otpauthUri, verifyTotp } from "./lib/totp";
 
 const grant = v.union(
   v.object({ kind: v.literal("oauth"), code: v.string(), codeVerifier: v.string(), redirectUri: v.string() }),
@@ -17,6 +19,8 @@ type Grant = typeof grant.type;
 
 type Fail = { ok: false; error: string };
 const fail = (error: string): Fail => ({ ok: false, error });
+/** The password (or Resend) was right; a code from the authenticator app finishes the job. */
+type NeedsCode = { ok: false; error: string; needsCode: true; ticket: string };
 
 const RECOVERY_CODE_COUNT = 8;
 
@@ -138,7 +142,7 @@ export const createAccount = action({
 
 export const signIn = action({
   args: { username: v.string(), password: v.string(), device: v.string() },
-  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail | NeedsCode> => {
     const username = normalizeUsername(a.username);
     const key = `signin:${username}`;
     const locked = await lockMessage(ctx, key);
@@ -149,7 +153,52 @@ export const signIn = action({
     if (!good || !user) {
       return fail(lockMs > 0 ? `Username or password is wrong. Too many tries, so wait ${minutes(lockMs)}.` : "Username or password is wrong.");
     }
+    if (user.deleting) return fail("This account is being deleted.");
+    if (user.totp) return issueTicket(ctx, user._id, "signin", a.device);
     return { ok: true, sessionToken: await newSession(ctx, user._id, a.device) };
+  },
+});
+
+async function issueTicket(ctx: ActionCtx, userId: Id<"users">, purpose: "signin" | "reset", device: string, payload?: unknown): Promise<NeedsCode> {
+  const ticket = randomToken();
+  await ctx.runMutation(internal.users.putTicket, { userId, ticketHash: await sha256Hex(ticket), purpose, device, ...(payload ? { payload: await encryptJson(payload) } : {}) });
+  return { ok: false, needsCode: true, ticket, error: "Enter the 6-digit code from your authenticator app." };
+}
+
+/** A TOTP code, or one of the recovery codes (used up) when the phone is gone. */
+async function secondFactorOk(ctx: ActionCtx, userId: Id<"users">, code: string): Promise<boolean> {
+  const user = await ctx.runQuery(internal.users.byId, { userId });
+  if (!user?.totp) return true;
+  if (/^\s*\d{3}\s?\d{3}\s*$/.test(code)) {
+    const secret = await decryptJson<string>(user.totp);
+    const step = await verifyTotp(secret, code, Date.now(), user.totpLastStep ?? -1);
+    return step !== null && (await ctx.runMutation(internal.users.useTotpStep, { userId, step }));
+  }
+  const normalized = normalizeRecoveryCode(code);
+  for (const c of await ctx.runQuery(internal.users.unusedRecoveryCodes, { userId })) {
+    if (await verifySecret(normalized, c.codeHash)) return ctx.runMutation(internal.users.useRecoveryCode, { id: c.id });
+  }
+  return false;
+}
+
+type ResetPayload = { passwordHash: string; creds?: StoredCredentials; scope?: string };
+
+/** Second step of sign in, or of a Resend-based reset, for accounts with two-factor sign-in. */
+export const completeWithCode = action({
+  args: { ticket: v.string(), code: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+    const ticketHash = await sha256Hex(a.ticket);
+    const t = await ctx.runMutation(internal.users.ticketTry, { ticketHash });
+    if (!t) return fail("That sign-in timed out or had too many wrong codes. Start again.");
+    if (!(await secondFactorOk(ctx, t.userId, a.code))) return fail(t.tries >= 4 ? "That code is wrong. One more wrong code and you'll start again." : "That code is wrong or was already used.");
+    await ctx.runMutation(internal.users.dropTicket, { ticketHash });
+    if (t.purpose === "reset" && t.payload) {
+      const p = await decryptJson<ResetPayload>(t.payload);
+      await ctx.runMutation(internal.users.setPassword, { userId: t.userId, passwordHash: p.passwordHash });
+      const conn = await ctx.runQuery(internal.users.connectionByUser, { userId: t.userId });
+      if (conn && p.creds) await ctx.runMutation(internal.users.setCredentials, { id: conn._id, kind: p.creds.kind, credentials: await encryptJson(p.creds), scope: p.scope });
+    }
+    return { ok: true, sessionToken: await newSession(ctx, t.userId, t.device) };
   },
 });
 
@@ -182,6 +231,7 @@ export const resetWithRecoveryCode = action({
     const ok = !!matched && (await ctx.runMutation(internal.users.useRecoveryCode, { id: matched }));
     await ctx.runMutation(internal.users.recordAttempt, { key, ok });
     if (!ok || !user) return fail("That code doesn't match this username, or it was already used.");
+    if (user.deleting) return fail("This account is being deleted.");
 
     await ctx.runMutation(internal.users.setPassword, { userId: user._id, passwordHash: await hashSecret(a.newPassword) });
     return { ok: true, sessionToken: await newSession(ctx, user._id, a.device), codesLeft: left - 1 };
@@ -191,7 +241,7 @@ export const resetWithRecoveryCode = action({
 /** Forgot password: prove you control the same Resend account by finding our webhook in it. */
 export const resetWithResend = action({
   args: { username: v.string(), grant, newPassword: v.string(), device: v.string() },
-  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail> => {
+  handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail | NeedsCode> => {
     const username = normalizeUsername(a.username);
     const pProblem = passwordProblem(a.newPassword);
     if (pProblem) return fail(pProblem);
@@ -210,6 +260,12 @@ export const resetWithResend = action({
     const same = !!conn && result.hooks.some((h) => h.id === conn.webhookId);
     await ctx.runMutation(internal.users.recordAttempt, { key, ok: same });
     if (!same || !user || !conn) return fail(`This Resend account isn't the one linked to “${username}”.`);
+    if (user.deleting) return fail("This account is being deleted.");
+    if (user.totp) {
+      // Resend proves who you are, but two-factor accounts still need the code before anything changes.
+      const payload: ResetPayload = { passwordHash: await hashSecret(a.newPassword), creds: result.creds, scope: result.creds.kind === "oauth" ? result.creds.scope : undefined };
+      return issueTicket(ctx, user._id, "reset", a.device, payload);
+    }
 
     await ctx.runMutation(internal.users.setPassword, { userId: user._id, passwordHash: await hashSecret(a.newPassword) });
     await ctx.runMutation(internal.users.setCredentials, {
@@ -283,5 +339,95 @@ export const changePassword = action({
     if (!user || !(await verifySecret(a.currentPassword, user.passwordHash))) return fail("Your current password is wrong.");
     await ctx.runMutation(internal.users.setPassword, { userId, passwordHash: await hashSecret(a.newPassword) });
     return { ok: true, sessionToken: await newSession(ctx, userId, a.device) };
+  },
+});
+
+// ---------- Phase 4: two-factor setup and account deletion ----------
+
+async function userWithPassword(ctx: ActionCtx, sessionToken: string, password: string): Promise<{ error: string } | { user: Doc<"users"> }> {
+  const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken });
+  if (!userId) return { error: "You're signed out. Sign in again." };
+  const user = await ctx.runQuery(internal.users.byId, { userId });
+  if (!user || !(await verifySecret(password, user.passwordHash))) return { error: "That password is wrong." };
+  return { user };
+}
+
+/** Starts two-factor setup: a new secret the app shows as a key and an otpauth link. Not on until the first code. */
+export const beginTwoFactor = action({
+  args: { sessionToken: v.string(), password: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; secret: string; uri: string } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    if (r.user.totp) return fail("Two-factor sign-in is already on.");
+    const secret = base32Encode(randomBytes(20));
+    await ctx.runMutation(internal.users.setTotpPending, { userId: r.user._id, secret: await encryptJson(secret) });
+    return { ok: true, secret, uri: otpauthUri({ secret, account: r.user.username }) };
+  },
+});
+
+export const confirmTwoFactor = action({
+  args: { sessionToken: v.string(), code: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const userId = await ctx.runQuery(internal.sessions.resolve, { sessionToken: a.sessionToken });
+    if (!userId) return fail("You're signed out. Sign in again.");
+    const user = await ctx.runQuery(internal.users.byId, { userId });
+    if (!user?.totpPending) return fail("Start the setup again.");
+    const step = await verifyTotp(await decryptJson<string>(user.totpPending), a.code);
+    if (step === null) return fail("That code doesn't match. Check the time on your phone and try the next code.");
+    await ctx.runMutation(internal.users.enableTotp, { userId, step });
+    return { ok: true };
+  },
+});
+
+export const disableTwoFactor = action({
+  args: { sessionToken: v.string(), password: v.string(), code: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    if (!r.user.totp) return { ok: true };
+    if (!(await secondFactorOk(ctx, r.user._id, a.code))) return fail("That code is wrong or was already used.");
+    await ctx.runMutation(internal.users.disableTotp, { userId: r.user._id });
+    return { ok: true };
+  },
+});
+
+/**
+ * Deletes the account for good: every mail, file and setting in Convex and R2, EchoMail's webhook in Resend,
+ * and the stored Resend credentials (OAuth grants are revoked). Needs the password, and the code when 2FA is on.
+ */
+export const deleteAccount = action({
+  args: { sessionToken: v.string(), password: v.string(), code: v.optional(v.string()), confirm: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; removed: number } | Fail> => {
+    const r = await userWithPassword(ctx, a.sessionToken, a.password);
+    if ("error" in r) return fail(r.error);
+    const user = r.user;
+    if (a.confirm.trim().toLowerCase() !== user.username) return fail(`Type your username, ${user.username}, to confirm.`);
+    if (user.totp && !(await secondFactorOk(ctx, user._id, a.code ?? ""))) return fail("Enter the code from your authenticator app.");
+    await ctx.runMutation(internal.users.setDeleting, { userId: user._id });
+
+    // Resend first, while the credentials still exist. Failures here don't stop the deletion.
+    const conn = await ctx.runQuery(internal.users.connectionByUser, { userId: user._id });
+    if (conn) {
+      try {
+        const bearer = await bearerForConnection(ctx, conn._id);
+        await deleteWebhook(bearer, conn.webhookId);
+      } catch {
+        /* access already revoked, or the webhook is gone */
+      }
+      try {
+        const creds = await decryptJson<StoredCredentials>(conn.credentials);
+        if (creds.kind === "oauth") await revokeGrant({ clientId: oauthClientId(), refreshToken: creds.refreshToken });
+      } catch {
+        /* nothing left to revoke */
+      }
+    }
+    let removed = 0;
+    for (let i = 0; i < 2000; i++) {
+      const step = await ctx.runMutation(internal.purge.chunk, { userId: user._id });
+      removed += step.removed;
+      if (step.keys.length) await deleteR2Keys(step.keys);
+      if (step.done) break;
+    }
+    return { ok: true, removed };
   },
 });

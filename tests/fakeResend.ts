@@ -16,11 +16,12 @@ export type Inbound = {
   authentication?: { spf: string; dkim: string; dmarc: string };
 };
 
-export type Fake = { base: string; inbound: Map<string, Inbound>; sent: Record<string, unknown>[]; close(): void };
+export type Fake = { base: string; inbound: Map<string, Inbound>; sent: Record<string, unknown>[]; webhookCalls: string[]; close(): void };
 
 export function startFakeResend(tag: string): Promise<Fake> {
   const inbound = new Map<string, Inbound>();
   const sent: Record<string, unknown>[] = [];
+  const webhookCalls: string[] = [];
   let base = "";
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -60,6 +61,10 @@ export function startFakeResend(tag: string): Promise<Fake> {
         sent.push(JSON.parse(raw) as Record<string, unknown>);
         return json(200, { id: `sent_${sent.length}_${tag}` });
       }
+      if (req.method === "DELETE" && /^\/webhooks\/[^/]+$/.test(url.pathname)) {
+        webhookCalls.push(`${req.method} ${url.pathname}`);
+        return json(200, { object: "webhook", id: url.pathname.split("/").pop() });
+      }
       if (req.method === "GET" && url.pathname === "/emails/receiving") return json(200, { object: "list", has_more: false, data: [] });
       return json(404, { name: "not_found", message: `${req.method} ${url.pathname}` });
     });
@@ -67,7 +72,7 @@ export function startFakeResend(tag: string): Promise<Fake> {
   return new Promise((resolve) =>
     server.listen(0, "127.0.0.1", () => {
       base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      resolve({ base, inbound, sent, close: () => server.close() });
+      resolve({ base, inbound, sent, webhookCalls, close: () => server.close() });
     }),
   );
 }

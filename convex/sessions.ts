@@ -51,6 +51,8 @@ export const me = query({
       username: found.user.username,
       resend: conn ? { kind: conn.kind, status: conn.status, connectedAt: conn.connectedAt } : null,
       recoveryCodesLeft: codes.filter((c) => c.usedAt === undefined).length,
+      twoFactor: !!found.user.totp,
+      userId: found.user._id,
     };
   },
 });

@@ -30,6 +30,15 @@ export function installDevBridge() {
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",
     onQuickAlias: () => () => {},
+    mailFiles: {
+      pickImport: async () => ({ error: "Import reads files on your computer, so it needs the desktop app." }),
+      reopenImport: async () => null,
+      readImport: async () => ({ ok: false, error: "Needs the desktop app." }),
+      beginExport: async () => null,
+      writeExport: async () => ({ ok: false, written: 0, error: "Needs the desktop app." }),
+      finishExport: async () => ({ ok: false }),
+      showInFolder: () => {},
+    },
   };
   window.echo = bridge;
 }
