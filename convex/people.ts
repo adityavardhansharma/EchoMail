@@ -62,6 +62,24 @@ export const suggest = query({
   },
 });
 
+/** Name a contact yourself; an empty name hands it back to what their mail says (learned again on the next message). */
+export const rename = mutation({
+  args: { sessionToken: v.string(), address: v.string(), name: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const address = a.address.trim().toLowerCase();
+    const name = cleanName(a.name, address);
+    const c = await ctx.db.query("contacts").withIndex("by_user", (q) => q.eq("userId", userId).eq("address", address)).unique();
+    if (!c) {
+      if (!name) return;
+      const now = Date.now();
+      await ctx.db.insert("contacts", { userId, address, name, nameSource: "you", sent: 0, received: 0, lastAt: now, createdAt: now });
+      return;
+    }
+    await ctx.db.patch(c._id, name ? { name, nameSource: "you" } : { name: undefined, nameSource: undefined });
+  },
+});
+
 export const lists = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, a) => {
