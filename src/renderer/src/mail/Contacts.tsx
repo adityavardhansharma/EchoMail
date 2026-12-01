@@ -1,8 +1,9 @@
 // Everyone you've written with: who they are, how often you talk, and what they last sent.
 import { useEffect, useState } from "react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { initials, longTime, plural, shortTime } from "../lib/format";
+import { useKeys } from "../lib/keys";
 import { useMail } from "../lib/mail";
 
 export type ContactRow = { address: string; name: string | null; nameSource: "you" | "self" | "others" | null; sent: number; received: number; lastAt: number };
@@ -28,9 +29,52 @@ const SOURCE: Record<string, string> = {
   others: "Name from a To or Cc line",
 };
 
-function ContactDetail({ address }: { address: string }) {
+/** Click the name (or press N) to name them yourself; clearing it goes back to the name their mail carries. */
+function NameEditor({ address, name, onDone }: { address: string; name: string | null; onDone: () => void }) {
+  const { token, say, attempt } = useMail();
+  const rename = useMutation(api.people.rename);
+  const [v, setV] = useState(name ?? "");
+  const save = () =>
+    void attempt(async () => {
+      await rename({ sessionToken: token, address, name: v });
+      say(v.trim() ? `Saved the name ${v.trim()}` : "Name cleared. It fills in from their next message");
+      onDone();
+    });
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <div className="inp flex-1">
+        <input
+          autoFocus
+          value={v}
+          onChange={(e) => setV(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), onDone())}
+          placeholder="Their name"
+          aria-label="Contact name"
+        />
+      </div>
+      <button type="submit" className="btn s primary">
+        Save
+      </button>
+      <button type="button" className="btn s ghost" onClick={onDone}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+function ContactDetail({ address, renameKey }: { address: string; renameKey: number }) {
   const { token } = useMail();
   const c = useQuery(api.people.contact, { sessionToken: token, address });
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (renameKey > 0) setEditing(true);
+  }, [renameKey]);
   if (c === undefined) return <div className="pane" aria-busy />;
   if (c === null) return <div className="pane empty d3">This contact is gone.</div>;
   return (
@@ -40,9 +84,13 @@ function ContactDetail({ address }: { address: string }) {
           <div className="flex items-center gap-4">
             <span className="av lg">{initials({ name: c.name ?? undefined, address: c.address })}</span>
             <div className="min-w-0 flex-1">
-              <h1 className={`m-0 truncate text-[26px] leading-[32px] font-semibold tracking-[-0.03em] ${c.name ? "" : "mono text-[20px]"}`} data-selectable>
+              {editing ? (
+                <NameEditor address={c.address} name={c.name} onDone={() => setEditing(false)} />
+              ) : (
+              <h1 role="button" tabIndex={0} title="Rename (N)" onClick={() => setEditing(true)} onKeyDown={(e) => e.key === "Enter" && setEditing(true)} className={`m-0 truncate text-[26px] leading-[32px] font-semibold tracking-[-0.03em] ${c.name ? "" : "mono text-[20px]"}`} data-selectable>
                 {c.name ?? c.address}
               </h1>
+              )}
               {c.name && (
                 <div className="mono d2 mt-0.5 truncate" data-selectable>
                   {c.address}
@@ -50,7 +98,15 @@ function ContactDetail({ address }: { address: string }) {
               )}
             </div>
           </div>
-          <div className="mt-2 text-[12px] text-ink-faint">{c.name ? SOURCE[c.nameSource ?? "others"] : "No name yet. It fills in when they write to you."}</div>
+          <div className="mt-2 flex items-center gap-2 text-[12px] text-ink-faint">
+            <span>{c.name ? SOURCE[c.nameSource ?? "others"] : "No name yet. It fills in when they write to you."}</span>
+            {!editing && (
+              <button className="btn s ghost" onClick={() => setEditing(true)}>
+                {c.name ? "Rename" : "Add a name"}
+                <span className="k">N</span>
+              </button>
+            )}
+          </div>
 
           <div className="contact-stats">
             <div>
@@ -101,6 +157,7 @@ export function ContactsScreen() {
   const [debounced, setDebounced] = useState("");
   const [current, setCurrent] = useState<string | null>(null);
   const [sort, setSort] = useState<"recent" | "most" | "name">("recent");
+  const [renameKey, setRenameKey] = useState(0);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q), 150);
     return () => clearTimeout(t);
@@ -108,6 +165,7 @@ export function ContactsScreen() {
   const data = useQuery(api.people.contacts, { sessionToken: token, q: debounced || undefined, sort });
   const rows = data?.rows ?? [];
   const cur = rows.find((r) => r.address === current) ?? rows[0];
+  useKeys({ n: () => cur && setRenameKey((k) => k + 1) });
 
   return (
     <div className="panes">
@@ -140,7 +198,7 @@ export function ContactsScreen() {
           ))}
         </div>
       </div>
-      {cur ? <ContactDetail key={cur.address} address={cur.address} /> : <div className="pane" />}
+      {cur ? <ContactDetail key={cur.address} address={cur.address} renameKey={renameKey} /> : <div className="pane" />}
     </div>
   );
 }
