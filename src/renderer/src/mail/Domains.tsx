@@ -136,6 +136,48 @@ function NewAddress({ d }: { d: Domain }) {
   );
 }
 
+/** Alias subdomain and catch-all (Phase 3). */
+function DomainOptions({ d }: { d: Domain }) {
+  const { token, attempt, say } = useMail();
+  const set = useMutation(api.aliases.setDomainOptions);
+  const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const sw = (on: boolean, onChange: () => void, label: string) => (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} className={`sw ${on ? "on" : ""}`} onClick={onChange} />
+  );
+  return (
+    <div className="mx-7 mt-6 flex flex-col">
+      <div className="d3 mb-1">Aliases</div>
+      <div className="row-setting">
+        <div className="flex flex-1 flex-col gap-0.5">
+          <span className="font-medium">Use for aliases</span>
+          <span className="text-[12px] text-ink-soft">New aliases go here. A subdomain like relay.{d.name.split(".").slice(-2).join(".")} keeps them apart from real addresses.</span>
+        </div>
+        {sw(d.forAliases, () => void attempt(() => set({ sessionToken: token, domainId: d.id, forAliases: !d.forAliases })), "Use for aliases")}
+      </div>
+      <div className="row-setting">
+        <div className="flex flex-1 flex-col gap-0.5">
+          <span className="font-medium">Catch-all</span>
+          <span className="text-[12px] text-ink-soft">
+            {d.catchAll
+              ? "The first message to any new address here makes an alias for it. Turned-off and deleted aliases stay blocked."
+              : "Off: mail to addresses that don't exist here is dropped (Resend still counts it)."}
+          </span>
+          {d.catchAll && addresses.length > 1 && (
+            <div className="seg mt-1.5 w-fit">
+              {addresses.map((a) => (
+                <button key={a.id} aria-selected={d.catchAllTo === a.id} onClick={() => void attempt(() => set({ sessionToken: token, domainId: d.id, catchAllTo: a.id }))}>
+                  into {a.address.split("@")[0]}@
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {sw(d.catchAll, () => void attempt(() => set({ sessionToken: token, domainId: d.id, catchAll: !d.catchAll })).then(() => say(d.catchAll ? "Catch-all off" : `Catch-all on for ${d.name}`)), "Catch-all")}
+      </div>
+    </div>
+  );
+}
+
 function DomainDetail({ d }: { d: Domain }) {
   const { token, say, attempt } = useMail();
   const verify = useAction(api.domainActions.verify);
@@ -248,6 +290,7 @@ function DomainDetail({ d }: { d: Domain }) {
           Check now
         </Button>
       </div>
+      <DomainOptions d={d} />
       <div className="mx-7 mb-3 mt-6 d3">Addresses</div>
       {d.addresses.length > 0 && (
         <div className="mx-7 mb-5 flex flex-col">

@@ -28,6 +28,9 @@ function view(d: Doc<"domains">, addresses: Doc<"addresses">[]) {
     canSend: canSend(d),
     unlocked: addressesUnlocked(d),
     progress: recordsVerified(d),
+    forAliases: !!d.forAliases,
+    catchAll: !!d.catchAll,
+    catchAllTo: d.catchAllTo ?? null,
     addresses: addresses.map((a) => ({ id: a._id, address: a.address, displayName: a.displayName ?? null })),
   };
 }

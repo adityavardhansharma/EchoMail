@@ -10,7 +10,7 @@ import { errorText, useMail } from "../lib/mail";
 import { useKeys } from "../lib/keys";
 import { Button } from "../ui/kit";
 
-type Fields = { to: string; cc: string; bcc: string; subject: string; body: string; fromAddressId: Id<"addresses"> | null; followUpDays: number };
+type Fields = { to: string; cc: string; bcc: string; subject: string; body: string; fromAddressId: Id<"addresses"> | null; fromAliasId: Id<"aliases"> | null; followUpDays: number };
 
 /** Address field with ranked suggestions from people you've written with. */
 function RecipientInput({ value, onChange, label, inputRef }: { value: string; onChange: (v: string) => void; label: string; inputRef?: React.Ref<HTMLInputElement> }) {
@@ -103,45 +103,54 @@ function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | 
 const TITLES = { new: "New message", reply: "Reply", replyAll: "Reply all", forward: "Forward" } as const;
 const MAX_TOTAL = 30 * 1024 * 1024;
 
-/** Our own select: a keycap button that opens a menu, never a native widget. */
-function FromPicker({ value, onChange }: { value: Id<"addresses"> | null; onChange: (id: Id<"addresses">) => void }) {
+type FromValue = { addressId: Id<"addresses"> | null; aliasId: Id<"aliases"> | null };
+
+/** Our own select: addresses and aliases, keyboard-driven, never a native widget. */
+function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromValue) => void }) {
   const { token } = useMail();
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const aliases = useQuery(api.aliases.sendable, { sessionToken: token }) ?? [];
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
-  const current = addresses.find((a) => a.id === value);
+  const options = [
+    ...addresses.map((a) => ({ key: a.id, label: a.displayName ?? a.address.split("@")[0], address: a.address, canSend: a.canSend, alias: false, pick: { addressId: a.id, aliasId: null } as FromValue })),
+    ...aliases.map((a) => ({ key: a.id, label: a.label, address: a.address, canSend: a.canSend, alias: true, pick: { addressId: value.addressId, aliasId: a.id } as FromValue })),
+  ];
+  const current = value.aliasId ? options.find((o) => o.key === value.aliasId) : options.find((o) => o.key === value.addressId && !o.alias);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setOpen(false);
-      } else if (e.key === "ArrowDown") setHi((h) => Math.min(addresses.length - 1, h + 1));
+      } else if (e.key === "ArrowDown") setHi((h) => Math.min(options.length - 1, h + 1));
       else if (e.key === "ArrowUp") setHi((h) => Math.max(0, h - 1));
-      else if (e.key === "Enter" && addresses[hi]) {
+      else if (e.key === "Enter" && options[hi]) {
         e.preventDefault();
-        onChange(addresses[hi].id);
+        onChange(options[hi].pick);
         setOpen(false);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, hi, addresses, onChange]);
+  }, [open, hi, options, onChange]);
 
-  if (!addresses.length) return <span className="d3">Add an address under Domains first.</span>;
+  if (!options.length) return <span className="d3">Add an address under Domains first.</span>;
   return (
     <span className="relative flex items-center gap-2.5">
       <button type="button" className="flex items-center gap-2.5 border-0 bg-transparent p-0" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}>
-        <span>{current?.displayName ?? current?.address.split("@")[0] ?? "Choose"}</span>
+        <span>{current?.alias ? "Alias" : (current?.label ?? "Choose")}</span>
         <span className="mono d3">{current?.address}</span>
+        {current?.alias && <span className="tg">{current.label}</span>}
         {current && !current.canSend && <span className="tg h">can't send yet</span>}
       </button>
       {open && (
-        <div className="menu" style={{ top: 28, left: -10 }} role="listbox">
-          {addresses.map((a, i) => (
-            <button key={a.id} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => (onChange(a.id), setOpen(false))}>
-              <span className="mono flex-1">{a.address}</span>
-              {!a.canSend && <span className="d3">DNS pending</span>}
+        <div className="menu" style={{ top: 28, left: -10, maxHeight: 320, overflowY: "auto" }} role="listbox">
+          {options.map((o, i) => (
+            <button key={o.key} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => (onChange(o.pick), setOpen(false))}>
+              <span className="mono flex-1 truncate">{o.address}</span>
+              {o.alias && <span className="d3 truncate">{o.label}</span>}
+              {!o.canSend && <span className="d3">DNS pending</span>}
             </button>
           ))}
         </div>
@@ -192,7 +201,7 @@ export function Compose({
   // Load once per draft; after that local state leads and autosave follows.
   useEffect(() => {
     if (draft && !f) {
-      setF({ to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body, fromAddressId: draft.fromAddressId, followUpDays: draft.followUpDays ?? 0 });
+      setF({ to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body, fromAddressId: draft.fromAddressId, fromAliasId: draft.fromAliasId, followUpDays: draft.followUpDays ?? 0 });
       setShowCc(!!(draft.cc || draft.bcc));
       setSavedAt(draft.updatedAt);
       if (draft.error) setError(draft.error);
@@ -229,12 +238,12 @@ export function Compose({
   };
   const set = (k: keyof Fields, value: string | number) => setMany({ [k]: value } as Partial<Fields>);
 
-  /** Changing From swaps the signature in place. */
-  const changeFrom = (id: Id<"addresses">) => {
+  /** Changing From swaps the signature in place. Aliases carry no signature: they must not reveal you. */
+  const changeFrom = (v: FromValue) => {
     if (!f) return;
-    const oldSig = addresses.find((a) => a.id === f.fromAddressId)?.signature ?? undefined;
-    const newSig = addresses.find((a) => a.id === id)?.signature ?? undefined;
-    setMany({ fromAddressId: id, body: withSignature(f.body, oldSig, newSig) });
+    const sigOf = (addressId: Id<"addresses"> | null, aliasId: Id<"aliases"> | null) => (aliasId ? undefined : (addresses.find((a) => a.id === addressId)?.signature ?? undefined));
+    const body = withSignature(f.body, sigOf(f.fromAddressId, f.fromAliasId), sigOf(v.addressId, v.aliasId));
+    setMany({ fromAddressId: v.addressId, fromAliasId: v.aliasId, body });
   };
 
   const insertTemplate = (t: { kind: "template" | "snippet"; subject: string | null; body: string }) => {
@@ -395,7 +404,7 @@ export function Compose({
       </div>
       <div className="fl">
         <span className="d3">From</span>
-        <FromPicker value={f.fromAddressId} onChange={changeFrom} />
+        <FromPicker value={{ addressId: f.fromAddressId, aliasId: f.fromAliasId }} onChange={changeFrom} />
       </div>
       <div className="fl">
         <span className="d3">To</span>

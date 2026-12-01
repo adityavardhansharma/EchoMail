@@ -93,6 +93,7 @@ const MAP: [string, string[][]][] = [
   ["Triage", [["E", "done"], ["L", "reply later"], ["A", "set aside"], ["H", "snooze"], ["P", "pin"], ["#", "trash"], ["!", "spam"], ["U", "mark unread"], ["M", "move to category"], ["T", "label"], ["B", "inbox from sender"], ["Z", "undo"], ["I", "load images"], ["Shift E", "clear section"], ["[ ]", "fold sections"]]],
   ["Screener", [["Y", "approve"], ["N", "block"], ["F", "into Feed"], ["R", "into Records"]]],
   ["Write", [["C", "compose"], ["R", "reply"], ["Shift R", "reply all"], ["F", "forward"], ["Ctrl ↵", "send"], ["Ctrl ⇧ ↵", "send later"], ["Ctrl ;", "template"], ["Ctrl U", "attach"], ["Esc", "keep as draft"]]],
+  ["Aliases", [["Ctrl Shift A", "new alias, from any app"], ["X", "turn off"], ["Y", "copy"], ["D", "change destination"]]],
   ["Everything else", [["/", "search"], ["Ctrl S", "save search as split"], ["Space", "next issue in Feed"], ["Ctrl K", "commands"], ["Ctrl ,", "settings"], ["?", "this map"]]],
 ];
 

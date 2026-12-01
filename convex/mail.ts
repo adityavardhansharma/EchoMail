@@ -208,7 +208,9 @@ export const thread = query({
         };
       }),
     );
-    return { ...row(t), messages };
+    const al = t.aliasId ? await ctx.db.get(t.aliasId) : null;
+    const alias = al && al.status !== "deleted" ? { id: al._id, address: al.address, label: al.label, on: al.status === "on", leak: al.leak ?? null } : null;
+    return { ...row(t), messages, alias };
   },
 });
 
@@ -529,20 +531,6 @@ export const markSeen = internalMutation({
   },
 });
 
-/** Which of the user's inboxes a message is for (first match wins), and all their addresses. */
-export const recipientInbox = internalQuery({
-  args: { userId: v.id("users"), candidates: v.array(v.string()) },
-  handler: async (ctx, { userId, candidates }) => {
-    const mine = await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
-    const byAddr = new Map(mine.map((a) => [a.address, a]));
-    for (const c of candidates) {
-      const hit = byAddr.get(c.toLowerCase());
-      if (hit) return { addressId: hit._id, address: hit.address };
-    }
-    return null;
-  },
-});
-
 const attachmentIn = v.object({
   filename: v.string(),
   contentType: v.string(),
@@ -581,6 +569,8 @@ const messageIn = {
   unsubscribe: v.optional(unsubscribeInfo),
   invite: v.optional(inviteInfo),
   spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
+  aliasId: v.optional(v.id("aliases")),
+  forceKind: v.optional(kindV), // an alias set to deliver into a category (e.g. the Feed)
 };
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
@@ -624,7 +614,7 @@ export const insertInbound = internalMutation({
     const entries = await listEntries(ctx, m.userId, sender);
     const allowed = entries.find((e) => e.list === "allow");
     const blocked = !allowed && entries.some((e) => e.list === "block");
-    const kind = allowed?.kind ?? m.kind;
+    const kind = m.forceKind ?? allowed?.kind ?? m.kind;
     const visibleAtts = m.attachments.filter((a) => !a.inline);
     const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
 
@@ -700,13 +690,14 @@ export const insertInbound = internalMutation({
         lastMessageAt: m.date,
         lastInboundAt: m.date,
         lastFromAddress: sender,
+        ...(m.aliasId ? { aliasId: m.aliasId } : {}),
         ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
         ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
         ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
       });
       t = await ctx.db.get(threadId);
     }
-    const { attachments, kind: _k, subjectKey: _s, ...msg } = m;
+    const { attachments, kind: _k, subjectKey: _s, forceKind: _f, ...msg } = m;
     const messageDocId = await ctx.db.insert("messages", {
       ...msg,
       fromAddress: sender,

@@ -34,6 +34,11 @@ const bridge: EchoBridge = {
     prepareDrag: (url, filename) => ipcRenderer.invoke(IPC.prepareDrag, url, filename) as Promise<string | null>,
     startDrag: (token) => ipcRenderer.send(IPC.startDrag, token),
   },
+  onQuickAlias: (cb) => {
+    const fn = () => cb();
+    ipcRenderer.on(IPC.quickAlias, fn);
+    return () => ipcRenderer.off(IPC.quickAlias, fn);
+  },
   imageProxy: "echoimg://proxy/?u=",
 };
 

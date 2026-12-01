@@ -19,6 +19,7 @@ import { Screener } from "../mail/Screener";
 import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
 import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
 import { Onboarding } from "../mail/Onboarding";
+import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -26,9 +27,10 @@ type Route =
   | { view: "search" }
   | { view: "drafts" }
   | { view: "domains" }
+  | { view: "aliases" }
   | { view: "settings" };
 
-type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | null;
+type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
 const BOXES: { box: Box; label: string; keys: string[] }[] = [
   { box: "inbox", label: "Inbox", keys: ["G", "I"] },
@@ -115,6 +117,7 @@ function Window() {
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
   const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
   const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
+  const aliasData = useQuery(api.aliases.list, { sessionToken: token });
   const drafts = useQuery(api.drafts.list, route.view === "drafts" ? { sessionToken: token } : "skip");
   const startDraft = useMutation(api.drafts.start);
   const cancelSend = useMutation(api.drafts.cancelSend);
@@ -213,6 +216,9 @@ function Window() {
       }),
     [list.results],
   );
+
+  // Ctrl+Shift+A from any app, or New alias in the tray menu.
+  useEffect(() => window.echo.onQuickAlias(() => setOverlay("alias")), []);
 
   // ---------- actions ----------
   const go = useCallback((r: Route) => {
@@ -330,6 +336,8 @@ function Window() {
     ...[...BOXES, ...MORE].map((b) => ({ group: "Go to", label: b.label, keys: b.keys, run: () => go({ view: "mail", box: b.box }) })),
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
+    { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
+    { group: "Privacy", label: "New alias", keys: ["Ctrl", "Shift", "A"], run: () => setOverlay("alias") },
     { group: "Go to", label: "Settings", keys: ["Ctrl", ","], run: () => go({ view: "settings" }) },
     ...addresses.map((a) => ({ group: "Inbox", label: a.address, run: () => go({ view: "mail", box: "inbox", addressId: a.id }) })),
     ...senderInboxes.map((s) => ({ group: "Sender", label: s.name, run: () => go({ view: "sender", id: s.id }) })),
@@ -356,6 +364,7 @@ function Window() {
       "mod+k": () => setOverlay("palette"),
       "mod+q": () => void signOut(),
       "mod+,": () => go({ view: "settings" }),
+      "mod+shift+a": () => setOverlay("alias"),
       "?": () => setOverlay("keys"),
       c: () => void compose("new"),
       "/": () => go({ view: "search" }),
@@ -404,7 +413,7 @@ function Window() {
             "]": () => viewMode === "sections" && setFolded(new Set()),
             Escape: () => (focus ? setFocus(false) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined),
           }
-        : { Escape: () => route.view !== "domains" && go({ view: "mail", box: "inbox" }) }),
+        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && go({ view: "mail", box: "inbox" }) }),
     },
     // Onboarding takes the keyboard while it's showing.
     { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
@@ -498,6 +507,7 @@ function Window() {
 
   let body: React.ReactNode;
   if (route.view === "domains") body = <Domains />;
+  else if (route.view === "aliases") body = <AliasesScreen onNew={() => setOverlay("alias")} onSearch={searchFor} />;
   else if (route.view === "settings")
     body = (
       <SettingsScreen
@@ -690,8 +700,10 @@ function Window() {
       ? "Write"
       : route.view === "search"
         ? "Search"
-        : route.view === "domains"
-          ? "Domains"
+        : route.view === "domains" || route.view === "aliases"
+          ? route.view === "aliases"
+            ? "Aliases"
+            : "Domains"
           : route.view === "settings"
             ? "Settings"
             : route.view === "drafts"
@@ -709,8 +721,10 @@ function Window() {
         ? [[["Y"], "approve"], [["N"], "block"], [["F"], "into Feed"], [["R"], "into Records"]]
         : isFeed
           ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
-          : route.view === "domains"
-            ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
+          : route.view === "aliases"
+            ? [[["X"], "turn off"], [["Y"], "copy"], [["D"], "change destination"], [["Ctrl", "Shift", "A"], "new, from anywhere"]]
+            : route.view === "domains"
+              ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
               ? [[["1"], "…5 sections"], [["Esc"], "close"]]
               : listView
@@ -794,6 +808,11 @@ function Window() {
                 <span className="trunc">{l}</span>
               </button>
             ))}
+            <div className="side-label">Privacy</div>
+            <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
+              Aliases
+              {!!aliasData?.on && <span className="n">{aliasData.on}</span>}
+            </button>
             <div className="side-label">Setup</div>
             <button className={route.view === "domains" ? "si on" : "si"} onClick={() => go({ view: "domains" })}>
               Domains
@@ -916,6 +935,7 @@ function Window() {
       {overlay === "sender" && senderAddress && (
         <NewSenderInbox address={senderAddress} onClose={() => setOverlay(null)} onCreated={(id) => (setOverlay(null), go({ view: "sender", id }))} />
       )}
+      {overlay === "alias" && <NewAliasSheet onClose={() => setOverlay(null)} />}
       {overlay === "split" && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setOverlay(null)}>
           <form

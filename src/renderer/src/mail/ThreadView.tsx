@@ -322,7 +322,13 @@ export function ThreadView({
               <Glyph kind={t.kind} />
               {KIND_LABEL[t.kind]}
             </button>
-            {last?.recipientAddress && <span className="tg">{last.recipientAddress}</span>}
+            {t.alias ? (
+              <button className="tg" title={`Arrived on the alias for ${t.alias.label}`} onClick={() => onSearch?.(`alias:${t.alias!.address} in:all`)}>
+                <span className="mono">{t.alias.address.split("@")[0]}</span> · {t.alias.label}
+              </button>
+            ) : (
+              last?.recipientAddress && <span className="tg">{last.recipientAddress}</span>
+            )}
             {t.starred && <span className="tg">★ Pinned</span>}
             {t.noReply && <span className="tg h">No reply yet</span>}
             {t.snoozedUntil && t.folder === "snoozed" && <span className="tg h">Back {longTime(t.snoozedUntil)}</span>}
@@ -338,6 +344,16 @@ export function ThreadView({
               </span>
             ))}
           </div>
+          {t.alias?.leak && t.alias.on && (
+            <div className="mt-3 flex max-w-[760px] items-center gap-3 rounded-[10px] border border-dashed border-edge px-3.5 py-2.5 text-[12.5px]">
+              <span className="flex-1">
+                <b className="font-semibold">This alias may have leaked.</b>{" "}
+                <span className="text-ink-soft">
+                  It was made for {t.alias.label}, but {t.alias.leak.domains.slice(0, 3).join(", ")} wrote to it too. Turn it off under Aliases.
+                </span>
+              </span>
+            </div>
+          )}
           {t.folder === "spam" && (
             <div className="mt-3 flex max-w-[760px] items-center gap-3 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
               <span className="h-2 w-2 rotate-45 bg-ink" aria-hidden />

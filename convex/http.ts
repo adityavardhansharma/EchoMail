@@ -1,7 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { decryptJson, verifySvix } from "./lib/crypto";
+import { decryptJson, sha256Hex, verifySvix } from "./lib/crypto";
 import { toDomainArg } from "./lib/domainState";
 
 const http = httpRouter();
@@ -50,6 +50,23 @@ http.route({
       await ctx.runMutation(internal.domains.applyWebhook, { userId: conn.userId, domain: toDomainArg(data as Parameters<typeof toDomainArg>[0]) });
     }
     return new Response(null, { status: 200 });
+  }),
+});
+
+/** Link from the confirmation email: marks an outside mailbox as allowed for alias forwarding. */
+http.route({
+  path: "/destinations/verify",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const token = new URL(req.url).searchParams.get("token") ?? "";
+    const email = token ? await ctx.runMutation(internal.aliases.verifyDestination, { tokenHash: await sha256Hex(token) }) : null;
+    const page = (title: string, text: string) =>
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0b0b0c;color:#ededef;font:15px system-ui"><div style="text-align:center;padding:24px"><div style="font-size:20px;font-weight:600;margin-bottom:6px">${title}</div><div style="color:#a0a0a8">${text}</div></div>`;
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+    return new Response(email ? page("Mailbox confirmed", `Aliases can now forward to ${esc(email)}. You can close this tab.`) : page("This link doesn't work", "It was already used or has expired. Add the mailbox again in EchoMail."), {
+      status: email ? 200 : 400,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
+    });
   }),
 });
 
