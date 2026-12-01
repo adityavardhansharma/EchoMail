@@ -61,7 +61,12 @@ export function startFakeResend(tag: string): Promise<Fake> {
         sent.push(JSON.parse(raw) as Record<string, unknown>);
         return json(200, { id: `sent_${sent.length}_${tag}` });
       }
-      if (req.method === "DELETE" && /^\/webhooks\/[^/]+$/.test(url.pathname)) {
+      if (req.method === "POST" && url.pathname === "/emails/batch") {
+        const emails = JSON.parse(raw) as Record<string, unknown>[];
+        const ids = emails.map((e) => (sent.push(e), `sent_${sent.length}_${tag}`));
+        return json(200, { data: ids.map((id) => ({ id })) });
+      }
+      if ((req.method === "PATCH" || req.method === "DELETE") && /^\/webhooks\/[^/]+$/.test(url.pathname)) {
         webhookCalls.push(`${req.method} ${url.pathname}`);
         return json(200, { object: "webhook", id: url.pathname.split("/").pop() });
       }

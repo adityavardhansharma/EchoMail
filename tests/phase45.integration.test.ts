@@ -211,6 +211,112 @@ run("Phases 4 and 5 on a live deployment", () => {
     expect((await client.query(api.shared.list, { sessionToken: m, addressId: supportId, view: "done" }))!.rows.map((r) => r.id)).toContain(th.id);
   });
 
+  // ---------------- Phase 5 ----------------
+
+  let listId = "" as Id<"lists">;
+  let broadcastId = "" as Id<"broadcasts">;
+
+  it("builds a list by hand and by CSV, and keeps unsubscribed people unsubscribed", async () => {
+    const t = users.owner.token;
+    listId = await client.mutation(api.lists.create, { sessionToken: t, name: "Product updates" });
+    expect(await client.mutation(api.lists.addContacts, { sessionToken: t, listId, source: "csv", contacts: [{ email: "Ana <ana@client.test>", fields: { company: "Northwind" }, tags: ["vip"] }, { email: "cy@client.test", name: "Cy Ode" }, { email: "nope" }] })).toEqual({ added: 2, updated: 0, invalid: 1 });
+    const c = (await client.query(api.lists.contacts, { sessionToken: t, listId }))!;
+    expect(c.total).toBe(2);
+    const cy = c.contacts.find((x) => x.email === "cy@client.test")!;
+    await client.mutation(api.lists.updateContact, { sessionToken: t, contactId: cy.id, status: "unsubscribed" });
+    await client.mutation(api.lists.addContacts, { sessionToken: t, listId, source: "csv", contacts: [{ email: "cy@client.test" }] });
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "unsubscribed" }))!.total).toBe(1);
+    expect(await client.query(api.lists.reach, { sessionToken: t, listId, segment: { tags: ["vip"] } })).toBe(1);
+  });
+
+  it("collects signups with double opt-in through the hosted endpoint", async () => {
+    const t = users.owner.token;
+    const formId = await client.mutation(api.lists.saveForm, { sessionToken: t, listId, name: "Join", doubleOptIn: true, fromAddressId: newsId, tags: "website" });
+    const form = (await client.query(api.lists.forms, { sessionToken: t })).find((f) => f.id === formId)!;
+    expect((await fetch(`${SITE}/forms/${form.publicId}`)).status).toBe(200);
+    // The honeypot quietly drops bots.
+    expect((await fetch(`${SITE}/forms/${form.publicId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "bot@spam.test", website: "x" }) })).status).toBe(200);
+    const before = fake.sent.length;
+    const res = await fetch(`${SITE}/forms/${form.publicId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "dee@client.test", name: "Dee", plan: "pro" }) });
+    expect(await res.json()).toEqual({ ok: true, message: "Check your inbox and confirm your subscription." });
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "pending" }))!.contacts.map((x) => x.email)).toEqual(["dee@client.test"]);
+    const mail = (await waitFor(async () => sentSince(before), (s) => s.length > 0))[0];
+    expect(mail).toMatchObject({ from: `Halcyon <${news}>`, to: ["dee@client.test"] });
+    const link = mail.text.match(/https?:\/\/\S+\/lists\/confirm\?t=\S+/)![0];
+    expect((await fetch(local(link.replace(/t=[^&]+/, "t=forged.1.AAAAAAAAAAAAAAAAAAAAAAAA")))).status).toBe(400);
+    expect((await fetch(local(link))).status).toBe(200);
+    const dee = (await client.query(api.lists.contacts, { sessionToken: t, listId, status: "subscribed" }))!.contacts.find((x) => x.email === "dee@client.test")!;
+    expect(dee).toMatchObject({ tags: ["website"], fields: { plan: "pro" }, source: "form" });
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "pending" }))!.total).toBe(0);
+    expect((await fetch(`${SITE}/forms/nope`, { method: "POST", body: "email=a@b.test", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(400);
+  });
+
+  it("sends a broadcast with personal fields, unsubscribe headers and a postal footer", async () => {
+    const t = users.owner.token;
+    broadcastId = await client.mutation(api.broadcasts.create, { sessionToken: t });
+    await client.mutation(api.broadcasts.save, {
+      sessionToken: t,
+      id: broadcastId,
+      name: "November news",
+      subject: "News for {{firstName|you}}",
+      fromAddressId: newsId,
+      replyToAddressId: supportId,
+      listId,
+      blocks: [{ type: "heading", text: "Hi {{firstName|there}}" }, { type: "text", text: "We shipped it at {{field.company|your company}}." }, { type: "button", label: "Read", url: "https://halcyon.test/n" }],
+    });
+    await expect(client.mutation(api.broadcasts.schedule, { sessionToken: t, id: broadcastId })).rejects.toThrow(/postal address/);
+    await client.mutation(api.settings.update, { sessionToken: t, postalAddress: "1 Harbour Road\nBristol" });
+
+    const tBefore = fake.sent.length;
+    expect(await client.action(api.broadcastActions.sendTest, { sessionToken: t, id: broadcastId, to: "me@client.test" })).toEqual({ ok: true });
+    expect(sentSince(tBefore)[0].subject).toMatch(/^\[Test\] News for /);
+
+    const before = fake.sent.length;
+    await client.mutation(api.broadcasts.schedule, { sessionToken: t, id: broadcastId });
+    const b = await waitFor(async () => (await client.query(api.broadcasts.get, { sessionToken: t, id: broadcastId }))!, (x) => x.status === "sent");
+    expect(b).toMatchObject({ recipients: 2, sentCount: 2 });
+    const out = sentSince(before).filter((s) => s.headers?.["X-EchoMail-Broadcast"] === broadcastId);
+    expect(out.map((s) => s.to[0]).sort()).toEqual(["Ana <ana@client.test>", "Dee <dee@client.test>"]);
+    const ana = out.find((s) => s.to[0].includes("ana"))!;
+    expect(ana).toMatchObject({ subject: "News for Ana", reply_to: [support], from: `Halcyon <${news}>` });
+    expect(ana.html).toContain("We shipped it at Northwind.");
+    expect(ana.html).toContain("1 Harbour Road<br>Bristol");
+    expect(ana.headers!["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(ana.headers!.References).toMatch(/^<bc-/);
+    expect(fake.webhookCalls.some((c) => c.startsWith("PATCH /webhooks/"))).toBe(false); // new accounts already have every event
+  });
+
+  it("fills the report from webhook events, unsubscribes by link, and threads replies", async () => {
+    const t = users.owner.token;
+    const report = (await client.query(api.broadcasts.report, { sessionToken: t, id: broadcastId }))!;
+    const ana = report.rows.find((r) => r.email === "ana@client.test")!;
+    const anaSend = fake.sent.findIndex((s) => (s as Sent).headers?.["X-EchoMail-Broadcast"] === broadcastId && (s as Sent).to[0].includes("ana"));
+    const resendId = `sent_${anaSend + 1}_${sfx}`;
+    for (const type of ["email.delivered", "email.opened", "email.opened", "email.clicked"]) await deliverEvent("owner", type, { email_id: resendId });
+    const dee = report.rows.find((r) => r.email === "dee@client.test")!;
+    const deeSend = fake.sent.findIndex((s) => (s as Sent).headers?.["X-EchoMail-Broadcast"] === broadcastId && (s as Sent).to[0].includes("dee"));
+    await deliverEvent("owner", "email.bounced", { email_id: `sent_${deeSend + 1}_${sfx}`, bounce: { type: "Permanent" } });
+    const stats = await waitFor(async () => (await client.query(api.broadcasts.get, { sessionToken: t, id: broadcastId }))!.stats, (s) => s.bounced === 1 && s.clicked === 1);
+    expect(stats).toMatchObject({ delivered: 1, opened: 1, clicked: 1, bounced: 1 });
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "bounced" }))!.contacts.map((c) => c.id)).toEqual([dee.contactId]);
+    const activity = (await client.query(api.lists.activity, { sessionToken: t, contactId: ana.contactId }))!;
+    expect(activity.contact).toMatchObject({ opens: 1, clicks: 1 });
+
+    // Unsubscribe: GET shows a button, POST does it.
+    const unsub = (fake.sent[anaSend] as Sent).headers!["List-Unsubscribe"].slice(1, -1);
+    const page = await fetch(local(unsub));
+    expect(await page.text()).toContain("Unsubscribe?");
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "subscribed" }))!.total).toBe(1);
+    expect((await fetch(local(unsub), { method: "POST", body: "List-Unsubscribe=One-Click", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(200);
+    expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "subscribed" }))!.total).toBe(0);
+    expect((await client.query(api.broadcasts.get, { sessionToken: t, id: broadcastId }))!.stats.unsubscribed).toBe(1);
+
+    // A reply referencing the broadcast lands in its thread.
+    const refs = (fake.sent[anaSend] as Sent).headers!.References;
+    await receive({ from: "ana@client.test", to: [support], subject: "Re: News for Ana", headers: { references: refs, "in-reply-to": (fake.sent[anaSend] as Sent).headers!["Message-ID"] } });
+    expect((await client.query(api.broadcasts.report, { sessionToken: t, id: broadcastId }))!.replies).toBe(1);
+  });
+
   it("deletes an account with everything in it", async () => {
     const m = users.mate;
     expect((await client.action(api.account.deleteAccount, { sessionToken: m.token, password: m.password, confirm: "someone-else" })).ok).toBe(false);
