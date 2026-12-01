@@ -62,7 +62,7 @@ export function NewSenderInbox({ address, onClose, onCreated }: { address: strin
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog flex flex-col gap-4" style={{ width: 500 }} role="dialog" aria-label="New inbox from sender">
+      <div className="dialog flex flex-col gap-4" style={{ width: "min(500px, 100%)" }} role="dialog" aria-label="New inbox from sender">
         <div className="flex items-center gap-3">
           <span className="av">{initials({ name: p?.name ?? undefined, address })}</span>
           <div className="flex flex-1 flex-col">

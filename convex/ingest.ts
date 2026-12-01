@@ -194,9 +194,15 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   // Forward alias mail to verified outside mailboxes, from a reverse alias on the user's own domain (DKIM-signed, never spoofed).
   let forwarded = 0;
   if (route.type === "alias" && route.forwardTo.length && spam.score < SPAM_THRESHOLD) {
-    const reverse = await ctx.runMutation(internal.aliases.reverseFor, { aliasId: route.aliasId, contact: n.from.address, contactName: n.from.name, messageId: n.messageId });
+    const { address: reverse, disableToken } = await ctx.runMutation(internal.aliases.reverseFor, { aliasId: route.aliasId, contact: n.from.address, contactName: n.from.name, messageId: n.messageId });
     const { attachments, skipped } = outgoingFiles(files);
     const note = skipped ? `\n\n[EchoMail: ${skipped} attachment(s) were too large to forward.]` : "";
+    const site = (process.env.CONVEX_SITE_URL ?? "").replace(/\/$/, "");
+    const disableUrl = site ? `${site}/aliases/disable?token=${encodeURIComponent(disableToken)}` : "";
+    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+    const fwdText = `${text}${note}\n\n---\nForwarded via ${route.address}${disableUrl ? ` · Disable: ${disableUrl}` : ""}`;
+    const fwdHtmlBase = html ?? textToHtml(text + note);
+    const fwdHtml = `${fwdHtmlBase}<div style="margin-top:20px;padding-top:10px;border-top:1px solid #e5e5e5;font:12px/1.5 system-ui,sans-serif;color:#666">Forwarded via <span style="font-family:monospace">${esc(route.address)}</span>${disableUrl ? ` · <a href="${disableUrl}" style="color:#444">Disable this alias</a>` : ""}</div>`;
     for (const to of route.forwardTo) {
       try {
         await relay(
@@ -207,8 +213,8 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
             reply_to: [reverse],
             to: [to],
             subject: n.subject || "(no subject)",
-            text: text + note,
-            html: html ?? textToHtml(text + note),
+            text: fwdText,
+            html: fwdHtml,
             headers: { "X-EchoMail-Alias": route.address },
             ...(attachments.length ? { attachments } : {}),
           },

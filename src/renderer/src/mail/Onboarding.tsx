@@ -64,9 +64,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <b className="font-semibold tracking-tight">EchoMail</b>
         <span className="mono text-ink-faint">/ lesson · sample inbox, your mail is untouched</span>
       </header>
-      <div className="flex min-h-0 gap-0 pr-2 pl-2">
-        <aside className="flex w-[260px] flex-none flex-col gap-1.5 px-3 py-4">
-          <span className="d3 mb-1">Six keys</span>
+      <div className="flex min-h-0 flex-col gap-2 px-2 md:flex-row md:gap-0">
+        <aside className="flex w-full flex-none flex-row flex-wrap gap-2 px-3 py-2 md:w-[220px] md:flex-col md:gap-1.5 md:py-4">
+          <span className="d3 mb-1 w-full md:w-auto">Six keys</span>
           {LESSONS.map((l, i) => (
             <div key={l.key} className={`flex items-center gap-2.5 ${i === step ? "" : i < step ? "d3" : "text-ink-soft"}`}>
               <Kbd keys={[l.key.replace("mod+", "Ctrl ").toUpperCase()]} />
@@ -75,7 +75,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             </div>
           ))}
         </aside>
-        <main className="sheet flex min-w-0 flex-1">
+        <main className="sheet flex min-w-0 flex-1 flex-col md:flex-row">
           <div className="pane list">
             <div className="ph">
               <span className="pt">Sample inbox</span>

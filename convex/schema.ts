@@ -409,10 +409,12 @@ export default defineSchema({
     lastAt: v.optional(v.number()),
     trusted: v.array(v.string()), // sender organizations this alias was made for
     leak: v.optional(v.object({ domains: v.array(v.string()), messages: v.number(), senders: v.array(v.string()), since: v.number() })),
+    disableToken: v.optional(v.string()), // capability token for one-click disable in forwarded emails
     createdAt: v.number(),
   })
     .index("by_user", ["userId", "createdAt"])
-    .index("by_address", ["address"]),
+    .index("by_address", ["address"])
+    .index("by_disable_token", ["disableToken"]),
 
   /** Outside mailboxes aliases may forward to; each must confirm by link first. */
   forwardDestinations: defineTable({

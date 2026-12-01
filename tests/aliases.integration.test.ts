@@ -146,6 +146,14 @@ run("Phase 3 aliases on a live deployment", () => {
     expect(leaky!.sent).toBe(1);
     await client.mutation(api.aliases.trustLeak, { sessionToken: token, id: leaky!.id });
     expect((await aliasBy(`netflix@${relay}`))!.leak).toBeNull();
+
+    await receive({ from: "pushy@shady.biz", to: [`netflix@${relay}`], subject: "Last chance" });
+    expect((await aliasBy(`netflix@${relay}`))!.leak).toMatchObject({ domains: ["shady.biz"], messages: 1 });
+    await client.mutation(api.aliases.blockLeak, { sessionToken: token, id: leaky!.id });
+    expect((await aliasBy(`netflix@${relay}`))!.leak).toBeNull();
+    expect(await receive({ from: "pushy@shady.biz", to: [`netflix@${relay}`], subject: "Still here" })).toBe("stored");
+    const blockedSearch = await client.query(api.mail.search, { sessionToken: token, q: "Still here in:spam" });
+    expect(blockedSearch.results).toHaveLength(1);
   });
 
   it("blocks mail to a turned-off alias, and delivers into the Feed when asked", async () => {
@@ -205,6 +213,13 @@ run("Phase 3 aliases on a live deployment", () => {
     // Only the confirmed mailbox may use the reverse alias.
     expect(await receive({ from: "stranger@else.test", to: [reverse], subject: "spoof" })).toBe("blocked");
     expect(await aliasBy(shop.address)).toMatchObject({ forwarded: 1, replied: 1, quota: 1 + 2 + 2 });
+
+    // One-click disable link in the forwarded footer turns the alias off.
+    const disableLink = fwd.text.match(/https?:\/\/\S+\/aliases\/disable\?token=\S+/)?.[0];
+    if (disableLink) {
+      expect((await fetch(disableLink.replace(/^https?:\/\/[^/]+/, SITE!))).status).toBe(200);
+      expect((await aliasBy(shop.address))!.on).toBe(false);
+    }
   });
 
   it("catch-all makes aliases on first mail; deleted aliases stay blocked; off drops", async () => {

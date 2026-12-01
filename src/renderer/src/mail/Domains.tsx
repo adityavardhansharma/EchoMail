@@ -121,10 +121,10 @@ function NewAddress({ d }: { d: Domain }) {
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <div className="w-[220px]">
+        <div className="min-w-[180px] flex-1 max-w-[260px]">
           <Field label="New address" mono placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
         </div>
-        <div className="w-[200px]">
+        <div className="min-w-[160px] flex-1 max-w-[240px]">
           <Field label="Name on sent mail" placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <Button type="submit" variant="primary" disabled={!local.trim()} className="mb-[4px]">
@@ -353,7 +353,7 @@ export function Domains() {
   const current = domains?.find((d) => d.id === selected);
   return (
     <div className="panes">
-      <div className="pane list" style={{ width: 300 }}>
+      <div className="pane domains-list">
         <div className="ph">
           <span className="pt">Domains</span>
           {syncing && <span className="spinner d3" aria-label="Syncing with Resend" />}

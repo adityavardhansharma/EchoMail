@@ -244,17 +244,17 @@ export function RuleEditor({ initial, onDone }: { initial: RuleDraft; onDone: ()
     >
       <Field label="Name (optional)" value={r.name} onChange={(e) => set("name", e.target.value)} />
       <span className="d3">When mail arrives that matches all of</span>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="From contains" value={r.from} onChange={(e) => set("from", e.target.value)} placeholder="orbit.ci" />
         <Field label="To contains" value={r.to} onChange={(e) => set("to", e.target.value)} placeholder="support@" />
         <Field label="Subject contains" value={r.subject} onChange={(e) => set("subject", e.target.value)} />
       </div>
-      <div className="flex gap-5 text-[12.5px]">
+      <div className="flex flex-wrap gap-5 text-[12.5px]">
         <label className="flex items-center gap-2"><Toggle on={r.files} onChange={(v) => set("files", v)} /> Has files</label>
         <label className="flex items-center gap-2"><Toggle on={r.list} onChange={(v) => set("list", v)} /> From a mailing list</label>
       </div>
       <span className="d3">Then</span>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Add label" value={r.label} onChange={(e) => set("label", e.target.value)} />
         <Field label="Forward to" value={r.forwardTo} onChange={(e) => set("forwardTo", e.target.value)} placeholder="name@example.com" />
         <div>
@@ -459,7 +459,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
   useKeys(keys);
   return (
     <div className="panes">
-      <nav className="pane list settings-nav p-2" style={{ width: 220 }} aria-label="Settings sections">
+      <nav className="pane settings-nav p-2" aria-label="Settings sections">
         <div className="ph -mx-2 -mt-2 mb-2">
           <span className="pt">Settings</span>
         </div>
@@ -472,7 +472,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
       </nav>
       <div className="pane">
         <div className="scroll">
-          <div className="max-w-[760px] px-8 py-7">
+          <div className="max-w-[760px] px-4 py-5 sm:px-8 sm:py-7">
             <h1 className="m-0 mb-5 text-[26px] leading-[30px] font-semibold tracking-[-0.03em]">{section}</h1>
             {section === "Views and features" && <Views />}
             {section === "Writing" && <Writing />}
