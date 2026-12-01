@@ -260,3 +260,118 @@ export const SHARED_HINTS: [string[], string][] = [
   [["R"], "reply"],
   [["Tab"], "next view"],
 ];
+
+/** Settings › Team: who's on each of my addresses, and invites waiting for me. */
+export function TeamSettings() {
+  const { token, attempt, say } = useMail();
+  const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
+  const mine = useQuery(api.shared.mine, { sessionToken: token });
+  const respond = useMutation(api.shared.respond);
+  const [open, setOpen] = useState<Id<"addresses"> | null>(null);
+  return (
+    <>
+      {!!mine?.invites.length && (
+        <section className="mb-6">
+          <h2 className="m-0 mb-1 text-[13px] font-semibold">Invites for you</h2>
+          {mine.invites.map((i) => (
+            <div key={i.id} className="row-setting">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="mono font-medium">{i.address}</span>
+                <span className="text-[12px] text-ink-soft">
+                  {i.from} invited you as a {i.role}
+                </span>
+              </div>
+              <Button className="s" variant="primary" onClick={() => void attempt(() => respond({ sessionToken: token, memberId: i.id, accept: true })).then(() => say(`Joined ${i.address}. It's under Team in the sidebar`))}>
+                Join
+              </Button>
+              <Button className="s ghost" onClick={() => void attempt(() => respond({ sessionToken: token, memberId: i.id, accept: false }))}>
+                Decline
+              </Button>
+            </div>
+          ))}
+        </section>
+      )}
+      <p className="m-0 mb-3 text-[12px] text-ink-soft">
+        Invite other EchoMail users to one of your addresses. They see its mail, assign threads, leave notes and reply from it. Mail stays in your account and goes out through your Resend connection. Viewers can read and leave notes only.
+      </p>
+      {addresses.map((a) => (
+        <div key={a.id} className="border-b border-line py-2">
+          <button className="flex w-full items-center gap-3 border-0 bg-transparent py-2 text-left" onClick={() => setOpen(open === a.id ? null : a.id)}>
+            <span className="mono flex-1 truncate">{a.address}</span>
+            <span className="d3 text-[12px]">{mine?.inboxes.some((x) => x.addressId === a.id) ? "shared" : "just you"}</span>
+            <span className="k">{open === a.id ? "−" : "+"}</span>
+          </button>
+          {open === a.id && <Members addressId={a.id} />}
+        </div>
+      ))}
+      {!addresses.length && <p className="d3">Create an address under Domains first.</p>}
+    </>
+  );
+}
+
+function Members({ addressId }: { addressId: Id<"addresses"> }) {
+  const { token, attempt, say } = useMail();
+  const members = useQuery(api.shared.members, { sessionToken: token, addressId }) ?? [];
+  const invite = useMutation(api.shared.invite);
+  const setRole = useMutation(api.shared.setRole);
+  const remove = useMutation(api.shared.removeMember);
+  const [name, setName] = useState("");
+  const [role, setNewRole] = useState<"member" | "viewer">("member");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col gap-2 pb-3">
+      {members.map((m) => (
+        <div key={m.id} className="flex flex-wrap items-center gap-3 text-[12.5px]">
+          <span className="av">{initials({ address: m.username })}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {m.username} {m.status === "invited" && <span className="tg h">invited {ago(m.invitedAt)}</span>}
+          </span>
+          <div className="seg">
+            {(["member", "viewer"] as const).map((r) => (
+              <button key={r} aria-selected={m.role === r} onClick={() => void attempt(() => setRole({ sessionToken: token, memberId: m.id, role: r }))}>
+                {r === "member" ? "Member" : "Viewer"}
+              </button>
+            ))}
+          </div>
+          <Button className="s ghost" onClick={() => void attempt(() => remove({ sessionToken: token, memberId: m.id })).then(() => say(`${m.username} removed`))}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await invite({ sessionToken: token, addressId, username: name, role });
+            say(`Invited ${name}. They'll see it in Settings › Team`);
+            setName("");
+            setError(null);
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        <span className="inp mono min-w-[160px] flex-1">
+          <input placeholder="username" value={name} onChange={(e) => setName(e.target.value)} aria-label="Username to invite" />
+        </span>
+        <div className="seg">
+          <button type="button" aria-selected={role === "member"} onClick={() => setNewRole("member")}>
+            Member
+          </button>
+          <button type="button" aria-selected={role === "viewer"} onClick={() => setNewRole("viewer")}>
+            Viewer
+          </button>
+        </div>
+        <Button type="submit" disabled={!name.trim()}>
+          Invite
+        </Button>
+      </form>
+      <ErrorNote>{error}</ErrorNote>
+      {!members.length && <span className="d3 text-[12px]">{plural(0, "person", "people")} invited yet.</span>}
+      <span className="d3 text-[11.5px]">
+        In the team view: <Kbd keys={["E"]} /> done <Kbd keys={["P"]} /> pending <Kbd keys={["I"]} /> take it
+      </span>
+    </div>
+  );
+}
