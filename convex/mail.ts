@@ -37,7 +37,7 @@ export const SUBJECT_FALLBACK_MS = 7 * DAY;
 export const TRASH_DAYS = 30;
 
 /** What the list needs per row; kept small so long inboxes stay fast. */
-function row(t: Doc<"threads">) {
+export function row(t: Doc<"threads">) {
   return {
     id: t._id,
     subject: t.subject,
@@ -574,7 +574,7 @@ const messageIn = {
 };
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
-async function findThread(
+export async function findThread(
   ctx: MutationCtx,
   m: { userId: Id<"users">; references: string[]; inReplyTo?: string; subjectKey: string; date: number; from: Addr; to: Addr[]; cc: Addr[] },
 ): Promise<Doc<"threads"> | null> {
@@ -596,7 +596,7 @@ async function findThread(
   return recent.find((t) => t.participantsKey === key) ?? null;
 }
 
-function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
+export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
   return [add, ...existing.filter((p) => p.address !== add.address)].slice(0, 6);
 }
 
