@@ -44,6 +44,7 @@ import type * as lib_storage from "../lib/storage.js";
 import type * as lib_team from "../lib/team.js";
 import type * as lib_templates from "../lib/templates.js";
 import type * as lib_totp from "../lib/totp.js";
+import type * as lib_usage from "../lib/usage.js";
 import type * as lib_when from "../lib/when.js";
 import type * as lists from "../lists.js";
 import type * as mail from "../mail.js";
@@ -59,6 +60,7 @@ import type * as settings from "../settings.js";
 import type * as shared from "../shared.js";
 import type * as splits from "../splits.js";
 import type * as templates from "../templates.js";
+import type * as usage from "../usage.js";
 import type * as users from "../users.js";
 
 import type {
@@ -104,6 +106,7 @@ declare const fullApi: ApiFromModules<{
   "lib/team": typeof lib_team;
   "lib/templates": typeof lib_templates;
   "lib/totp": typeof lib_totp;
+  "lib/usage": typeof lib_usage;
   "lib/when": typeof lib_when;
   lists: typeof lists;
   mail: typeof mail;
@@ -119,6 +122,7 @@ declare const fullApi: ApiFromModules<{
   shared: typeof shared;
   splits: typeof splits;
   templates: typeof templates;
+  usage: typeof usage;
   users: typeof users;
 }>;
 

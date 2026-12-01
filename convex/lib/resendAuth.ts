@@ -4,7 +4,7 @@ import type { ActionCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import { decryptJson, encryptJson } from "./crypto";
-import { refreshTokens, ResendError, type OAuthTokens } from "./resend";
+import { refreshTokens, ResendError, takeUsage, type OAuthTokens } from "./resend";
 
 export type StoredCredentials = { kind: "apiKey"; apiKey: string } | ({ kind: "oauth" } & OAuthTokens);
 
@@ -63,5 +63,18 @@ export async function withResend<T>(ctx: ActionCtx, id: Id<"resendConnections">,
   } catch (e) {
     if (e instanceof ResendError && e.status === 401) await ctx.runMutation(internal.users.markReconnect, { id });
     throw e;
+  } finally {
+    await storeUsage(ctx, id, bearer);
+  }
+}
+
+/** Keep the usage Resend just reported. Never lets bookkeeping break the call it rode on. */
+async function storeUsage(ctx: ActionCtx, id: Id<"resendConnections">, bearer: string) {
+  const u = takeUsage(bearer);
+  if (!u) return;
+  try {
+    await ctx.runMutation(internal.usage.record, { connectionId: id, ...u });
+  } catch {
+    /* usage is informational */
   }
 }

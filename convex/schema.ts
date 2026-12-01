@@ -138,6 +138,19 @@ export default defineSchema({
     .index("by_route", ["routeId"])
     .index("by_webhook", ["webhookId"]),
 
+  /** The latest usage Resend reported for a connection (quota headers on API responses). */
+  usage: defineTable({
+    connectionId: v.id("resendConnections"),
+    userId: v.id("users"),
+    day: v.string(), // UTC day of dailyUsed
+    month: v.string(), // UTC month of monthlyUsed
+    dailyUsed: v.optional(v.number()),
+    monthlyUsed: v.optional(v.number()),
+    rateLimit: v.optional(v.number()),
+    rateRemaining: v.optional(v.number()),
+    at: v.number(),
+  }).index("by_connection", ["connectionId"]),
+
   /** A verified Resend connection waiting for its username + password (signup step 2). */
   pendingConnections: defineTable({
     claimHash: v.string(),
