@@ -258,6 +258,16 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 .addr-row:hover .reveal, .addr-row .reveal:focus-visible { opacity: 1; }
 .addr-row.add { color: var(--ink-soft); border-bottom: 0; }
 .addr-row.add:hover { color: var(--ink); }
+.sec-head.fold { border: 0; background: none; padding: 0; height: 24px; cursor: pointer; }
+.sec-head.fold:hover { color: var(--ink-soft); }
+.dns { border-top: 1px solid var(--line); }
+.dns-row { display: grid; grid-template-columns: 14px 52px minmax(90px, 160px) minmax(0, 1fr) auto; align-items: center; gap: 12px; height: 40px; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.dns-row > * { min-width: 0; }
+.dns-name, .dns-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-ok { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); justify-self: center; }
+.dns-row .st { width: 10px; height: 10px; justify-self: center; }
+.dns-copy { opacity: .55; }
+.dns-row:hover .dns-copy, .dns-copy:focus-visible { opacity: 1; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
 .tbl th { text-align: left; height: 34px; padding: 0 14px; border-bottom: 1px solid var(--line); font: 500 11.5px var(--font-sans); color: var(--ink-faint); }
 .tbl td { height: 42px; padding: 0 14px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

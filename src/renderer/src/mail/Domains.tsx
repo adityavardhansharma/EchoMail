@@ -224,6 +224,9 @@ function DomainDetail({ d }: { d: Domain }) {
   useKeys(keys);
 
   const verified = d.status === "verified";
+  // Records matter while setting up; once verified they fold away (and open again if anything breaks).
+  const [dnsOpen, setDnsOpen] = useState(!verified);
+  useEffect(() => setDnsOpen(!verified), [verified, d.id]);
   const can = [d.canReceive && "receiving", d.canSend && "sending"].filter(Boolean).join(" and ");
   const summary = verified
     ? can
@@ -232,6 +235,38 @@ function DomainDetail({ d }: { d: Domain }) {
     : d.status === "failed"
       ? "Records not found"
       : `${d.progress.done} of ${d.progress.total} records verified`;
+
+  const dns = (
+    <section className={verified ? "mt-8" : "mt-7"}>
+      <button className="sec-head fold" aria-expanded={dnsOpen} onClick={() => setDnsOpen((o) => !o)}>
+        <span className="mono w-3">{dnsOpen ? "▾" : "▸"}</span>
+        <span>DNS records</span>
+        <span className="mono d3">
+          {d.progress.done}/{d.progress.total} verified
+        </span>
+      </button>
+      {dnsOpen && (
+        <div className="dns">
+          {d.records.map((r, i) => (
+            <div key={`${r.record}-${r.name}-${r.type}-${i}`} className="dns-row">
+              {r.status === "verified" ? <span className="dns-ok" aria-label="verified" title="verified" /> : <Status s={r.status} />}
+              <span className="mono dns-type">{r.type}</span>
+              <span className="mono dns-name" title={r.record} data-selectable>
+                {r.name || "@"}
+              </span>
+              <span className="mono d2 dns-value" title={r.value} data-selectable>
+                {r.priority != null && <span className="d3">{r.priority} </span>}
+                {r.value}
+              </span>
+              <button className="btn s ghost dns-copy" onClick={() => copy(i)} aria-label={`Copy ${r.type} ${r.name}`}>
+                Copy{i < 9 && <span className="k">{i + 1}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <div className="scroll">
@@ -259,6 +294,7 @@ function DomainDetail({ d }: { d: Domain }) {
             </p>
           )}
         </header>
+        {!verified && dns}
         <section className="mt-7">
           <div className="sec-head">
             <span>Addresses</span>
@@ -288,47 +324,8 @@ function DomainDetail({ d }: { d: Domain }) {
           ))}
           <NewAddress d={d} startOpen={d.addresses.length === 0} />
         </section>
-      <table className="tbl">
-        <colgroup>
-          <col style={{ width: 40 }} />
-          <col style={{ width: 70 }} />
-          <col style={{ width: "22%" }} />
-          <col />
-          <col style={{ width: 56 }} />
-          <col style={{ width: 64 }} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th />
-            <th>Type</th>
-            <th>Name</th>
-            <th>Value</th>
-            <th>Prio</th>
-            <th className="rt">Copy</th>
-          </tr>
-        </thead>
-        <tbody>
-          {d.records.map((r, i) => (
-            <tr key={`${r.record}-${r.name}-${r.type}-${i}`}>
-              <td>
-                <Status s={r.status} />
-              </td>
-              <td className="mono">{r.type}</td>
-              <td className="mono wrap" title={r.record}>
-                {r.name}
-              </td>
-              <td className="mono d2 wrap">{r.value}</td>
-              <td className="mono">{r.priority ?? ""}</td>
-              <td className="rt">
-                <button className="k" onClick={() => copy(i)} aria-label={`Copy ${r.type} ${r.name}`} style={{ cursor: "pointer" }}>
-                  {i < 9 ? i + 1 : "⧉"}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
       <DomainOptions d={d} />
+      {verified && dns}
       </div>
     </div>
   );
