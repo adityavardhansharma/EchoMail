@@ -122,3 +122,136 @@ export const mine = query({
     return { inboxes: inboxes.sort((x, y) => x.address.localeCompare(y.address)), invites };
   },
 });
+
+// ---------- the shared view ----------
+
+async function teamRow(ctx: QueryCtx, t: Doc<"threads">) {
+  return { ...row(t), assignee: await username(ctx, t.assigneeId), assigneeId: t.assigneeId ?? null, teamStatus: t.teamStatus ?? "open" };
+}
+
+/** Threads in a shared inbox by status, or just the ones assigned to me. */
+export const list = query({
+  args: { sessionToken: v.string(), addressId: v.id("addresses"), view: v.union(teamStatus, v.literal("mine"), v.literal("unassigned")) },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const access = await teamAccess(ctx, userId, a.addressId);
+    if (!access) return null;
+    const of = (s: "open" | "pending" | "done" | undefined) =>
+      ctx.db.query("threads").withIndex("by_address_team", (i) => i.eq("addressId", a.addressId).eq("teamStatus", s)).order("desc").take(300);
+    let ts: Doc<"threads">[];
+    if (a.view === "open" || a.view === "mine" || a.view === "unassigned") ts = [...(await of(undefined)), ...(await of("open"))];
+    else ts = await of(a.view);
+    ts = ts.filter((t) => t.folder !== "trash" && t.folder !== "spam" && t.userId === access.ownerId);
+    if (a.view === "mine") ts = ts.filter((t) => t.assigneeId === userId);
+    if (a.view === "unassigned") ts = ts.filter((t) => !t.assigneeId);
+    ts.sort((x, y) => y.lastMessageAt - x.lastMessageAt);
+    const rows = await Promise.all(ts.slice(0, 200).map((t) => teamRow(ctx, t)));
+    return { role: access.role, address: access.address.address, rows };
+  },
+});
+
+export const thread = query({
+  args: { sessionToken: v.string(), threadId: v.id("threads") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const found = await threadAccess(ctx, userId, a.threadId);
+    if (!found?.access) return null;
+    const { thread: t, access } = found;
+    const payload = await threadPayload(ctx, t);
+    const notes = await ctx.db.query("threadNotes").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    const since = Date.now() - PRESENCE_MS;
+    const here = await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", t._id).gt("at", since)).collect();
+    const team = [{ userId: access.address.userId, username: (await username(ctx, access.address.userId)) ?? "", role: "owner" as TeamRole }];
+    for (const m of await ctx.db.query("inboxMembers").withIndex("by_address", (i) => i.eq("addressId", access.address._id)).collect()) {
+      if (m.status === "active") team.push({ userId: m.userId, username: (await username(ctx, m.userId)) ?? "", role: m.role });
+    }
+    return {
+      ...payload,
+      role: access.role,
+      assignee: await username(ctx, t.assigneeId),
+      assigneeId: t.assigneeId ?? null,
+      teamStatus: t.teamStatus ?? "open",
+      team,
+      me: userId,
+      notes: await Promise.all(notes.map(async (n) => ({ id: n._id, author: (await username(ctx, n.authorId)) ?? "?", mine: n.authorId === userId, body: n.body, at: n.at }))),
+      presence: await Promise.all(here.filter((p) => p.userId !== userId).map(async (p) => ({ username: (await username(ctx, p.userId)) ?? "?", state: p.state }))),
+    };
+  },
+});
+
+async function writable(ctx: QueryCtx, sessionToken: string, threadId: Id<"threads">) {
+  const userId = await requireUser(ctx, sessionToken);
+  const found = await threadAccess(ctx, userId, threadId);
+  if (!found?.access) fail("That thread is gone.");
+  if (found.access.role === "viewer") fail("Viewers can read and leave notes, not change threads.");
+  return { userId, ...found, access: found.access };
+}
+
+export const assign = mutation({
+  args: { sessionToken: v.string(), threadId: v.id("threads"), assigneeId: v.union(v.id("users"), v.null()) },
+  handler: async (ctx, a) => {
+    const { thread: t, access } = await writable(ctx, a.sessionToken, a.threadId);
+    if (a.assigneeId) {
+      const ok = a.assigneeId === access.address.userId || !!(await teamAccess(ctx, a.assigneeId, access.address._id));
+      if (!ok) fail("That person isn't on this inbox.");
+    }
+    await ctx.db.patch(t._id, { assigneeId: a.assigneeId ?? undefined });
+  },
+});
+
+export const setStatus = mutation({
+  args: { sessionToken: v.string(), threadIds: v.array(v.id("threads")), status: teamStatus },
+  handler: async (ctx, a) => {
+    if (a.threadIds.length > 200) fail("Too many threads at once.");
+    for (const id of a.threadIds) {
+      const { thread: t } = await writable(ctx, a.sessionToken, id);
+      await ctx.db.patch(t._id, { teamStatus: a.status === "open" ? undefined : a.status });
+    }
+  },
+});
+
+export const addNote = mutation({
+  args: { sessionToken: v.string(), threadId: v.id("threads"), body: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const found = await threadAccess(ctx, userId, a.threadId);
+    if (!found?.access) fail("That thread is gone.");
+    const body = a.body.trim();
+    if (!body) fail("Write something first.");
+    if (body.length > 5000) fail("Notes can be up to 5,000 characters.");
+    await ctx.db.insert("threadNotes", { threadId: a.threadId, ownerId: found.access.ownerId, authorId: userId, body, at: Date.now() });
+  },
+});
+
+export const removeNote = mutation({
+  args: { sessionToken: v.string(), noteId: v.id("threadNotes") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const n = await ctx.db.get(a.noteId);
+    if (n && (n.authorId === userId || n.ownerId === userId)) await ctx.db.delete(n._id);
+  },
+});
+
+/** Called every ~10 s while a shared thread is open, and while replying to it. */
+export const heartbeat = mutation({
+  args: { sessionToken: v.string(), threadId: v.id("threads"), state: v.union(v.literal("viewing"), v.literal("replying"), v.literal("gone")) },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return;
+    const existing = await ctx.db.query("presence").withIndex("by_user", (i) => i.eq("userId", userId).eq("threadId", a.threadId)).unique();
+    if (a.state === "gone") {
+      if (existing) await ctx.db.delete(existing._id);
+      return;
+    }
+    if (!(await threadAccess(ctx, userId, a.threadId))?.access) return;
+    const now = Date.now();
+    if (existing) {
+      // Skip writes that wouldn't change what anyone sees.
+      if (existing.state !== a.state || now - existing.at > 8_000) await ctx.db.patch(existing._id, { state: a.state, at: now });
+    } else await ctx.db.insert("presence", { threadId: a.threadId, userId, state: a.state, at: now });
+    // Tidy up this thread's stale rows now and then.
+    for (const p of await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", a.threadId).lt("at", now - 5 * 60_000)).take(20)) await ctx.db.delete(p._id);
+  },
+});
