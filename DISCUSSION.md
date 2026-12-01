@@ -22,7 +22,7 @@
 * **Zero Resend API calls for UI actions**: navigating, archiving and searching are local to Convex, so the UI stays instant and the 10 req/s team limit is untouched.
 * **Quota awareness**: read Resend's quota and rate-limit response headers to show a live usage meter and warn Free-tier users before the daily cap (sent and received mail both count).
 
-> ⚠️ Verify against current Resend docs: inbox limits and pricing, OAuth 2.1 (PKCE), quota headers, received mail counting toward quota, `GET /emails/receiving`, `DELETE /webhooks/{id}`, and the contacts/segments + broadcasts APIs.
+> ⚠️ Verify against current Resend docs: inbox limits and pricing, OAuth 2.1 (PKCE), quota headers, received mail counting toward quota, `GET /emails/receiving`, `POST /emails/batch`, `PATCH`/`DELETE /webhooks/{id}`, and the email.delivered / opened / clicked / bounced / complained event payloads.
 
 ---
 
@@ -359,7 +359,7 @@ Regular addresses and inboxes stay as in Phase 1. **Aliases** are a separate pri
 
 ## Phase 5 — Broadcasts & Lists
 
-Built on Resend's contacts/segments and broadcasts APIs (verify current names and pricing).
+Sent through Resend's batch email API, one personal email per contact (see Phase 5 Decisions).
 
 ### 5.1 Lists
 * Create lists (e.g. "Product updates", "Customers"); contacts with name, email, custom fields, tags.
@@ -384,6 +384,15 @@ Built on Resend's contacts/segments and broadcasts APIs (verify current names an
 
 ### 5.5 Replies
 * Replies to a broadcast land in the chosen EchoMail inbox, threaded under the broadcast.
+
+### Phase 5 Decisions
+* **One email per recipient** through Resend's batch endpoint (100 per request, ~600 ms apart, retried with backoff), not Resend's own broadcast feature: every contact gets their own variables, unsubscribe link and stats. Each recipient counts toward the Resend quota, which the send step says.
+* **Recipients are fixed** when sending starts; anyone who unsubscribes before their batch is skipped. A broadcast that stops (e.g. quota) keeps its queue and resumes with "Send the rest".
+* **Stats** come from the webhook's delivered, opened, clicked, bounced and complained events (subscribed once per account). Opens and clicks count once per recipient; a click implies an open. Hard bounces and spam reports take the contact off the list for good; imports never resubscribe them.
+* **Unsubscribe** links carry an HMAC-signed contact id (nothing stored, nothing guessable). The link opens a one-button page; one-click `List-Unsubscribe-Post` works from mail apps.
+* **Signup forms** post to `/forms/<id>` (form-encoded or JSON, CORS open), with a honeypot field and a per-visitor limit of 20 an hour. Double opt-in sends a signed confirm link from the chosen address.
+* **Footer** (unsubscribe + postal address from Settings › Broadcasts) is added to every email and can't be removed; no postal address, no sending.
+* **Replies** thread through a root message id every email references; the thread lives in the chosen inbox.
 
 ---
 
