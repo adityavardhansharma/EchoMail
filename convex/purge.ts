@@ -80,6 +80,18 @@ const steps: [string, Step][] = [
   ["splits", async (ctx, u) => drop(ctx, await ctx.db.query("splits").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["imageAllow", async (ctx, u) => drop(ctx, await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["imports", async (ctx, u) => drop(ctx, await ctx.db.query("imports").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  ["sends", async (ctx, u) => drop(ctx, await ctx.db.query("broadcastSends").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  [
+    "broadcasts",
+    async (ctx, u) => {
+      const bs = await ctx.db.query("broadcasts").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH);
+      for (const b of bs) if (b.sendJob) await ctx.scheduler.cancel(b.sendJob).catch(() => undefined);
+      return drop(ctx, bs);
+    },
+  ],
+  ["listContacts", async (ctx, u) => drop(ctx, await ctx.db.query("listContacts").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  ["forms", async (ctx, u) => drop(ctx, await ctx.db.query("signupForms").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  ["lists", async (ctx, u) => drop(ctx, await ctx.db.query("lists").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["addresses", async (ctx, u) => drop(ctx, await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["domains", async (ctx, u) => drop(ctx, await ctx.db.query("domains").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["settings", async (ctx, u) => drop(ctx, await ctx.db.query("settings").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
