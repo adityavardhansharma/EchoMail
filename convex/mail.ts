@@ -166,6 +166,14 @@ export const thread = query({
     if (!userId) return null;
     const t = await ownedThread(ctx, userId, a.threadId);
     if (!t) return null;
+    return threadPayload(ctx, t);
+  },
+});
+
+/** A thread with its messages and files, for the reading pane. Shared inboxes reuse it for members. */
+export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
+  const userId = t.userId;
+  {
     const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
     const allowed = new Set(
       (await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).map((x) => x.sender),
@@ -194,6 +202,7 @@ export const thread = query({
           unsubscribedAt: m.unsubscribedAt ?? null,
           invite: m.invite ?? null,
           spam: m.spam ?? null,
+          sentBy: m.sentBy ? ((await ctx.db.get(m.sentBy))?.username ?? null) : null,
           listId: m.listId ?? null,
           imagesAllowed: allowed.has(m.from.address) || allowed.has(`@${domainOf(m.from.address)}`) || m.direction === "out",
           attachments: atts.map((x) => ({
@@ -211,8 +220,8 @@ export const thread = query({
     const al = t.aliasId ? await ctx.db.get(t.aliasId) : null;
     const alias = al && al.status !== "deleted" ? { id: al._id, address: al.address, label: al.label, on: al.status === "on", leak: al.leak ?? null } : null;
     return { ...row(t), messages, alias };
-  },
-});
+  }
+}
 
 /** For new-mail notifications: the newest inbound messages. */
 export const latestInbound = query({
