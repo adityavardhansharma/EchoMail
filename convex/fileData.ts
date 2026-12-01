@@ -1,6 +1,15 @@
 import { canSend } from "./lib/domainState";
 import { v } from "convex/values";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { teamAccess } from "./lib/team";
+
+/** Own files, or files on mail in a shared inbox the user belongs to. */
+async function canRead(ctx: QueryCtx, userId: Id<"users">, ownerId: Id<"users">, messageId: Id<"messages"> | undefined): Promise<boolean> {
+  if (ownerId === userId) return true;
+  const m: Doc<"messages"> | null = messageId ? await ctx.db.get(messageId) : null;
+  return !!m && !!(await teamAccess(ctx, userId, m.addressId));
+}
 
 export const ownedAttachments = internalQuery({
   args: { userId: v.id("users"), ids: v.array(v.id("attachments")) },
@@ -8,7 +17,7 @@ export const ownedAttachments = internalQuery({
     const out = [];
     for (const id of ids) {
       const a = await ctx.db.get(id);
-      if (a && a.userId === userId && a.status === "stored") out.push({ id: a._id, filename: a.filename, blob: a.blob ?? null });
+      if (a && a.status === "stored" && (await canRead(ctx, userId, a.userId, a.messageId))) out.push({ id: a._id, filename: a.filename, blob: a.blob ?? null });
     }
     return out;
   },
@@ -18,7 +27,7 @@ export const bodyBlob = internalQuery({
   args: { userId: v.id("users"), messageId: v.id("messages") },
   handler: async (ctx, { userId, messageId }) => {
     const m = await ctx.db.get(messageId);
-    return m && m.userId === userId ? (m.bodyBlob ?? null) : null;
+    return m && (await canRead(ctx, userId, m.userId, m._id)) ? (m.bodyBlob ?? null) : null;
   },
 });
 

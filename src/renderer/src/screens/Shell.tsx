@@ -20,6 +20,7 @@ import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
 import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
 import { Onboarding } from "../mail/Onboarding";
 import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
+import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -28,7 +29,8 @@ type Route =
   | { view: "drafts" }
   | { view: "domains" }
   | { view: "aliases" }
-  | { view: "settings" };
+  | { view: "settings" }
+  | { view: "shared"; addressId: Id<"addresses"> };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
@@ -118,6 +120,9 @@ function Window() {
   const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
   const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
   const aliasData = useQuery(api.aliases.list, { sessionToken: token });
+  const team = useQuery(api.shared.mine, { sessionToken: token });
+  const heartbeat = useMutation(api.shared.heartbeat);
+  const [replyThread, setReplyThread] = useState<Id<"threads"> | null>(null);
   const drafts = useQuery(api.drafts.list, route.view === "drafts" ? { sessionToken: token } : "skip");
   const startDraft = useMutation(api.drafts.start);
   const cancelSend = useMutation(api.drafts.cancelSend);
@@ -216,6 +221,21 @@ function Window() {
       }),
     [list.results],
   );
+
+  // A shared-inbox reply shows the team who is answering.
+  useEffect(() => {
+    if (!composeId || !replyThread) return;
+    const beat = () => void heartbeat({ sessionToken: token, threadId: replyThread, state: "replying" }).catch(() => undefined);
+    beat();
+    const id = setInterval(beat, 10_000);
+    return () => {
+      clearInterval(id);
+      void heartbeat({ sessionToken: token, threadId: replyThread, state: "viewing" }).catch(() => undefined);
+    };
+  }, [composeId, replyThread, heartbeat, token]);
+  useEffect(() => {
+    if (!composeId) setReplyThread(null);
+  }, [composeId]);
 
   // Ctrl+Shift+A from any app, or New alias in the tray menu.
   useEffect(() => window.echo.onQuickAlias(() => setOverlay("alias")), []);
@@ -337,6 +357,7 @@ function Window() {
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
+    ...(team?.inboxes ?? []).map((t) => ({ group: "Team", label: t.address, run: () => go({ view: "shared", addressId: t.addressId }) })),
     { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Two-factor sign-in", run: () => (setSettingsAt({ section: "Account" }), go({ view: "settings" })) },
@@ -443,7 +464,9 @@ function Window() {
       ? `/ ${BOX_LABEL[route.box].toLowerCase()} / ${route.addressId ? (address?.address ?? "") : viewMode !== "classic" ? `${viewMode} / ${spec.label.toLowerCase()}` : "all"}`
       : route.view === "sender"
         ? `/ senders / ${sender?.name ?? ""}`
-        : `/ ${route.view}`;
+        : route.view === "shared"
+          ? `/ team / ${team?.inboxes.find((t) => t.addressId === route.addressId)?.address ?? ""}`
+          : `/ ${route.view}`;
 
   const threadActions = openRow && (
     <>
@@ -508,8 +531,15 @@ function Window() {
     route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
   const doneToday = settings?.doneToday;
 
+  const sharedCompose = (id: Id<"drafts">, threadId?: Id<"threads">) => {
+    setComposeId(id);
+    if (threadId) setReplyThread(threadId);
+  };
+
   let body: React.ReactNode;
-  if (route.view === "domains") body = <Domains />;
+  if (composeId && route.view === "shared") body = <div className="panes">{rightPane}</div>;
+  else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
+  else if (route.view === "domains") body = <Domains />;
   else if (route.view === "aliases") body = <AliasesScreen onNew={() => setOverlay("alias")} onSearch={searchFor} />;
   else if (route.view === "settings")
     body = (
@@ -713,6 +743,8 @@ function Window() {
               ? "Drafts"
               : route.view === "sender"
                 ? (sender?.name ?? "Sender")
+                : route.view === "shared"
+                  ? "Team"
                 : viewMode !== "classic"
                   ? `${VIEW_LABEL[viewMode]}${specs.length > 1 ? ` · ${spec.label}` : ""}`
                   : BOX_LABEL[box];
@@ -724,12 +756,14 @@ function Window() {
         ? [[["Y"], "approve"], [["N"], "block"], [["F"], "into Feed"], [["R"], "into Records"]]
         : isFeed
           ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
+          : route.view === "shared"
+            ? SHARED_HINTS
           : route.view === "aliases"
             ? [[["X"], "turn off"], [["Y"], "copy"], [["D"], "change destination"], [["Ctrl", "Shift", "A"], "new, from anywhere"]]
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
-              ? [[["1"], "…6 sections"], [["Esc"], "close"]]
+              ? [[["1"], "…7 sections"], [["Esc"], "close"]]
               : listView
                 ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
                 : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
@@ -811,6 +845,22 @@ function Window() {
                 <span className="trunc">{l}</span>
               </button>
             ))}
+            {!!(team?.inboxes.length || team?.invites.length) && <div className="side-label">Team</div>}
+            {team?.inboxes.map((t) => {
+              const on = route.view === "shared" && route.addressId === t.addressId;
+              return (
+                <button key={t.addressId} className={`si ad ${on ? "on" : ""}`} title={`${t.address} · ${t.role === "owner" ? "you own it" : `shared by ${t.owner}`}`} onClick={() => go({ view: "shared", addressId: t.addressId })}>
+                  <span className="trunc">{t.address}</span>
+                  {t.open > 0 && <span className="n">{t.mine ? `${t.mine}/${t.open}` : t.open}</span>}
+                </button>
+              );
+            })}
+            {!!team?.invites.length && (
+              <button className="si" onClick={() => (setSettingsAt({ section: "Team" }), go({ view: "settings" }))}>
+                Invites
+                <span className="n">{team.invites.length}</span>
+              </button>
+            )}
             <div className="side-label">Privacy</div>
             <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
               Aliases

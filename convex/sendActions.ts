@@ -31,6 +31,13 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
   const cc = parseAddressList(draft.cc);
   const bcc = parseAddressList(draft.bcc);
 
+  // A shared inbox sends through its owner's Resend connection.
+  let conn = connectionId;
+  if (s.ownerId !== userId) {
+    const owner = await ctx.runQuery(internal.users.connectionByUser, { userId: s.ownerId });
+    if (!owner || owner.status !== "ok") return stop("The owner of this shared inbox needs to reconnect Resend first.");
+    conn = owner._id;
+  }
   if (!(await ctx.runMutation(internal.drafts.setSending, { draftId, sending: true }))) return { ok: false, error: "This message is already sending." };
   try {
     const from = { name: s.from.displayName ?? undefined, address: s.from.address };
@@ -49,7 +56,7 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
     const text = draft.body.replace(/\s+$/, "") + "\n";
     const html = textToHtml(text);
     const subject = draft.subject.trim() || "(no subject)";
-    const sent = await withResend(ctx, connectionId, (b) =>
+    const sent = await withResend(ctx, conn, (b) =>
       sendEmail(
         b,
         {
@@ -67,7 +74,8 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
       ),
     );
     const threadId = await ctx.runMutation(internal.drafts.insertSent, {
-      userId,
+      userId: s.ownerId,
+      ...(s.ownerId !== userId ? { sentBy: userId } : {}),
       draftId: draft._id,
       ...(s.from.addressId ? { addressId: s.from.addressId } : {}),
       ...(s.from.aliasId ? { aliasId: s.from.aliasId } : {}),

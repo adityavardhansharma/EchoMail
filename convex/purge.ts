@@ -22,6 +22,10 @@ async function blobKey(ctx: Ctx, ref: Doc<"attachments">["blob"], keys: string[]
 }
 
 const steps: [string, Step][] = [
+  // Others' access first, so nobody sees half a mailbox.
+  ["members", async (ctx, u) => drop(ctx, [...(await ctx.db.query("inboxMembers").withIndex("by_owner", (i) => i.eq("ownerId", u)).take(BATCH)), ...(await ctx.db.query("inboxMembers").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))])],
+  ["presence", async (ctx, u) => drop(ctx, await ctx.db.query("presence").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  ["notes", async (ctx, u) => drop(ctx, await ctx.db.query("threadNotes").withIndex("by_owner", (i) => i.eq("ownerId", u)).take(BATCH))],
   [
     "attachments",
     async (ctx, u, keys) => {
@@ -59,7 +63,9 @@ const steps: [string, Step][] = [
   [
     "threads",
     async (ctx, u) => {
-      return drop(ctx, await ctx.db.query("threads").withIndex("by_starred", (i) => i.eq("userId", u)).take(BATCH));
+      const ts = await ctx.db.query("threads").withIndex("by_starred", (i) => i.eq("userId", u)).take(BATCH);
+      for (const t of ts) for (const p of await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect()) await ctx.db.delete(p._id);
+      return drop(ctx, ts);
     },
   ],
   ["seen", async (ctx, u) => drop(ctx, await ctx.db.query("inboundSeen").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],

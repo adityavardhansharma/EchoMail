@@ -24,6 +24,7 @@ import { deleteBlobInMutation } from "./lib/storage";
 import { firstNameOf, withSignature } from "./lib/templates";
 import { countDone, settingsFor } from "./settings";
 import { touchContacts } from "./people";
+import { canWriteFrom } from "./lib/team";
 
 /** Resend accepts up to 40 MB per email after base64 encoding (≈ 30 MB of files). */
 export const ATTACH_LIMIT_BYTES = 30 * 1024 * 1024;
@@ -89,12 +90,14 @@ async function senderOf(ctx: QueryCtx, userId: Id<"users">, d: Doc<"drafts">) {
     const al = await ctx.db.get(d.fromAliasId);
     if (!al || al.userId !== userId || al.status !== "on") return null;
     const domain = await ctx.db.get(al.domainId);
-    return { kind: "alias" as const, aliasId: al._id, addressId: al.toAddressId ?? null, address: al.address, displayName: null as string | null, domain };
+    return { kind: "alias" as const, aliasId: al._id, addressId: al.toAddressId ?? null, address: al.address, displayName: null as string | null, domain, ownerId: userId };
   }
   const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
-  if (!from || from.userId !== userId) return null;
+  if (!from) return null;
+  // Someone else's address: only as an active member of its shared inbox. It sends through the owner's Resend.
+  if (from.userId !== userId && !(await canWriteFrom(ctx, userId, from._id))) return null;
   const domain = await ctx.db.get(from.domainId);
-  return { kind: "address" as const, aliasId: null, addressId: from._id, address: from.address, displayName: from.displayName ?? null, domain };
+  return { kind: "address" as const, aliasId: null, addressId: from._id, address: from.address, displayName: from.displayName ?? null, domain, ownerId: from.userId };
 }
 
 /** Starts (or reopens) a draft, prefilled for reply / reply all / forward. */
@@ -196,7 +199,7 @@ export const save = mutation({
     if (d.sending || d.sendAt) return;
     if (fields.fromAddressId) {
       const a = await ctx.db.get(fields.fromAddressId);
-      if (!a || a.userId !== userId) fail("You can't send from that address.");
+      if (!a || (a.userId !== userId && !(await canWriteFrom(ctx, userId, a._id)))) fail("You can't send from that address.");
     }
     if (fields.fromAliasId) {
       const al = await ctx.db.get(fields.fromAliasId);
@@ -285,12 +288,14 @@ export const forSend = internalQuery({
     const original = d.replyToMessageId ? await ctx.db.get(d.replyToMessageId) : null;
     const atts = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
     const user = await ctx.db.get(userId);
+    const ownerId = sender?.ownerId ?? userId;
     return {
       draft: d,
+      ownerId,
       from: sender ? { addressId: sender.addressId, aliasId: sender.aliasId, address: sender.address, displayName: sender.displayName } : null,
       domainName: domain?.name ?? null,
       domainCanSend: domain ? canSend(domain) : false,
-      original: original && original.userId === userId ? { messageId: original.messageId, references: original.references, threadId: original.threadId } : null,
+      original: original && original.userId === ownerId ? { messageId: original.messageId, references: original.references, threadId: original.threadId } : null,
       attachments: atts.map((x) => ({ id: x._id, filename: x.filename, contentType: x.contentType, size: x.size, blob: x.blob ?? null })),
       username: user?.username ?? "",
     };
@@ -371,6 +376,7 @@ export const insertSent = internalMutation({
     draftId: v.id("drafts"),
     addressId: v.optional(v.id("addresses")),
     aliasId: v.optional(v.id("aliases")),
+    sentBy: v.optional(v.id("users")), // a shared-inbox member; userId is then the owner
     resendId: v.string(),
     messageId: v.string(),
     inReplyTo: v.optional(v.string()),
@@ -390,6 +396,7 @@ export const insertSent = internalMutation({
     const d = await ctx.db.get(m.draftId);
     const atts = d ? await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect() : [];
     let thread = d?.threadId ? await ctx.db.get(d.threadId) : null;
+    if (thread && thread.userId !== m.userId) thread = null;
     const snippet = snippetOf(m.text);
     let threadId: Id<"threads">;
     if (thread) {
@@ -404,6 +411,8 @@ export const insertSent = internalMutation({
         unread: false,
         followUpAt,
         noReply: undefined,
+        // A team reply means the team now waits on the customer.
+        ...(m.sentBy && (thread.teamStatus ?? "open") === "open" ? { teamStatus: "pending" as const } : {}),
         // Replying clears it from Reply later.
         ...(thread.folder === "later" ? { folder: "archive" as const } : {}),
       });
@@ -438,7 +447,7 @@ export const insertSent = internalMutation({
       const al = await ctx.db.get(m.aliasId);
       if (al) await ctx.db.patch(al._id, { sent: al.sent + 1, lastAt: now });
     }
-    const { draftId: _d, followUpDays: _f, ...rest } = m;
+    const { draftId: _d, followUpDays: _f, sentBy, ...rest } = m;
     const msgId = await ctx.db.insert("messages", {
       ...rest,
       threadId,
@@ -454,8 +463,9 @@ export const insertSent = internalMutation({
       folder: thread!.folder,
       unread: false,
       starred: thread!.starred,
+      ...(sentBy ? { sentBy } : {}),
     });
-    for (const at of atts) await ctx.db.patch(at._id, { draftId: undefined, messageId: msgId });
+    for (const at of atts) await ctx.db.patch(at._id, { draftId: undefined, messageId: msgId, userId: m.userId });
     const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
     await touchContacts(ctx, m.userId, [...m.to, ...m.cc, ...m.bcc], "sent", now, mine);
     if (d) await ctx.db.delete(d._id);

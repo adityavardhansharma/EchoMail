@@ -10,7 +10,7 @@ import { Glyph } from "./ThreadList";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
 type Thread = NonNullable<ReturnType<typeof useThread>>;
-type Message = Thread["messages"][number];
+export type Message = Thread["messages"][number];
 type Attachment = Message["attachments"][number];
 
 const KIND_LABEL: Record<string, string> = { person: "People", newsletter: "Newsletter", record: "Record", update: "Update" };
@@ -163,7 +163,7 @@ function InviteCard({ m }: { m: Message }) {
   );
 }
 
-function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply: (mode: ReplyMode, id: Id<"messages">) => void; loadKey: number; kind: string }) {
+export function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply: (mode: ReplyMode, id: Id<"messages">) => void; loadKey: number; kind: string }) {
   const { token, say, attempt } = useMail();
   const allow = useMutation(api.mail.allowImages);
   const unsubscribe = useAction(api.mailActions.unsubscribe);
@@ -184,6 +184,7 @@ function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply: (mode
       <div className="mh">
         <span className="av">{initials(m.from)}</span>
         <span className="nm">{who(m.from)}</span>
+        {m.sentBy && <span className="tg h">by {m.sentBy}</span>}
         <span className="mono d3 e1" data-selectable>
           {m.from.address} → {to || "(undisclosed)"}
         </span>

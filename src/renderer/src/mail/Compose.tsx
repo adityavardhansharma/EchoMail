@@ -110,11 +110,13 @@ function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromV
   const { token } = useMail();
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
   const aliases = useQuery(api.aliases.sendable, { sessionToken: token }) ?? [];
+  const team = useQuery(api.shared.sendable, { sessionToken: token }) ?? [];
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const options = [
     ...addresses.map((a) => ({ key: a.id, label: a.displayName ?? a.address.split("@")[0], address: a.address, canSend: a.canSend, alias: false, pick: { addressId: a.id, aliasId: null } as FromValue })),
     ...aliases.map((a) => ({ key: a.id, label: a.label, address: a.address, canSend: a.canSend, alias: true, pick: { addressId: value.addressId, aliasId: a.id } as FromValue })),
+    ...team.map((a) => ({ key: a.id, label: a.displayName ?? `${a.address.split("@")[0]} · team`, address: a.address, canSend: a.canSend, alias: false, pick: { addressId: a.id, aliasId: null } as FromValue })),
   ];
   const current = value.aliasId ? options.find((o) => o.key === value.aliasId) : options.find((o) => o.key === value.addressId && !o.alias);
   useEffect(() => {
