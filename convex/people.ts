@@ -125,6 +125,18 @@ export const contact = query({
   },
 });
 
+/** Allow or block a sender from their contact page, or clear the entry. */
+export const setSender = mutation({
+  args: { sessionToken: v.string(), address: v.string(), list: v.union(v.literal("allow"), v.literal("block"), v.literal("none")) },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const sender = a.address.trim().toLowerCase();
+    if (a.list !== "none") return setListEntry(ctx, userId, sender, a.list);
+    const e = await ctx.db.query("senderLists").withIndex("by_user", (q) => q.eq("userId", userId).eq("sender", sender)).unique();
+    if (e) await ctx.db.delete(e._id);
+  },
+});
+
 export const lists = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, a) => {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { initials, longTime, plural, shortTime } from "../lib/format";
+import { Button } from "../ui/kit";
 import { useKeys } from "../lib/keys";
 import { useMail } from "../lib/mail";
 
@@ -68,8 +69,11 @@ function NameEditor({ address, name, onDone }: { address: string; name: string |
   );
 }
 
-function ContactDetail({ address, renameKey }: { address: string; renameKey: number }) {
-  const { token } = useMail();
+export type ContactActions = { onWrite: (address: string) => void; onSearch: (q: string) => void; onOpenThread: (threadId: string) => void };
+
+function ContactDetail({ address, renameKey, actions }: { address: string; renameKey: number; actions: ContactActions }) {
+  const { token, say, attempt } = useMail();
+  const setSender = useMutation(api.people.setSender);
   const c = useQuery(api.people.contact, { sessionToken: token, address });
   const [editing, setEditing] = useState(false);
   useEffect(() => {
@@ -108,6 +112,48 @@ function ContactDetail({ address, renameKey }: { address: string; renameKey: num
             )}
           </div>
 
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button variant="primary" keys={["C"]} onClick={() => actions.onWrite(c.address)}>
+              Write
+            </Button>
+            <Button keys={["/"]} onClick={() => actions.onSearch(`with:${c.address} in:all`)}>
+              All mail with them
+            </Button>
+            <span className="flex-1" />
+            {c.list?.sender === c.address ? (
+              <Button
+                variant="ghost"
+                title={c.list.list === "block" ? "Their mail goes straight to Spam" : "Their mail always reaches you"}
+                onClick={() =>
+                  void attempt(async () => {
+                    await setSender({ sessionToken: token, address: c.address, list: "none" });
+                    say(c.list?.list === "block" ? `Unblocked ${c.address}` : `${c.address} is no longer on your allow list`);
+                  })
+                }
+              >
+                {c.list.list === "block" ? "Unblock" : "Remove from allowed"}
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                title="Their mail goes straight to Spam"
+                onClick={() =>
+                  void attempt(async () => {
+                    await setSender({ sessionToken: token, address: c.address, list: "block" });
+                    say(`Blocked ${c.address}. Their mail goes to Spam`);
+                  })
+                }
+              >
+                Block
+              </Button>
+            )}
+          </div>
+          {c.list && c.list.sender !== c.address && (
+            <div className="note mt-3">
+              Their whole domain is {c.list.list === "block" ? "blocked" : "allowed"} ({c.list.sender}). Change it in Settings › Senders and privacy.
+            </div>
+          )}
+
           <div className="contact-stats">
             <div>
               <b>{c.received}</b>
@@ -133,13 +179,13 @@ function ContactDetail({ address, renameKey }: { address: string; renameKey: num
             </div>
             {c.recent.length ? (
               c.recent.map((m) => (
-                <div key={m.id} className="contact-mail">
+                <button key={m.id} className="contact-mail" onClick={() => actions.onOpenThread(m.threadId)}>
                   <span className="truncate font-medium">{m.subject || "(no subject)"}</span>
                   <span className="d3 truncate">{m.snippet}</span>
                   <span className="mono d3 flex-none" title={longTime(m.date)}>
                     {shortTime(m.date)}
                   </span>
-                </div>
+                </button>
               ))
             ) : (
               <div className="d3 py-2 text-[12.5px]">{c.sent ? `Nothing from them yet; you've written ${plural(c.sent, "time")}.` : "Nothing from them yet."}</div>
@@ -151,7 +197,7 @@ function ContactDetail({ address, renameKey }: { address: string; renameKey: num
   );
 }
 
-export function ContactsScreen() {
+export function ContactsScreen({ actions }: { actions: ContactActions }) {
   const { token } = useMail();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -165,7 +211,7 @@ export function ContactsScreen() {
   const data = useQuery(api.people.contacts, { sessionToken: token, q: debounced || undefined, sort });
   const rows = data?.rows ?? [];
   const cur = rows.find((r) => r.address === current) ?? rows[0];
-  useKeys({ n: () => cur && setRenameKey((k) => k + 1) });
+  useKeys({ n: () => cur && setRenameKey((k) => k + 1), c: () => cur && actions.onWrite(cur.address) });
 
   return (
     <div className="panes">
@@ -198,7 +244,7 @@ export function ContactsScreen() {
           ))}
         </div>
       </div>
-      {cur ? <ContactDetail key={cur.address} address={cur.address} renameKey={renameKey} /> : <div className="pane" />}
+      {cur ? <ContactDetail key={cur.address} address={cur.address} renameKey={renameKey} actions={actions} /> : <div className="pane" />}
     </div>
   );
 }

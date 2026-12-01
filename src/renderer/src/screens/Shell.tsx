@@ -39,7 +39,7 @@ type Route =
   | { view: "lists" }
   | { view: "broadcasts" }
   | { view: "contacts" }
-  | { view: "thread"; id: Id<"threads"> };
+  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
@@ -585,7 +585,16 @@ function Window() {
   let body: React.ReactNode;
   if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
-  else if (route.view === "contacts") body = <ContactsScreen />;
+  else if (route.view === "contacts")
+    body = (
+      <ContactsScreen
+        actions={{
+          onWrite: (to) => void attempt(() => startDraft({ sessionToken: token, mode: "new", to })).then((id) => id && setComposeId(id)),
+          onSearch: searchFor,
+          onOpenThread: (id) => go({ view: "thread", id: id as Id<"threads">, back: "contacts" }),
+        }}
+      />
+    );
   else if (route.view === "lists" || route.view === "broadcasts")
     body = (
       <div className="pane">
@@ -608,7 +617,7 @@ function Window() {
           position=""
           onReply={(m, id) => void compose(m, id)}
           actions={
-            <Button className="s" keys={["Esc"]} onClick={() => go({ view: "broadcasts" })}>
+            <Button className="s" keys={["Esc"]} onClick={() => go({ view: route.back ?? "broadcasts" })}>
               Back
             </Button>
           }

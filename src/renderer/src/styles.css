@@ -168,7 +168,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .contact-stats > div + div { border-left: 1px solid var(--line); }
 .contact-stats b { font: 600 17px/1.1 var(--font-sans); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .contact-stats span { font-size: 11.5px; color: var(--ink-faint); }
-.contact-mail { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 12.5px; }
+.contact-mail { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: 12.5px; }
+.contact-mail:hover { background: color-mix(in srgb, var(--lift) 55%, transparent); }
 .pane.domains-list { flex: none; width: 300px; border-right: 1px solid var(--line); }
 .pane.settings-nav { flex: none; width: 220px; border-right: 1px solid var(--line); }
 .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 46px; flex: none; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--line); }
