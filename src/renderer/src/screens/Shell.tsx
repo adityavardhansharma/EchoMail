@@ -25,6 +25,7 @@ import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 import { ListsScreen } from "../mail/Lists";
 import { BroadcastsScreen } from "../mail/Broadcasts";
+import { ContactsScreen } from "../mail/Contacts";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -37,7 +38,8 @@ type Route =
   | { view: "shared"; addressId: Id<"addresses"> }
   | { view: "lists" }
   | { view: "broadcasts" }
-  | { view: "thread"; id: Id<"threads"> };
+  | { view: "contacts" }
+  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
@@ -86,6 +88,9 @@ const EMPTY: Partial<Record<Box, { shape: StageShape; title: string; text: strin
   spam: { shape: "diamond", title: "No spam", text: "Suspicious mail lands here with its images off. Nothing to look at right now." },
   trash: { shape: "dashed-square", title: "Trash is empty", text: "Deleted mail waits here for 30 days, then it's gone for good." },
 };
+
+/** A notification "thread" that opens Settings › Usage and limits instead of mail. */
+const USAGE_LINK = "settings:usage";
 
 export function Shell() {
   return (
@@ -249,6 +254,11 @@ function Window() {
     () =>
       window.echo.mail.onOpenThread((id) => {
         setComposeId(null);
+        if (id === USAGE_LINK) {
+          setSettingsAt({ section: "Usage and limits" });
+          setRoute({ view: "settings" });
+          return;
+        }
         setRoute({ view: "mail", box: "inbox" });
         const i = list.results.findIndex((r) => r.id === id);
         if (i >= 0) setCursor(i);
@@ -393,6 +403,7 @@ function Window() {
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
     { group: "Go to", label: "Broadcasts", keys: ["G", "B"], run: () => go({ view: "broadcasts" }) },
     { group: "Go to", label: "Lists", run: () => go({ view: "lists" }) },
+    { group: "Go to", label: "Contacts", keys: ["G", "P"], run: () => go({ view: "contacts" }) },
     ...(team?.inboxes ?? []).map((t) => ({ group: "Team", label: t.address, run: () => go({ view: "shared", addressId: t.addressId }) })),
     { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
@@ -426,8 +437,9 @@ function Window() {
       "mod+,": () => go({ view: "settings" }),
       "mod+shift+a": () => setOverlay("alias"),
       "?": () => setOverlay("keys"),
-      c: () => void compose("new"),
-      "/": () => go({ view: "search" }),
+      // On Contacts, C writes to the open contact and / finds a contact; the page handles both.
+      c: () => route.view !== "contacts" && void compose("new"),
+      "/": () => route.view !== "contacts" && go({ view: "search" }),
       "g i": () => go({ view: "mail", box: "inbox" }),
       "g l": () => go({ view: "mail", box: "later" }),
       "g x": () => go({ view: "mail", box: "aside" }),
@@ -440,6 +452,7 @@ function Window() {
       "g #": () => go({ view: "mail", box: "trash" }),
       "g d": () => go({ view: "drafts" }),
       "g b": () => go({ view: "broadcasts" }),
+      "g p": () => go({ view: "contacts" }),
       z: () => echo?.undo?.(),
       ...(listView
         ? {
@@ -579,8 +592,18 @@ function Window() {
   };
 
   let body: React.ReactNode;
-  if (composeId && (route.view === "shared" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
+  if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
+  else if (route.view === "contacts")
+    body = (
+      <ContactsScreen
+        actions={{
+          onWrite: (to) => void attempt(() => startDraft({ sessionToken: token, mode: "new", to })).then((id) => id && setComposeId(id)),
+          onSearch: searchFor,
+          onOpenThread: (id) => go({ view: "thread", id: id as Id<"threads">, back: "contacts" }),
+        }}
+      />
+    );
   else if (route.view === "lists" || route.view === "broadcasts")
     body = (
       <div className="pane">
@@ -603,7 +626,7 @@ function Window() {
           position=""
           onReply={(m, id) => void compose(m, id)}
           actions={
-            <Button className="s" keys={["Esc"]} onClick={() => go({ view: "broadcasts" })}>
+            <Button className="s" keys={["Esc"]} onClick={() => go({ view: route.back ?? "broadcasts" })}>
               Back
             </Button>
           }
@@ -840,6 +863,23 @@ function Window() {
     boxItem("spam", false, counts?.spam, !!counts?.spam),
     boxItem("trash", false),
   ];
+  const limit = useQuery(api.usage.status, { sessionToken: token });
+  // Once a day, a desktop notification when Free's daily 100 is down to 5 (receiving stops at 0).
+  useEffect(() => {
+    if (!limit || limit.kind !== "daily" || !limit.notify || limit.left > 5) return;
+    const key = `echomail.lowQuota.${limit.day}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch {
+      /* without storage, notify anyway */
+    }
+    window.echo.mail.notify({
+      title: limit.stopped ? "Resend stopped today's mail" : `${limit.left} emails left today`,
+      body: limit.stopped ? "Free accounts start again at midnight UTC." : "Your Resend Free plan stops receiving at 100 a day. It resets at midnight UTC.",
+      threadId: USAGE_LINK,
+    });
+  }, [limit]);
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
@@ -850,6 +890,8 @@ function Window() {
           ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
           : route.view === "shared"
             ? SHARED_HINTS
+            : route.view === "contacts"
+              ? [[["J", "K"], "move"], [["N"], "rename"], [["C"], "write"], [["/"], "find"]]
             : route.view === "lists"
               ? [[["J", "K"], "move"], [["N"], "add contacts"], [["Ctrl", "K"], "commands"]]
               : route.view === "broadcasts"
@@ -859,7 +901,7 @@ function Window() {
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
-              ? [[["1"], "…8 sections"], [["Esc"], "close"]]
+              ? [[["1"], "…9 sections"], [["Esc"], "close"]]
               : listView
                 ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
                 : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
@@ -951,6 +993,9 @@ function Window() {
               </button>
             )}
             <div className="side-gap" />
+            <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => go({ view: "contacts" })}>
+              Contacts
+            </button>
             <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
             </button>
@@ -1033,6 +1078,17 @@ function Window() {
           )
         )}
         <span className="flex-1" />
+        {limit && (
+          <button
+            className="echo-limit"
+            title="Open Usage and limits"
+            onClick={() => (setSettingsAt({ section: "Usage and limits" }), go({ view: "settings" }))}
+          >
+            {limit.stopped
+              ? `Resend stopped ${limit.kind === "daily" ? "today's" : "this month's"} mail`
+              : `${limit.pct}% of ${limit.kind === "daily" ? "today's" : "this month's"} Resend limit · ${limit.left} left`}
+          </button>
+        )}
         {hints.map(([keys, label]) => (
           <span key={label} className="echo-hint">
             <Kbd keys={keys} />

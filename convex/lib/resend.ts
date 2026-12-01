@@ -1,4 +1,5 @@
 // Thin client for the Resend endpoints Phase 0 needs. Plain fetch, no SDK.
+import { readUsage, type UsageReading } from "./usage";
 
 export const RESEND_API = "https://api.resend.com";
 /** Tests point this at a local fake with RESEND_API_BASE. */
@@ -69,11 +70,21 @@ export async function revokeGrant(o: { clientId: string; refreshToken: string })
   });
 }
 
+/** Usage seen on responses, per credential, until withResend stores it. Later responses overwrite earlier fields. */
+const seenUsage = new Map<string, UsageReading>();
+export function takeUsage(bearer: string): UsageReading | null {
+  const u = seenUsage.get(bearer) ?? null;
+  seenUsage.delete(bearer);
+  return u;
+}
+
 export async function resendFetch<T>(bearer: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${apiBase()}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json", Accept: "application/json", ...(init.headers ?? {}) },
   });
+  const usage = readUsage(res.headers);
+  if (usage) seenUsage.set(bearer, { ...seenUsage.get(bearer), ...Object.fromEntries(Object.entries(usage).filter(([, v]) => v !== undefined)) });
   if (!res.ok) throw await readError(res);
   return (await res.json()) as T;
 }

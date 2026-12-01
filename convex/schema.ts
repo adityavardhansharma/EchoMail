@@ -138,6 +138,23 @@ export default defineSchema({
     .index("by_route", ["routeId"])
     .index("by_webhook", ["webhookId"]),
 
+  /** The latest usage Resend reported for a connection (quota headers on API responses). */
+  usage: defineTable({
+    connectionId: v.id("resendConnections"),
+    userId: v.id("users"),
+    day: v.string(), // UTC day of dailyUsed
+    month: v.string(), // UTC month of monthlyUsed
+    dailyUsed: v.optional(v.number()),
+    monthlyUsed: v.optional(v.number()),
+    rateLimit: v.optional(v.number()),
+    rateRemaining: v.optional(v.number()),
+    // Resend refused a call for quota: daily (Free, until UTC midnight) or monthly (until the cycle resets).
+    stopped: v.optional(v.object({ kind: v.union(v.literal("daily"), v.literal("monthly")), at: v.number() })),
+    at: v.number(),
+  })
+    .index("by_connection", ["connectionId"])
+    .index("by_user", ["userId"]),
+
   /** A verified Resend connection waiting for its username + password (signup step 2). */
   pendingConnections: defineTable({
     claimHash: v.string(),
@@ -314,6 +331,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_message", ["messageId"])
+    .index("by_user", ["userId"])
     .index("by_draft", ["draftId"])
     .index("by_copied", ["copiedFrom"]),
 
@@ -365,6 +383,8 @@ export default defineSchema({
     onboarded: v.boolean(),
     postalAddress: v.optional(v.string()), // Phase 5: required in every broadcast footer
     doneToday: v.optional(v.object({ day: v.string(), count: v.number(), firstAt: v.number(), lastAt: v.number() })),
+    usageWarnAt: v.optional(v.number()), // percent of a Resend limit before the echo line says anything (70, 80 or 90)
+    notifyLowQuota: v.optional(v.boolean()), // desktop notification when 5 emails are left today
   }).index("by_user", ["userId"]),
 
   /** Built from correspondence; ranks autocomplete and decides who skips the Screener. */
@@ -372,6 +392,8 @@ export default defineSchema({
     userId: v.id("users"),
     address: v.string(),
     name: v.optional(v.string()),
+    // Where the name came from: "you" (set by hand) > "self" (their own From line) > "others" (a To/Cc someone typed).
+    nameSource: v.optional(v.union(v.literal("you"), v.literal("self"), v.literal("others"))),
     sent: v.number(), // times I wrote to them
     received: v.number(), // times they wrote to me
     lastAt: v.number(),
