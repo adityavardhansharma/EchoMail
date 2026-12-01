@@ -51,8 +51,15 @@ function RecipientInput({ value, onChange, label, inputRef }: { value: string; o
           {shown.map((p, i) => (
             <button key={p.address} role="option" aria-selected={i === hi} onMouseDown={(e) => (e.preventDefault(), pick(p))} onMouseEnter={() => setHi(i)}>
               <i className="g x person" />
-              <span className="flex-1 truncate">{p.name ?? p.address.split("@")[0]}</span>
-              <span className="mono d3">{p.address}</span>
+              {/* Until a real name is known, show the address alone rather than dressing its local part up as a name. */}
+              {p.name ? (
+                <>
+                  <span className="flex-1 truncate">{p.name}</span>
+                  <span className="mono d3">{p.address}</span>
+                </>
+              ) : (
+                <span className="mono flex-1 truncate">{p.address}</span>
+              )}
             </button>
           ))}
         </div>
