@@ -4,16 +4,22 @@ import { app, dialog, nativeImage, session, type BrowserWindow, type WebContents
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { readCapped } from "../../convex/lib/safeFetch";
 
 const MAX_BYTES = 60 * 1024 * 1024;
+const HOSTS = new Set(
+  ((import.meta.env.MAIN_VITE_STORAGE_HOSTS as string | undefined) ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
 
-/** Our storage hosts: Cloudflare R2, Convex (cloud or the local dev backend). */
+/** Our storage hosts: pinned at build time via MAIN_VITE_STORAGE_HOSTS, plus local dev backend when unpackaged. */
 export function isStorageUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
-    const h = u.hostname;
-    if (u.protocol === "https:") return h.endsWith(".r2.cloudflarestorage.com") || h.endsWith(".convex.cloud") || h.endsWith(".convex.site");
-    return u.protocol === "http:" && (h === "127.0.0.1" || h === "localhost");
+    if (u.protocol === "https:") return HOSTS.has(u.hostname);
+    return !app.isPackaged && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
   } catch {
     return false;
   }
@@ -27,11 +33,13 @@ export function safeFilename(name: string): string {
 
 export async function fetchBytes(url: string): Promise<Buffer> {
   if (!isStorageUrl(url)) throw new Error("Not a storage link.");
-  const res = await session.fromPartition("echomail-files").fetch(url, { credentials: "omit" } as RequestInit);
+  const res = await session.fromPartition("echomail-files").fetch(url, {
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  } as RequestInit);
   if (!res.ok) throw new Error(`Download failed (${res.status}).`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_BYTES) throw new Error("File too large.");
-  return buf;
+  return Buffer.from(await readCapped(res, MAX_BYTES));
 }
 
 export async function saveAs(win: BrowserWindow | null, url: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string }> {
