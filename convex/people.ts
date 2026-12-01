@@ -80,6 +80,26 @@ export const rename = mutation({
   },
 });
 
+/** Everyone you've corresponded with, for the Contacts page. Search matches name and address. */
+export const contacts = query({
+  args: { sessionToken: v.string(), q: v.optional(v.string()), sort: v.optional(v.union(v.literal("recent"), v.literal("most"), v.literal("name"))) },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const all = await ctx.db.query("contacts").withIndex("by_user_last", (i) => i.eq("userId", userId)).order("desc").take(5000);
+    const q = (a.q ?? "").trim().toLowerCase();
+    const hit = q ? all.filter((c) => c.address.includes(q) || (c.name ?? "").toLowerCase().includes(q)) : all;
+    const sort = a.sort ?? "recent";
+    if (sort === "most") hit.sort((x, y) => y.sent + y.received - (x.sent + x.received) || y.lastAt - x.lastAt);
+    if (sort === "name") hit.sort((x, y) => (x.name ?? x.address).localeCompare(y.name ?? y.address, undefined, { sensitivity: "base" }));
+    return {
+      total: all.length,
+      capped: all.length === 5000,
+      rows: hit.slice(0, 500).map((c) => ({ address: c.address, name: c.name ?? null, nameSource: c.nameSource ?? null, sent: c.sent, received: c.received, lastAt: c.lastAt })),
+    };
+  },
+});
+
 export const lists = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, a) => {
