@@ -25,7 +25,7 @@ export function safeFilename(name: string): string {
   return (cleaned || "attachment").slice(0, 200);
 }
 
-async function fetchBytes(url: string): Promise<Buffer> {
+export async function fetchBytes(url: string): Promise<Buffer> {
   if (!isStorageUrl(url)) throw new Error("Not a storage link.");
   const res = await session.fromPartition("echomail-files").fetch(url, { credentials: "omit" } as RequestInit);
   if (!res.ok) throw new Error(`Download failed (${res.status}).`);
