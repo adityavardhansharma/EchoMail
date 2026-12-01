@@ -103,10 +103,10 @@ function NewAddress({ d }: { d: Domain }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   if (!d.unlocked)
-    return <div className="note mx-7 mb-6">Addresses unlock once the records above verify. Add them at your registrar, then press V to check.</div>;
+    return <div className="note mt-3">Addresses unlock once the records above verify. Add them at your registrar, then press V to check.</div>;
   return (
     <form
-      className="mx-7 mb-6 flex flex-col gap-3"
+      className="mt-4 flex flex-col gap-3"
       onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
@@ -145,7 +145,7 @@ function DomainOptions({ d }: { d: Domain }) {
     <button type="button" role="switch" aria-checked={on} aria-label={label} className={`sw ${on ? "on" : ""}`} onClick={onChange} />
   );
   return (
-    <div className="mx-7 mt-6 flex flex-col">
+    <div className="mt-8 flex flex-col">
       <div className="d3 mb-1">Aliases</div>
       <div className="row-setting">
         <div className="flex flex-1 flex-col gap-0.5">
@@ -210,32 +210,42 @@ function DomainDetail({ d }: { d: Domain }) {
   d.records.slice(0, 9).forEach((_, i) => (keys[String(i + 1)] = () => copy(i)));
   useKeys(keys);
 
-  const steps = [
-    ["Added", true],
-    ["Records verified", d.progress.done === d.progress.total && d.progress.total > 0],
-    ["Receiving", d.canReceive],
-    ["Sending", d.canSend],
-  ] as const;
+  const verified = d.status === "verified";
+  const can = [d.canReceive && "receiving", d.canSend && "sending"].filter(Boolean).join(" and ");
+  const summary = verified
+    ? can
+      ? `Verified · ${can}`
+      : "Verified"
+    : d.status === "failed"
+      ? "Records not found"
+      : `${d.progress.done} of ${d.progress.total} records verified`;
 
   return (
     <div className="scroll">
-      <div className="border-b border-line px-7 pt-6 pb-5">
-        <span className="d3">
-          {d.status === "verified" ? "Verified" : "Under verification"} · <span className="mono">{d.region}</span>
-        </span>
-        <h1 className="mt-1.5 mb-4 text-[30px] leading-[34px] font-semibold tracking-[-0.03em]" data-selectable>
-          {d.name}
-        </h1>
-        <div className="flex flex-wrap items-center gap-4 text-[11.5px] font-medium">
-          {steps.map(([label, ok], i) => (
-            <span key={label} className={`flex items-center gap-1.5 ${ok ? "" : "d3"}`}>
-              {i > 0 && <span className="d3 mr-2">——</span>}
-              <span className={`st ${ok ? "ok" : "none"}`} />
-              {label}
+      <div className="domain-page">
+        <header className="domain-head">
+          <h1 className="m-0 text-[30px] leading-[34px] font-semibold tracking-[-0.03em]" data-selectable>
+            {d.name}
+          </h1>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12.5px]">
+            <span className={`st ${verified ? "ok" : d.status === "failed" ? "bad" : "wait"}`} aria-hidden />
+            <span className="font-medium">{summary}</span>
+            <span className="mono d3">
+              {d.region} · checked {ago(d.checkedAt, now)}
             </span>
-          ))}
-        </div>
-      </div>
+            <span className="flex-1" />
+            <Button className="s" keys={["V"]} busy={busy} onClick={() => void check()}>
+              Check now
+            </Button>
+          </div>
+          {!verified && (
+            <p className="m-0 mt-3 max-w-[620px] text-[12.5px] leading-[19px] text-ink-soft">
+              {d.status === "failed"
+                ? "Resend couldn't find these records. Check names and values at your registrar (some add the domain to the name for you), then check again."
+                : "Add the records below at your registrar. DNS changes can take a few minutes to an hour; EchoMail watches and updates live."}
+            </p>
+          )}
+        </header>
       <table className="tbl">
         <colgroup>
           <col style={{ width: 40 }} />
@@ -276,24 +286,10 @@ function DomainDetail({ d }: { d: Domain }) {
           ))}
         </tbody>
       </table>
-      <div className="mx-7 my-5 flex items-center gap-2.5 rounded-[10px] border border-edge bg-raised px-3.5 py-3">
-        <span className={`st ${d.status === "verified" ? "ok" : d.status === "failed" ? "bad" : "wait"}`} />
-        <span className="flex-1 text-[12.5px]">
-          {d.status === "verified"
-            ? "Everything checks out."
-            : d.status === "failed"
-              ? "Resend couldn't find these records. Check names and values at your registrar (some add the domain to the name for you), then check again."
-              : "DNS changes can take a few minutes to an hour. EchoMail watches and updates live."}
-          <span className="mono d3"> · checked {ago(d.checkedAt, now)}</span>
-        </span>
-        <Button className="s" keys={["V"]} busy={busy} onClick={() => void check()}>
-          Check now
-        </Button>
-      </div>
       <DomainOptions d={d} />
-      <div className="mx-7 mb-3 mt-6 d3">Addresses</div>
+      <div className="mt-8 mb-1 d3">Addresses</div>
       {d.addresses.length > 0 && (
-        <div className="mx-7 mb-5 flex flex-col">
+        <div className="flex flex-col">
           {d.addresses.map((a) => (
             <div key={a.id} className="flex h-10 items-center gap-3 border-b border-line">
               <span className="g person x" />
@@ -317,6 +313,7 @@ function DomainDetail({ d }: { d: Domain }) {
         </div>
       )}
       <NewAddress d={d} />
+      </div>
     </div>
   );
 }
