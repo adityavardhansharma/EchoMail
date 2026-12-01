@@ -115,7 +115,7 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
   const visible = m.attachments.filter((a) => !a.inline);
   const now = Date.now();
 
-  let t = await findThread(ctx, { userId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
+  let t = await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
   let threadId: Id<"threads">;
   if (t) {
     threadId = t._id;
