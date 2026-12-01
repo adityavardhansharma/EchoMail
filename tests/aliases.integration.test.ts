@@ -160,7 +160,8 @@ run("Phase 3 aliases on a live deployment", () => {
     const a = (await aliasBy(`netflix@${relay}`))!;
     await client.mutation(api.aliases.update, { sessionToken: token, id: a.id, on: false });
     expect(await receive({ from: "info@netflix.com", to: [a.address], subject: "Are you still watching" })).toBe("blocked");
-    expect((await aliasBy(a.address))!.blocked).toBe(1);
+    expect(await receive({ from: "info@netflix.com", to: [`me@${relay}`], received_for: [a.address], subject: "Header To spoof" } as never)).toBe("blocked");
+    expect((await aliasBy(a.address))!.blocked).toBe(2);
     await client.mutation(api.aliases.update, { sessionToken: token, id: a.id, on: true });
 
     const feed = await client.mutation(api.aliases.create, { sessionToken: token, local: "fieldnotes", label: "Fieldnotes", toAddressId: meId, toKind: "newsletter" });

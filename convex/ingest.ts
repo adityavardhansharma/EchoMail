@@ -111,8 +111,8 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   const email = await withResend(ctx, connectionId, (b) => getReceivedEmail(b, emailId));
   const n = normalizeReceived(email);
 
-  // An inbox, an alias, a reverse alias, or catch-all on the domain. Anything else is dropped.
-  const candidates = [...n.receivedFor, ...n.to.map((a) => a.address), ...n.cc.map((a) => a.address), ...(email.to ?? []).map((x) => x.toLowerCase())];
+  // An inbox, an alias, a reverse alias, or catch-all on the domain. Route by envelope recipients first.
+  const candidates = n.receivedFor.length ? n.receivedFor : [...n.to.map((a) => a.address), ...n.cc.map((a) => a.address)];
   const route = await ctx.runMutation(internal.aliases.route, { userId, candidates });
   const finish = async (outcome: string) => {
     await ctx.runMutation(internal.mail.markSeen, { resendId: emailId, userId, outcome });

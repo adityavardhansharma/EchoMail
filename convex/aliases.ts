@@ -357,11 +357,7 @@ export const route = internalMutation({
   handler: async (ctx, { userId, candidates }): Promise<Route> => {
     const seen = new Set<string>();
     const list = candidates.map((c) => c.toLowerCase()).filter((c) => c.includes("@") && !seen.has(c) && seen.add(c));
-    // Real inboxes first, then aliases, then reverse aliases, then catch-all.
-    for (const c of list) {
-      const a = await ctx.db.query("addresses").withIndex("by_address", (i) => i.eq("address", c)).first();
-      if (a && a.userId === userId) return { type: "address", addressId: a._id, address: a.address };
-    }
+    // Aliases first (saving any blocked match), then real inboxes; a block wins if no real inbox is in the envelope.
     const aliasRoute = async (al: Doc<"aliases">, created: boolean): Promise<Route> => {
       if (al.status !== "on") return { type: "blocked", aliasId: al._id, address: al.address };
       const forwardTo: string[] = [];
@@ -371,10 +367,19 @@ export const route = internalMutation({
       }
       return { type: "alias", aliasId: al._id, address: al.address, toAddressId: al.toAddressId ?? null, toKind: al.toKind ?? null, forwardTo, created };
     };
+    let blocked: Route = null;
     for (const c of list) {
       const al = await ctx.db.query("aliases").withIndex("by_address", (i) => i.eq("address", c)).first();
-      if (al && al.userId === userId) return aliasRoute(al, false);
+      if (al && al.userId === userId) {
+        if (al.status === "on") return aliasRoute(al, false);
+        blocked ??= { type: "blocked", aliasId: al._id, address: al.address };
+      }
     }
+    for (const c of list) {
+      const a = await ctx.db.query("addresses").withIndex("by_address", (i) => i.eq("address", c)).first();
+      if (a && a.userId === userId) return { type: "address", addressId: a._id, address: a.address };
+    }
+    if (blocked) return blocked;
     for (const c of list) {
       if (!c.startsWith(REVERSE_PREFIX)) continue;
       const r = await ctx.db.query("reverseAliases").withIndex("by_address", (i) => i.eq("address", c)).first();
