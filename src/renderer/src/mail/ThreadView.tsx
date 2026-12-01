@@ -110,7 +110,15 @@ function InviteCard({ m }: { m: Message }) {
     : "No time given";
   const answer = async (a: "ACCEPTED" | "TENTATIVE" | "DECLINED") => {
     setBusy(a);
-    const r = await respond({ sessionToken: token, messageId: m.id, answer: a });
+    let r = await respond({ sessionToken: token, messageId: m.id, answer: a });
+    if (!r.ok && "needsConfirm" in r && r.needsConfirm) {
+      if (window.confirm(`Your answer goes to ${r.organizer}. Send anyway?`)) {
+        r = await respond({ sessionToken: token, messageId: m.id, answer: a, confirmed: true });
+      } else {
+        setBusy(null);
+        return;
+      }
+    }
     setBusy(null);
     say(r.ok ? `Told ${inv.organizer ?? m.from.address}: ${a.toLowerCase()}` : r.error);
   };

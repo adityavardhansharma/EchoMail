@@ -128,17 +128,29 @@ export const unsubscribe = action({
 
 /** Accept / Tentative / Decline: a METHOD:REPLY to the organizer. */
 export const respondInvite = action({
-  args: { sessionToken: v.string(), messageId: v.id("messages"), answer: v.union(v.literal("ACCEPTED"), v.literal("TENTATIVE"), v.literal("DECLINED")) },
-  handler: async (ctx, a): Promise<{ ok: true } | Fail> => {
+  args: {
+    sessionToken: v.string(),
+    messageId: v.id("messages"),
+    answer: v.union(v.literal("ACCEPTED"), v.literal("TENTATIVE"), v.literal("DECLINED")),
+    confirmed: v.optional(v.boolean()),
+  },
+  handler: async (ctx, a): Promise<{ ok: true } | { ok: false; needsConfirm: true; organizer: string; error: string } | Fail> => {
     const who = await caller(ctx, a.sessionToken);
     if ("error" in who) return { ok: false, error: who.error };
     const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
     const inv = info?.message.invite;
     if (!info || !inv) return { ok: false, error: "This message has no invitation." };
     if (!info.from) return { ok: false, error: "Add an address you can send from first." };
-    const organizer = inv.organizer ?? info.message.from.address;
-    const ics = buildReply({ invite: inv, attendee: info.message.recipientAddress ?? info.from.address, name: info.from.displayName ?? undefined, partstat: a.answer as Partstat });
+    const orgRaw = inv.organizer ?? info.message.from.address;
+    const orgParsed = !/[,;\s]/.test(orgRaw) ? parseAddress(orgRaw) : null;
+    if (!orgParsed) return { ok: false, error: "This invitation's organizer address looks wrong." };
+    const organizer = orgParsed.address;
+    if (orgDomain(domainOf(organizer)) !== orgDomain(domainOf(info.message.from.address)) && !a.confirmed) {
+      return { ok: false, needsConfirm: true, organizer, error: `Your answer goes to ${organizer}` };
+    }
+    const ics = buildReply({ invite: { ...inv, organizer }, attendee: info.message.recipientAddress ?? info.from.address, name: info.from.displayName ?? undefined, partstat: a.answer as Partstat });
     const word = { ACCEPTED: "Accepted", TENTATIVE: "Tentative", DECLINED: "Declined" }[a.answer];
+    const safeSummary = inv.summary.replace(/[\r\n]+/g, " ").slice(0, 200);
     try {
       await sendFrom(
         ctx,
@@ -146,9 +158,9 @@ export const respondInvite = action({
         {
           from: formatAddress({ name: info.from.displayName ?? undefined, address: info.from.address }),
           to: [organizer],
-          subject: `${word}: ${inv.summary}`,
-          text: `${word}: ${inv.summary}\n`,
-          html: `<p>${word}: ${inv.summary.replace(/</g, "&lt;")}</p>`,
+          subject: `${word}: ${safeSummary}`,
+          text: `${word}: ${safeSummary}\n`,
+          html: `<p>${word}: ${safeSummary.replace(/</g, "&lt;")}</p>`,
           attachments: [{ filename: "invite.ics", content: Buffer.from(ics).toString("base64"), content_type: "text/calendar; method=REPLY; charset=utf-8" }],
           headers: { "In-Reply-To": info.message.messageId, References: info.message.messageId },
         },

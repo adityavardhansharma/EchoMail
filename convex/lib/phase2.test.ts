@@ -49,6 +49,14 @@ describe("calendar invites", () => {
     expect(r).toContain("DTSTART:20261203T150000Z");
     expect(r).toContain("SEQUENCE:2");
   });
+
+  it("drops multi-address organizer and escapes CR/LF in UID", () => {
+    const inv = parseInvite("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:abc\r\nORGANIZER:mailto:a@x.com,b@y.com\r\nSUMMARY:Meet\r\nEND:VEVENT\r\nEND:VCALENDAR");
+    expect(inv?.organizer).toBeUndefined();
+    const reply = buildReply({ invite: { method: "REQUEST", uid: "id1\rATTENDEE:mailto:evil@x.com", summary: "Hi" }, attendee: "me@x.com", partstat: "ACCEPTED", now: 0 });
+    expect(reply).toContain("UID:id1 ATTENDEE:mailto:evil@x.com\r\n");
+    expect(reply).not.toMatch(/\r\nATTENDEE:mailto:evil@x\.com\r\n/);
+  });
 });
 
 describe("unsubscribe and lists", () => {
