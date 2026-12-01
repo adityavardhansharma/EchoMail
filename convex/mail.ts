@@ -660,6 +660,8 @@ export const insertInbound = internalMutation({
         ...(later ? { snippet: m.snippet, lastFromAddress: sender } : {}),
         addressId: t.addressId ?? m.addressId,
         snoozedUntil: undefined,
+        // A shared thread the team closed or was waiting on opens again.
+        ...(t.teamStatus === "done" || t.teamStatus === "pending" ? { teamStatus: "open" as const } : {}),
         // An answer cancels the follow-up reminder.
         followUpAt: undefined,
         noReply: undefined,
