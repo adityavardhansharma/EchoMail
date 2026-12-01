@@ -915,7 +915,10 @@ function Window() {
               Domains
             </button>
             <button className={route.view === "settings" ? "si on" : "si"} onClick={() => go({ view: "settings" })}>
-              Settings <span className="n">,</span>
+              Settings
+              <span className="n inline-flex gap-1">
+                <Kbd keys={["Ctrl", ","]} />
+              </span>
             </button>
             <span className="flex-1" />
             <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">
