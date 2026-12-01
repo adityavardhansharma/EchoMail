@@ -350,6 +350,8 @@ Regular addresses and inboxes stay as in Phase 1. **Aliases** are a separate pri
 * **Dedupe** by Message-ID per account; mail without one gets a stable synthetic id. Already-known messages skip their uploads. Threads rebuild through the same header + subject matching as live mail.
 * **Folders and labels** come from `X-Gmail-Labels` / `X-Keywords` / `X-Folder` (Inbox, Spam, Trash, Starred, Unread, the rest as labels). Mail with no folder info goes to Done or the inbox, as chosen. Past correspondents count as known for the Screener.
 * **Export** pages messages with 5-minute links to their files; the app downloads them and writes one .mbox (mboxrd) or a zip of .eml files. Folder, read state, pin and labels are written as `X-Keywords`, so an export imports back as it was.
+* **Shared inboxes** keep mail in the owner's account. Members are invited by username and accept in Settings › Team. Members reply from the shared address through the owner's Resend connection; viewers read and leave notes. A team reply sets the thread to pending; any reply from outside opens it again.
+* **Presence** is a heartbeat every 10 s (viewing, replying); anything older than 30 s is gone.
 * **Two-factor** is TOTP (SHA-1, 30 s, 6 digits) with one step of drift and no code reuse. A right password (or a Resend reset) returns a 10-minute ticket that the code completes; five wrong codes burn it. Recovery codes stand in for the app.
 * **Account deletion** needs the password (and code), deletes EchoMail's webhook in Resend, revokes the OAuth grant, then removes every row and stored file in bounded chunks.
 
