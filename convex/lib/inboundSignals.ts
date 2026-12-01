@@ -1,14 +1,29 @@
 // Signals read from a received message at ingest: unsubscribe links, mailing list, spam score.
 import { domainOf, header, parseAddress, type Addr } from "./mail";
+import { blockedHostname } from "./netGuard";
 
 export type Unsubscribe = { http?: string; mailto?: string; oneClick: boolean };
+
+function isAllowedUnsubHttp(raw: string): boolean {
+  if (!/^https:\/\//i.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if (blockedHostname(u.hostname)) return false;
+    // Drop any IP literal (v4 or v6) at ingest time
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** List-Unsubscribe: <https://…>, <mailto:…>; List-Unsubscribe-Post: List-Unsubscribe=One-Click (RFC 8058). */
 export function parseUnsubscribe(headers: Record<string, unknown> | null | undefined): Unsubscribe | null {
   const raw = header(headers, "list-unsubscribe");
   if (!raw) return null;
   const urls = raw.match(/<([^>]+)>/g)?.map((x) => x.slice(1, -1).trim()) ?? [];
-  const http = urls.find((u) => /^https:\/\//i.test(u));
+  const http = urls.find(isAllowedUnsubHttp);
   const mailtoRaw = urls.find((u) => /^mailto:/i.test(u));
   let mailto: string | undefined;
   if (mailtoRaw) {

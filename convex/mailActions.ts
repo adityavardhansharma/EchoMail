@@ -11,6 +11,7 @@ import { orgDomain } from "./lib/inboundSignals";
 import { domainOf, forwardBlock, formatAddress, parseAddress } from "./lib/mail";
 import { explainResendError, sendEmail, type OutgoingAttachment, type OutgoingEmail } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
+import { BlockedUrl, safeFetch } from "./lib/safeFetch";
 import { base64FromBytes, getBlobBytes } from "./lib/storage";
 
 type Fail = { ok: false; error: string };
@@ -69,10 +70,23 @@ export const unsubscribe = action({
     if (!info || !u) return { ok: false, error: "This sender didn't include an unsubscribe link." };
     try {
       if (u.http && u.oneClick) {
-        const res = await fetch(u.http, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click", redirect: "follow" });
-        if (!res.ok) throw new Error(`The sender's server answered ${res.status}.`);
-        await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
-        return { ok: true, how: "one-click" };
+        try {
+          const res = await safeFetch(u.http, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: "List-Unsubscribe=One-Click",
+            maxRedirects: 3,
+            timeoutMs: 10_000,
+          });
+          if (!res.ok) throw new Error(`The sender's server answered ${res.status}.`);
+          await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
+          return { ok: true, how: "one-click" };
+        } catch (e) {
+          if (e instanceof BlockedUrl) {
+            return { ok: false, error: "This sender's unsubscribe link isn't allowed. Open it in your browser instead." };
+          }
+          throw e;
+        }
       }
       if (u.mailto && info.from) {
         const rawMailto = u.mailto.replace(/^mailto:/i, "").split("?")[0];

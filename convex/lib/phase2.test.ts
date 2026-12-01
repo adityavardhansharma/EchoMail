@@ -59,6 +59,8 @@ describe("unsubscribe and lists", () => {
       oneClick: true,
     });
     expect(parseUnsubscribe({ "list-unsubscribe": "<mailto:a@x.com,b@y.com?subject=hi&body=evil>" })).toBeNull();
+    expect(parseUnsubscribe({ "list-unsubscribe": "<https://127.0.0.1/unsub>" })).toBeNull();
+    expect(parseUnsubscribe({ "list-unsubscribe": "<https://printer.local/unsub>" })).toBeNull();
     expect(parseUnsubscribe({ "list-unsubscribe": "<http://insecure.io/u>" })).toBeNull();
     expect(parseListId({ "list-id": "Fieldnotes <weekly.fieldnotes.news>" })).toBe("weekly.fieldnotes.news");
   });
