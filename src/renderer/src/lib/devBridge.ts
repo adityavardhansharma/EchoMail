@@ -13,6 +13,7 @@ export function installDevBridge() {
       get: async () => sessionStorage.getItem(KEY),
       set: async (t) => (sessionStorage.setItem(KEY, t), false),
       clear: async () => sessionStorage.removeItem(KEY),
+      deviceId: async () => null,
     },
     resend: { connect: async () => ({ ok: false, error: "Browser preview can't open the Resend sign-in. Paste an API key instead." }) },
     openExternal: (url) => void window.open(url, "_blank", "noopener"),

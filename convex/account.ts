@@ -141,18 +141,21 @@ export const createAccount = action({
 });
 
 export const signIn = action({
-  args: { username: v.string(), password: v.string(), device: v.string() },
+  args: { username: v.string(), password: v.string(), device: v.string(), deviceId: v.optional(v.string()) },
   handler: async (ctx, a): Promise<{ ok: true; sessionToken: string } | Fail | NeedsCode> => {
     const username = normalizeUsername(a.username);
-    const key = `signin:${username}`;
-    const locked = await lockMessage(ctx, key);
-    if (locked) return locked;
     const user = await ctx.runQuery(internal.users.byUsername, { username });
+    const deviceHash = a.deviceId ? await sha256Hex(a.deviceId) : null;
+    const known = user && deviceHash ? await ctx.runQuery(internal.users.isKnownDevice, { userId: user._id, deviceHash }) : false;
+    const key = known ? `signin:${username}:${deviceHash}` : `signin:${username}:unknown`;
+    const r = await ctx.runMutation(internal.users.reserveAttempt, { key });
+    if (r.lockedMs > 0) return fail(`Too many tries. Try again in ${minutes(r.lockedMs)}.`);
     const good = user ? await verifySecret(a.password, user.passwordHash) : (await burnTime(a.password), false);
-    const lockMs = await ctx.runMutation(internal.users.recordAttempt, { key, ok: good });
     if (!good || !user) {
-      return fail(lockMs > 0 ? `Username or password is wrong. Too many tries, so wait ${minutes(lockMs)}.` : "Username or password is wrong.");
+      return fail(r.nextLockMs > 0 ? `Username or password is wrong. Too many tries, so wait ${minutes(r.nextLockMs)}.` : "Username or password is wrong.");
     }
+    await ctx.runMutation(internal.users.recordAttempt, { key, ok: true });
+    if (deviceHash) await ctx.runMutation(internal.users.markKnownDevice, { userId: user._id, deviceHash });
     if (user.deleting) return fail("This account is being deleted.");
     if (user.totp) return issueTicket(ctx, user._id, "signin", a.device);
     return { ok: true, sessionToken: await newSession(ctx, user._id, a.device) };
@@ -208,9 +211,9 @@ export const resetWithRecoveryCode = action({
     const username = normalizeUsername(a.username);
     const pProblem = passwordProblem(a.newPassword);
     if (pProblem) return fail(pProblem);
-    const key = `reset:${username}`;
-    const locked = await lockMessage(ctx, key);
-    if (locked) return locked;
+    const key = `reset-code:${username}`;
+    const r = await ctx.runMutation(internal.users.reserveAttempt, { key });
+    if (r.lockedMs > 0) return fail(`Too many tries. Try again in ${minutes(r.lockedMs)}.`);
 
     const user = await ctx.runQuery(internal.users.byUsername, { username });
     const code = normalizeRecoveryCode(a.code);
@@ -229,7 +232,7 @@ export const resetWithRecoveryCode = action({
       await burnTime(code);
     }
     const ok = !!matched && (await ctx.runMutation(internal.users.useRecoveryCode, { id: matched }));
-    await ctx.runMutation(internal.users.recordAttempt, { key, ok });
+    if (ok) await ctx.runMutation(internal.users.recordAttempt, { key, ok: true });
     if (!ok || !user) return fail("That code doesn't match this username, or it was already used.");
     if (user.deleting) return fail("This account is being deleted.");
 
@@ -245,9 +248,9 @@ export const resetWithResend = action({
     const username = normalizeUsername(a.username);
     const pProblem = passwordProblem(a.newPassword);
     if (pProblem) return fail(pProblem);
-    const key = `reset:${username}`;
-    const locked = await lockMessage(ctx, key);
-    if (locked) return locked;
+    const key = `reset-resend:${username}`;
+    const r = await ctx.runMutation(internal.users.reserveAttempt, { key });
+    if (r.lockedMs > 0) return fail(`Too many tries. Try again in ${minutes(r.lockedMs)}.`);
 
     const user = await ctx.runQuery(internal.users.byUsername, { username });
     const conn = user ? await ctx.runQuery(internal.users.connectionByUser, { userId: user._id }) : null;
@@ -258,7 +261,7 @@ export const resetWithResend = action({
       return fail(explainResendError(e));
     }
     const same = !!conn && result.hooks.some((h) => h.id === conn.webhookId);
-    await ctx.runMutation(internal.users.recordAttempt, { key, ok: same });
+    if (same) await ctx.runMutation(internal.users.recordAttempt, { key, ok: true });
     if (!same || !user || !conn) return fail(`This Resend account isn't the one linked to “${username}”.`);
     if (user.deleting) return fail("This account is being deleted.");
     if (user.totp) {

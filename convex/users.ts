@@ -119,6 +119,47 @@ export const recordAttempt = internalMutation({
   },
 });
 
+/** Atomically checks lockout and consumes a try up front so parallel calls cannot race past the limit. */
+export const reserveAttempt = internalMutation({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const now = Date.now();
+    const a = await ctx.db.query("attempts").withIndex("by_key", (q) => q.eq("key", key)).unique();
+    if (a && a.lockedUntil > now) return { lockedMs: a.lockedUntil - now, nextLockMs: 0 };
+    const failures = a && now - a.lastAt < FORGET_AFTER_MS ? a.failures + 1 : 1;
+    const over = failures - FREE_FAILURES;
+    const lockMs = over > 0 ? Math.min(MAX_LOCK_MS, BASE_LOCK_MS * 2 ** (over - 1)) : 0;
+    const doc = { key, failures, lastAt: now, lockedUntil: now + lockMs };
+    if (a) await ctx.db.patch(a._id, doc);
+    else await ctx.db.insert("attempts", doc);
+    return { lockedMs: 0, nextLockMs: lockMs };
+  },
+});
+
+export const isKnownDevice = internalQuery({
+  args: { userId: v.id("users"), deviceHash: v.string() },
+  handler: async (ctx, { userId, deviceHash }) => {
+    const d = await ctx.db
+      .query("knownDevices")
+      .withIndex("by_user_device", (q) => q.eq("userId", userId).eq("deviceHash", deviceHash))
+      .unique();
+    return !!d;
+  },
+});
+
+export const markKnownDevice = internalMutation({
+  args: { userId: v.id("users"), deviceHash: v.string() },
+  handler: async (ctx, { userId, deviceHash }) => {
+    const now = Date.now();
+    const d = await ctx.db
+      .query("knownDevices")
+      .withIndex("by_user_device", (q) => q.eq("userId", userId).eq("deviceHash", deviceHash))
+      .unique();
+    if (d) await ctx.db.patch(d._id, { lastSeenAt: now });
+    else await ctx.db.insert("knownDevices", { userId, deviceHash, lastSeenAt: now });
+  },
+});
+
 /** Sliding-window counter backed by the attempts table. Returns `{ ok: false }` once `limit` is reached. */
 export const consumeRateLimit = internalMutation({
   args: { key: v.string(), limit: v.number(), windowMs: v.number() },

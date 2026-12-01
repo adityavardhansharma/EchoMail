@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Notification, session, shell, t
 import { join } from "node:path";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
-import { clearSession, getSession, setSession } from "./sessionStore";
+import { clearSession, getDeviceId, getSession, setSession } from "./sessionStore";
 import { isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
@@ -81,6 +81,7 @@ function registerIpc() {
   ipcMain.handle(IPC.sessionGet, () => getSession());
   ipcMain.handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
   ipcMain.handle(IPC.sessionClear, () => clearSession());
+  ipcMain.handle(IPC.deviceId, () => getDeviceId());
 
   ipcMain.handle(IPC.resendConnect, () => connectResend(OAUTH_CLIENT_ID, (url) => shell.openExternal(url)));
 

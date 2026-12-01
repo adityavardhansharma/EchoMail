@@ -164,13 +164,20 @@ export default defineSchema({
     expiresAt: v.number(),
   }).index("by_claim", ["claimHash"]),
 
-  /** Failed sign-in / reset attempts, for backoff and lockout. Keyed by "signin:<user>" or "reset:<user>". */
+  /** Failed sign-in / reset attempts, for backoff and lockout. */
   attempts: defineTable({
     key: v.string(),
     failures: v.number(),
     lockedUntil: v.number(),
     lastAt: v.number(),
   }).index("by_key", ["key"]),
+
+  /** Devices that have signed in before, so unknown-device lockouts don't block the owner. */
+  knownDevices: defineTable({
+    userId: v.id("users"),
+    deviceHash: v.string(),
+    lastSeenAt: v.number(),
+  }).index("by_user_device", ["userId", "deviceHash"]),
 
   /** Raw verified webhook events. Phase 1 turns email.received into messages. */
   webhookEvents: defineTable({

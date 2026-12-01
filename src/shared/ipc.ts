@@ -43,6 +43,7 @@ export interface EchoBridge {
     get(): Promise<string | null>;
     set(token: string): Promise<boolean>;
     clear(): Promise<void>;
+    deviceId(): Promise<string | null>;
   };
   resend: {
     /** Opens Resend's consent screen in the system browser and waits for the loopback redirect. */
@@ -87,6 +88,7 @@ export const IPC = {
   sessionGet: "session:get",
   sessionSet: "session:set",
   sessionClear: "session:clear",
+  deviceId: "session:device-id",
   resendConnect: "resend:connect",
   openExternal: "open-external",
   copy: "clipboard:copy",
