@@ -229,3 +229,81 @@ export const activeConnections = internalQuery({
     return all.filter((c) => c.status === "ok").map((c) => ({ id: c._id, userId: c.userId }));
   },
 });
+
+// ---------- Phase 4: two-factor sign-in ----------
+
+export const setTotpPending = internalMutation({
+  args: { userId: v.id("users"), secret: encrypted },
+  handler: async (ctx, { userId, secret }) => {
+    await ctx.db.patch(userId, { totpPending: secret });
+  },
+});
+
+/** The first good code turns the pending secret on. */
+export const enableTotp = internalMutation({
+  args: { userId: v.id("users"), step: v.number() },
+  handler: async (ctx, { userId, step }) => {
+    const u = await ctx.db.get(userId);
+    if (!u?.totpPending) return false;
+    await ctx.db.patch(userId, { totp: u.totpPending, totpPending: undefined, totpLastStep: step, totpEnabledAt: Date.now() });
+    return true;
+  },
+});
+
+export const disableTotp = internalMutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    await ctx.db.patch(userId, { totp: undefined, totpPending: undefined, totpLastStep: undefined, totpEnabledAt: undefined });
+  },
+});
+
+/** Records the step a code was used at; refuses a step at or before the last one (no replays). */
+export const useTotpStep = internalMutation({
+  args: { userId: v.id("users"), step: v.number() },
+  handler: async (ctx, { userId, step }) => {
+    const u = await ctx.db.get(userId);
+    if (!u || (u.totpLastStep ?? -1) >= step) return false;
+    await ctx.db.patch(userId, { totpLastStep: step });
+    return true;
+  },
+});
+
+export const putTicket = internalMutation({
+  args: { userId: v.id("users"), ticketHash: v.string(), purpose: v.union(v.literal("signin"), v.literal("reset")), device: v.string(), payload: v.optional(encrypted) },
+  handler: async (ctx, a) => {
+    // One live ticket per user is plenty.
+    for (const t of await ctx.db.query("loginTickets").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) await ctx.db.delete(t._id);
+    await ctx.db.insert("loginTickets", { ...a, device: a.device.slice(0, 120), tries: 0, expiresAt: Date.now() + 10 * 60_000 });
+  },
+});
+
+/** Counts a try against a ticket. Five wrong codes burn it. */
+export const ticketTry = internalMutation({
+  args: { ticketHash: v.string() },
+  handler: async (ctx, { ticketHash }) => {
+    const t = await ctx.db.query("loginTickets").withIndex("by_ticket", (q) => q.eq("ticketHash", ticketHash)).unique();
+    if (!t) return null;
+    if (t.expiresAt < Date.now() || t.tries >= 5) {
+      await ctx.db.delete(t._id);
+      return null;
+    }
+    await ctx.db.patch(t._id, { tries: t.tries + 1 });
+    return t;
+  },
+});
+
+export const dropTicket = internalMutation({
+  args: { ticketHash: v.string() },
+  handler: async (ctx, { ticketHash }) => {
+    const t = await ctx.db.query("loginTickets").withIndex("by_ticket", (q) => q.eq("ticketHash", ticketHash)).unique();
+    if (t) await ctx.db.delete(t._id);
+  },
+});
+
+export const setDeleting = internalMutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    await ctx.db.patch(userId, { deleting: true });
+    for (const s of await ctx.db.query("sessions").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(s._id);
+  },
+});
