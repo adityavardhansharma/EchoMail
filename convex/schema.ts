@@ -151,7 +151,9 @@ export default defineSchema({
     // Resend refused a call for quota: daily (Free, until UTC midnight) or monthly (until the cycle resets).
     stopped: v.optional(v.object({ kind: v.union(v.literal("daily"), v.literal("monthly")), at: v.number() })),
     at: v.number(),
-  }).index("by_connection", ["connectionId"]),
+  })
+    .index("by_connection", ["connectionId"])
+    .index("by_user", ["userId"]),
 
   /** A verified Resend connection waiting for its username + password (signup step 2). */
   pendingConnections: defineTable({
@@ -329,6 +331,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_message", ["messageId"])
+    .index("by_user", ["userId"])
     .index("by_draft", ["draftId"])
     .index("by_copied", ["copiedFrom"]),
 

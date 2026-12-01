@@ -102,6 +102,7 @@ const steps: [string, Step][] = [
       return conn ? drop(ctx, await ctx.db.query("webhookEvents").withIndex("by_connection", (i) => i.eq("connectionId", conn._id)).take(BATCH)) : 0;
     },
   ],
+  ["usage", async (ctx, u) => drop(ctx, await ctx.db.query("usage").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["tickets", async (ctx, u) => drop(ctx, await ctx.db.query("loginTickets").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["codes", async (ctx, u) => drop(ctx, await ctx.db.query("recoveryCodes").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["sessions", async (ctx, u) => drop(ctx, await ctx.db.query("sessions").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],

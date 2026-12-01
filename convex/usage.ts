@@ -1,8 +1,9 @@
 // Resend usage, stored from the headers on its API responses. Shown only in Settings › Usage and limits,
 // and in the echo line once it passes the user's warning line.
 import { v } from "convex/values";
-import { internalMutation } from "./_generated/server";
-import { dayKey, monthKey } from "./lib/usage";
+import { internalMutation, query } from "./_generated/server";
+import { maybeUser } from "./lib/auth";
+import { dayKey, FREE, monthKey, planOf, untilUtcMidnight } from "./lib/usage";
 
 export const record = internalMutation({
   args: {
@@ -38,5 +39,32 @@ export const record = internalMutation({
     };
     if (prev) await ctx.db.patch(prev._id, next);
     else await ctx.db.insert("usage", { connectionId, userId: conn.userId, ...next });
+  },
+});
+
+const STORAGE_SCAN = 20_000;
+
+/** Everything Settings › Usage and limits shows. Limits are known on Free; paid plans report usage only. */
+export const get = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return null;
+    const conn = await ctx.db.query("resendConnections").withIndex("by_user", (q) => q.eq("userId", userId)).first();
+    const u = conn ? await ctx.db.query("usage").withIndex("by_connection", (q) => q.eq("connectionId", conn._id)).unique() : null;
+    const now = Date.now();
+    const today = u?.day === dayKey(now) ? u.dailyUsed : undefined;
+    const month = u?.month === monthKey(now) ? u.monthlyUsed : undefined;
+    const plan = planOf({ dailyUsed: u?.dailyUsed, monthlyUsed: u?.monthlyUsed });
+    const files = await ctx.db.query("attachments").withIndex("by_user", (q) => q.eq("userId", userId)).take(STORAGE_SCAN);
+    return {
+      plan,
+      seenAt: u?.at ?? null,
+      daily: plan === "free" ? { used: today ?? 0, limit: FREE.daily, resetsIn: untilUtcMidnight(now) } : null,
+      monthly: month !== undefined || plan === "free" ? { used: month ?? 0, limit: plan === "free" ? FREE.monthly : null } : null,
+      rate: u?.rateLimit !== undefined ? { limit: u.rateLimit, used: Math.max(0, u.rateLimit - (u.rateRemaining ?? u.rateLimit)) } : null,
+      storage: { bytes: files.reduce((s, f) => s + (f.copiedFrom ? 0 : f.size), 0), files: files.length, partial: files.length === STORAGE_SCAN },
+      stopped: u?.stopped && (u.stopped.kind === "daily" ? dayKey(u.stopped.at) === dayKey(now) : monthKey(u.stopped.at) === monthKey(now)) ? u.stopped : null,
+    };
   },
 });
