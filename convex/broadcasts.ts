@@ -366,3 +366,78 @@ export const setFailed = internalMutation({
     await ctx.db.patch(a.broadcastId, { status: "failed", error: a.error.slice(0, 300) });
   },
 });
+
+/** Resend webhook: delivered / opened / clicked / bounced / complained for one email. Other mail is ignored. */
+export const applyEvent = internalMutation({
+  args: { resendId: v.string(), type: v.string(), at: v.number(), transient: v.optional(v.boolean()) },
+  handler: async (ctx, a) => {
+    const s = await ctx.db.query("broadcastSends").withIndex("by_resend", (i) => i.eq("resendId", a.resendId)).unique();
+    if (!s) return false;
+    const b = await ctx.db.get(s.broadcastId);
+    const c = await ctx.db.get(s.contactId);
+    const stats = b ? { ...b.stats } : null;
+    const patch: Partial<Doc<"broadcastSends">> = {};
+    const contact: Partial<Doc<"listContacts">> = {};
+    if (a.type === "email.delivered" && s.status === "sent") {
+      patch.status = "delivered";
+      if (stats) stats.delivered++;
+    } else if (a.type === "email.opened") {
+      if (!s.openedAt) {
+        patch.openedAt = a.at;
+        if (stats) stats.opened++;
+        if (c) contact.opens = c.opens + 1;
+      }
+      if (c) contact.lastActivityAt = a.at;
+    } else if (a.type === "email.clicked") {
+      if (!s.clickedAt) {
+        patch.clickedAt = a.at;
+        if (stats) stats.clicked++;
+        if (c) contact.clicks = c.clicks + 1;
+        // A click implies the email was opened, even when images were blocked.
+        if (!s.openedAt) {
+          patch.openedAt = a.at;
+          if (stats) stats.opened++;
+          if (c) contact.opens = (contact.opens ?? c.opens) + 1;
+        }
+      }
+      if (c) contact.lastActivityAt = a.at;
+    } else if (a.type === "email.bounced" && s.status !== "bounced") {
+      patch.status = "bounced";
+      if (stats) stats.bounced++;
+      // Mailbox full and the like will retry; only hard bounces take someone off the list.
+      if (c && !a.transient && c.status === "subscribed") contact.status = "bounced";
+    } else if (a.type === "email.complained" && s.status !== "complained") {
+      patch.status = "complained";
+      if (stats) stats.complained++;
+      if (c && c.status !== "complained") contact.status = "complained";
+    }
+    if (Object.keys(patch).length) await ctx.db.patch(s._id, patch);
+    if (c && Object.keys(contact).length) await ctx.db.patch(c._id, contact);
+    if (b && stats) await ctx.db.patch(b._id, { stats });
+    return true;
+  },
+});
+
+// ---------- reports ----------
+
+export const report = query({
+  args: { sessionToken: v.string(), id: v.id("broadcasts"), filter: v.optional(v.union(v.literal("all"), v.literal("opened"), v.literal("clicked"), v.literal("bounced"), v.literal("complained"), v.literal("failed"))) },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const b = await ctx.db.get(a.id);
+    if (!b || b.userId !== userId) return null;
+    let sends = await ctx.db.query("broadcastSends").withIndex("by_broadcast", (i) => i.eq("broadcastId", b._id)).take(5000);
+    const f = a.filter ?? "all";
+    if (f === "opened") sends = sends.filter((s) => s.openedAt);
+    else if (f === "clicked") sends = sends.filter((s) => s.clickedAt);
+    else if (f !== "all") sends = sends.filter((s) => s.status === f);
+    const thread = b.threadId ? await ctx.db.get(b.threadId) : null;
+    return {
+      broadcast: { ...view(b), list: b.listId ? ((await ctx.db.get(b.listId))?.name ?? null) : null },
+      replies: thread ? thread.messageCount - 1 : 0,
+      rows: sends.slice(0, 500).map((s) => ({ id: s._id, contactId: s.contactId, email: s.email, status: s.status, openedAt: s.openedAt ?? null, clickedAt: s.clickedAt ?? null, error: s.error ?? null, at: s.at })),
+      total: sends.length,
+    };
+  },
+});
