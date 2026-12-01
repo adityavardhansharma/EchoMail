@@ -8,6 +8,12 @@ import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 
+// Hyprland / Sway / minimal Linux desktops aren't recognized by Chromium's OSCrypt,
+// so tell Electron to use the Freedesktop Secret Service (gnome-keyring / libsecret).
+if (process.platform === "linux" && !app.commandLine.hasSwitch("password-store") && !process.env.XDG_CURRENT_DESKTOP?.toLowerCase().includes("kde")) {
+  app.commandLine.appendSwitch("password-store", "gnome-libsecret");
+}
+
 registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
