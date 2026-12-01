@@ -2,6 +2,7 @@
   "name": "echomail",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@12.25.1",
   "author": "EchoMail",
   "description": "EchoMail: a fast, keyboard-first desktop mail client on Resend, Convex and R2.",
   "main": "./out/main/index.js",
