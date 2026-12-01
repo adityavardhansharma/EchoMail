@@ -757,33 +757,6 @@ function Window() {
       </div>
     );
 
-  const mode = focus
-    ? "Focus"
-    : composeId
-      ? "Write"
-      : route.view === "search"
-        ? "Search"
-        : route.view === "domains" || route.view === "aliases"
-          ? route.view === "aliases"
-            ? "Aliases"
-            : "Domains"
-          : route.view === "settings"
-            ? "Settings"
-            : route.view === "drafts"
-              ? "Drafts"
-              : route.view === "sender"
-                ? (sender?.name ?? "Sender")
-                : route.view === "shared"
-                  ? "Team"
-                  : route.view === "lists"
-                    ? "Lists"
-                    : route.view === "broadcasts"
-                      ? "Broadcasts"
-                      : route.view === "thread"
-                        ? "Thread"
-                : viewMode !== "classic"
-                  ? `${VIEW_LABEL[viewMode]}${specs.length > 1 ? ` · ${spec.label}` : ""}`
-                  : BOX_LABEL[box];
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
@@ -991,7 +964,6 @@ function Window() {
         </main>
       </div>
       <footer className="echo" role="status" aria-live="polite">
-        <span className="echo-mode">{mode}</span>
         {echo ? (
           <span className="echo-say" key={echo.at}>
             {echo.text}
@@ -1021,10 +993,6 @@ function Window() {
             {label}
           </span>
         ))}
-        <span className="echo-hint" title={me ? `Signed in as ${me.username}` : undefined}>
-          <span className="h-1.5 w-1.5 rounded-full bg-ink shadow-[0_0_0_3px_var(--line)]" />
-          LIVE
-        </span>
       </footer>
       {overlay === "palette" && <Palette commands={commands} onClose={() => setOverlay(null)} />}
       {overlay === "keys" && <KeyMap onClose={() => setOverlay(null)} />}
