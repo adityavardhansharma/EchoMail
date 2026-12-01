@@ -150,6 +150,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pane.stage > .rings { position: absolute; inset: 0; pointer-events: none; }
 .pane.stage > :not(.rings) { position: relative; }
 .pane.stage.quiet > .rings { opacity: .6; }
+.pane.stage.idle { background: color-mix(in srgb, var(--window) 25%, transparent); }
 .stage-glyph { color: var(--ink-soft); flex: none; }
 .pane.list { flex: none; width: 404px; border-right: 1px solid var(--line); }
 .pane.detail { flex: none; width: 360px; border-left: 1px solid var(--line); }

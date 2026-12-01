@@ -75,3 +75,24 @@ export function EmptyStage({
     </div>
   );
 }
+
+/** The reading pane before anything is open: how much is waiting, and how to start. */
+export function NothingOpen({ count, noun = "thread", text }: { count?: number; noun?: string; text?: string }) {
+  return (
+    <div className="pane stage idle">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span className="mark" style={{ width: 28, height: 28, borderWidth: 2, background: "radial-gradient(circle, var(--ink-faint) 0 4px, transparent 4.5px)", borderColor: "var(--ink-faint)" }} />
+        <span className="text-[13px] text-ink-soft">{text ?? (count ? `${count} ${noun}${count === 1 ? "" : "s"} here` : "Nothing here")}</span>
+        <span className="flex gap-4 text-[12px] text-ink-faint">
+          <span className="inline-flex items-center gap-1.5">
+            <Kbd keys={["J"]} />
+            <Kbd keys={["K"]} /> read
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Kbd keys={["/"]} /> search
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}

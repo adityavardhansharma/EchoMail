@@ -9,7 +9,7 @@ import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
 import { AccountMenu } from "../mail/AccountMenu";
-import { EmptyStage, type StageShape } from "../mail/Empty";
+import { EmptyStage, NothingOpen, type StageShape } from "../mail/Empty";
 import { ThreadList } from "../mail/ThreadList";
 import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/ThreadView";
 import { Compose } from "../mail/Compose";
@@ -560,7 +560,7 @@ function Window() {
       }}
     />
   ) : (
-    (threadView ?? <div className="pane empty d3">{route.view === "search" ? "Pick a result to read it." : "Nothing selected."}</div>)
+    (threadView ?? <NothingOpen count={rows.length} noun={route.view === "search" ? "result" : "thread"} />)
   );
 
   // Only "no addresses" once the list has loaded; while it loads the inbox stays blank rather than asking for setup.
@@ -711,7 +711,7 @@ function Window() {
             {drafts?.length === 0 && <div className="p-6 d3">No drafts. Press C to write one.</div>}
           </div>
         </div>
-        {composeId ? rightPane : <div className="pane empty d3">Pick a draft to keep writing.</div>}
+        {composeId ? rightPane : <NothingOpen text="Pick a draft to keep writing" />}
       </div>
     );
   else if (isFeed && !composeId)
