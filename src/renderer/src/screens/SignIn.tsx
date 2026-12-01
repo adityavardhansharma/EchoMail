@@ -4,6 +4,7 @@ import { api } from "../../../../convex/_generated/api";
 import { useSession } from "../lib/session";
 import { Button, ErrorNote, Field } from "../ui/kit";
 import { AuthFrame } from "./AuthFrame";
+import { SecondFactor } from "./SecondFactor";
 
 export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
   const signIn = useAction(api.account.signIn);
@@ -12,6 +13,7 @@ export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -20,8 +22,16 @@ export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
     const r = await signIn({ username, password, device: window.echo.device });
     setBusy(false);
     if (r.ok) await begin(r.sessionToken);
+    else if ("needsCode" in r) setTicket(r.ticket);
     else setError(r.error);
   }
+
+  if (ticket)
+    return (
+      <AuthFrame mode="Sign in" say="Codes change every 30 seconds." hints={[[["↵"], "continue"]]}>
+        <SecondFactor ticket={ticket} onCancel={() => (setTicket(null), setPassword(""))} />
+      </AuthFrame>
+    );
 
   return (
     <AuthFrame mode="Sign in" say="This computer keeps you signed in, stored in the system keychain." hints={[[["↵"], "sign in"]]}>
