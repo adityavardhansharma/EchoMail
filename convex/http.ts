@@ -140,7 +140,9 @@ http.route({
     if (String(data.website ?? "").trim()) return reply(true, 200, "Thanks for subscribing.");
     const fields: Record<string, string> = {};
     for (const [k, val] of Object.entries(data)) if (!["email", "name", "website"].includes(k) && typeof val === "string") fields[k.slice(0, 40)] = val.slice(0, 500);
-    const visitor = await sha256Hex(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("cf-connecting-ip") || "unknown");
+    const xff = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const ip = req.headers.get("cf-connecting-ip") ?? xff[xff.length - 1] ?? "unknown";
+    const visitor = await sha256Hex(ip);
     const r = await ctx.runMutation(internal.lists.submit, { publicId, email: String(data.email ?? ""), name: data.name ? String(data.name).slice(0, 120) : undefined, fields, visitor: visitor.slice(0, 24) });
     if (!r.ok) return reply(false, r.status, r.error);
     return reply(true, 200, r.confirm ? "Check your inbox and confirm your subscription." : "You're subscribed.", r.successUrl);

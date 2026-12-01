@@ -5,6 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";
+import { sha256Hex } from "./lib/crypto";
 import { fieldKey, splitTags, type Segment, matchesSegment } from "./lib/lists";
 import { parseAddress } from "./lib/mail";
 
@@ -295,6 +296,20 @@ export const formByPublicId = internalQuery({
 });
 
 const SIGNUPS_PER_HOUR = 20;
+const FORM_SIGNUPS_PER_HOUR = 300;
+const CONFIRMS_PER_EMAIL_DAY = 3;
+const CONFIRMS_PER_OWNER_DAY = 500;
+const DAY_MS = 24 * 60 * 60_000;
+
+async function hitLimit(ctx: MutationCtx, key: string, limit: number, windowMs: number): Promise<boolean> {
+  const now = Date.now();
+  const at = await ctx.db.query("attempts").withIndex("by_key", (i) => i.eq("key", key)).unique();
+  const fresh = at && now - at.lastAt < windowMs;
+  if (fresh && at.failures >= limit) return false;
+  if (at) await ctx.db.patch(at._id, { failures: fresh ? at.failures + 1 : 1, lastAt: now });
+  else await ctx.db.insert("attempts", { key, failures: 1, lastAt: now, lockedUntil: 0 });
+  return true;
+}
 
 /**
  * A signup from the hosted form or the embedded snippet. Rate limited per form and visitor.
@@ -306,12 +321,12 @@ export const submit = internalMutation({
     const f = await ctx.db.query("signupForms").withIndex("by_public", (i) => i.eq("publicId", a.publicId)).unique();
     if (!f) return { ok: false, error: "This signup form no longer exists.", status: 404 };
     const now = Date.now();
-    const key = `form:${f.publicId}:${a.visitor}`;
-    const at = await ctx.db.query("attempts").withIndex("by_key", (i) => i.eq("key", key)).unique();
-    const fresh = at && now - at.lastAt < 3_600_000;
-    if (fresh && at.failures >= SIGNUPS_PER_HOUR) return { ok: false, error: "Too many signups from here. Try again later.", status: 429 };
-    if (at) await ctx.db.patch(at._id, { failures: fresh ? at.failures + 1 : 1, lastAt: now });
-    else await ctx.db.insert("attempts", { key, failures: 1, lastAt: now, lockedUntil: 0 });
+    if (!(await hitLimit(ctx, `form:${f.publicId}:${a.visitor}`, SIGNUPS_PER_HOUR, 3_600_000))) {
+      return { ok: false, error: "Too many signups from here. Try again later.", status: 429 };
+    }
+    if (!(await hitLimit(ctx, `form:${f.publicId}:all`, FORM_SIGNUPS_PER_HOUR, 3_600_000))) {
+      return { ok: false, error: "This signup form is busy. Try again later.", status: 429 };
+    }
     const parsed = parseAddress(a.email);
     if (!parsed || a.email.length > 254) return { ok: false, error: "That doesn't look like an email address.", status: 400 };
     const r = await upsertContact(ctx, f.userId, f.listId, { email: parsed.address, name: a.name, fields: a.fields, tags: f.tags }, "form", f.doubleOptIn ? "pending" : "subscribed");
@@ -322,8 +337,13 @@ export const submit = internalMutation({
     if (needsConfirm) {
       const c = await ctx.db.get(r.id);
       if (c && (!c.confirmSentAt || now - c.confirmSentAt > 10 * 60_000)) {
-        await ctx.db.patch(c._id, { confirmSentAt: now });
-        await ctx.scheduler.runAfter(0, internal.broadcastActions.sendConfirmation, { contactId: c._id, formId: f._id });
+        const emailHash = (await sha256Hex(parsed.address)).slice(0, 24);
+        const okEmail = await hitLimit(ctx, `confirm:${emailHash}`, CONFIRMS_PER_EMAIL_DAY, DAY_MS);
+        const okOwner = okEmail && (await hitLimit(ctx, `confirm-owner:${f.userId}`, CONFIRMS_PER_OWNER_DAY, DAY_MS));
+        if (okEmail && okOwner) {
+          await ctx.db.patch(c._id, { confirmSentAt: now });
+          await ctx.scheduler.runAfter(0, internal.broadcastActions.sendConfirmation, { contactId: c._id, formId: f._id });
+        }
       }
     }
     return { ok: true, successUrl: f.successUrl ?? null, confirm: needsConfirm };
