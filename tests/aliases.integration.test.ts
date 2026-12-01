@@ -204,14 +204,15 @@ run("Phase 3 aliases on a live deployment", () => {
     expect((await client.query(api.mail.search, { sessionToken: token, q: "Receipt 10442 in:all" })).results).toHaveLength(0); // not kept: delivers outside only
 
     const before2 = fake.sent.length;
-    expect(await receive({ from: outside, to: [reverse], subject: "Re: Receipt 10442", text: `Can I change the grind?\n\n-- \nMia (${outside})` })).toBe("relayed");
+    expect(await receive({ from: outside, to: [reverse], subject: "Re: Receipt 10442", text: `Can I change the grind?\n\n-- \nMia (${outside})`, authentication: { dmarc: "pass" } })).toBe("relayed");
     const back = sentSince(before2)[0];
     expect(back).toMatchObject({ from: shop.address, to: ["Lumen Coffee <orders@lumen.test>"], subject: "Re: Receipt 10442" });
     expect(back.text).not.toContain(outside);
     expect(back.text).toContain(shop.address);
     expect(back.headers!["In-Reply-To"]).toBe(`<p3-${n - 1}-${sfx}@x.test>`);
-    // Only the confirmed mailbox may use the reverse alias.
-    expect(await receive({ from: "stranger@else.test", to: [reverse], subject: "spoof" })).toBe("blocked");
+    // Only the confirmed mailbox with passing auth may use the reverse alias.
+    expect(await receive({ from: outside, to: [reverse], subject: "spoof dmarc fail", authentication: { dmarc: "fail" } })).toBe("blocked");
+    expect(await receive({ from: "stranger@else.test", to: [reverse], subject: "spoof", authentication: { dmarc: "pass" } })).toBe("blocked");
     expect(await aliasBy(shop.address)).toMatchObject({ forwarded: 1, replied: 1, quota: 1 + 2 + 2 });
 
     // One-click disable link in the forwarded footer turns the alias off.

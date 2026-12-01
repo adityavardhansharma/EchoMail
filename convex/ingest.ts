@@ -24,7 +24,8 @@ import { getReceivedEmail, listReceivedAttachments, listReceivedEmails, ResendEr
 import { withResend } from "./lib/resendAuth";
 import { parseInvite } from "./lib/ics";
 import { parseListId, parseUnsubscribe, spamScore, SPAM_THRESHOLD } from "./lib/inboundSignals";
-import { randomUUID } from "node:crypto";
+import { reverseLocal } from "./lib/aliases";
+import { randomInt, randomUUID } from "node:crypto";
 import { base64FromBytes, bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
 
 /** HTML bodies above this go to blob storage (Convex documents max out at 1 MB). */
@@ -170,7 +171,21 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
 
   // A verified outside mailbox replied to a reverse alias: send it on from the alias. Their address never shows.
   if (route.type === "reverse") {
-    if (!route.destinations.includes(n.from.address)) return finish("blocked");
+    const a = email.authentication ?? {};
+    const authed = a.dmarc === "pass" || (a.dkim === "pass" && a.spf === "pass");
+    if (!route.destinations.includes(n.from.address) || !authed) {
+      await ctx.runMutation(internal.aliases.recordCount, { aliasId: route.aliasId, field: "blocked" });
+      return finish("blocked");
+    }
+    const rl = await ctx.runMutation(internal.users.consumeRateLimit, {
+      key: `reverse:${route.aliasId}`,
+      limit: 200,
+      windowMs: 24 * 60 * 60_000,
+    });
+    if (!rl.ok) {
+      await ctx.runMutation(internal.aliases.recordCount, { aliasId: route.aliasId, field: "blocked" });
+      return finish("blocked");
+    }
     const scrub = (s: string) => route.destinations.reduce((acc, d) => acc.split(d).join(route.aliasAddress), s);
     const { attachments } = outgoingFiles(files);
     await relay(
@@ -194,7 +209,14 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   // Forward alias mail to verified outside mailboxes, from a reverse alias on the user's own domain (DKIM-signed, never spoofed).
   let forwarded = 0;
   if (route.type === "alias" && route.forwardTo.length && spam.score < SPAM_THRESHOLD) {
-    const { address: reverse, disableToken } = await ctx.runMutation(internal.aliases.reverseFor, { aliasId: route.aliasId, contact: n.from.address, contactName: n.from.name, messageId: n.messageId });
+    const candidates = Array.from({ length: 5 }, () => reverseLocal(() => randomInt(0, 2 ** 31) / 2 ** 31));
+    const { address: reverse, disableToken } = await ctx.runMutation(internal.aliases.reverseFor, {
+      aliasId: route.aliasId,
+      contact: n.from.address,
+      contactName: n.from.name,
+      messageId: n.messageId,
+      candidates,
+    });
     const { attachments, skipped } = outgoingFiles(files);
     const note = skipped ? `\n\n[EchoMail: ${skipped} attachment(s) were too large to forward.]` : "";
     const site = (process.env.CONVEX_SITE_URL ?? "").replace(/\/$/, "");

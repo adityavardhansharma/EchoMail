@@ -8,7 +8,7 @@ import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { randomToken } from "./lib/crypto";
 import { addressesUnlocked, canReceive, canSend } from "./lib/domainState";
-import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, reverseLocal, REVERSE_PREFIX } from "./lib/aliases";
+import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, REVERSE_PREFIX } from "./lib/aliases";
 import { domainOf, parseAddress } from "./lib/mail";
 import { setListEntry } from "./people";
 
@@ -438,7 +438,13 @@ export const recordCount = internalMutation({
 
 /** The reverse alias for (alias, outside sender), made on first use, plus the alias's one-click disable token. */
 export const reverseFor = internalMutation({
-  args: { aliasId: v.id("aliases"), contact: v.string(), contactName: v.optional(v.string()), messageId: v.optional(v.string()) },
+  args: {
+    aliasId: v.id("aliases"),
+    contact: v.string(),
+    contactName: v.optional(v.string()),
+    messageId: v.optional(v.string()),
+    candidates: v.array(v.string()),
+  },
   handler: async (ctx, a) => {
     const al = await ctx.db.get(a.aliasId);
     if (!al) throw new Error("No alias.");
@@ -454,10 +460,9 @@ export const reverseFor = internalMutation({
       return { address: existing.address, disableToken };
     }
     const domain = al.address.split("@")[1];
-    let x = (Date.now() ^ contact.length * 2246822519) >>> 0;
-    const rand = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-    for (let i = 0; i < 20; i++) {
-      const address = `${reverseLocal(rand)}@${domain}`;
+    for (const local of a.candidates) {
+      if (!local.startsWith(REVERSE_PREFIX)) continue;
+      const address = `${local}@${domain}`;
       if (await addressTaken(ctx, address)) continue;
       await ctx.db.insert("reverseAliases", { userId: al.userId, aliasId: al._id, address, contact, contactName: a.contactName, lastMessageId: a.messageId, createdAt: Date.now() });
       return { address, disableToken };
