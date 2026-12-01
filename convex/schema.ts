@@ -222,6 +222,9 @@ export default defineSchema({
     hiddenFromInbox: v.optional(v.boolean()), // a sender inbox took it out of the main inbox
     lastFromAddress: v.optional(v.string()),
     aliasId: v.optional(v.id("aliases")), // Phase 3: the alias it arrived on
+    // Phase 4: shared inboxes
+    assigneeId: v.optional(v.id("users")),
+    teamStatus: v.optional(v.union(v.literal("open"), v.literal("pending"), v.literal("done"))), // unset = open
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -232,7 +235,8 @@ export default defineSchema({
     .index("by_starred", ["userId", "starred", "lastMessageAt"])
     .index("by_sent", ["userId", "lastSentAt"])
     .index("by_subject", ["userId", "subjectKey", "lastMessageAt"])
-    .index("by_trashed", ["trashedAt"]),
+    .index("by_trashed", ["trashedAt"])
+    .index("by_address_team", ["addressId", "teamStatus", "lastMessageAt"]),
 
   messages: defineTable({
     userId: v.id("users"),
@@ -271,6 +275,7 @@ export default defineSchema({
     folder,
     unread: v.boolean(),
     starred: v.boolean(),
+    sentBy: v.optional(v.id("users")), // Phase 4: a shared-inbox member who wrote it
     importId: v.optional(v.id("imports")), // Phase 4: came from an .mbox / .eml import
   })
     .index("by_resend", ["resendId"])
@@ -496,5 +501,39 @@ export default defineSchema({
     .index("by_user", ["userId", "startedAt"])
     .index("by_fingerprint", ["userId", "fingerprint"]),
 
+  /** Someone invited to an address. The owner keeps the mail and the Resend connection. */
+  inboxMembers: defineTable({
+    addressId: v.id("addresses"),
+    ownerId: v.id("users"),
+    userId: v.id("users"),
+    role: v.union(v.literal("member"), v.literal("viewer")),
+    status: v.union(v.literal("invited"), v.literal("active")),
+    invitedAt: v.number(),
+    joinedAt: v.optional(v.number()),
+  })
+    .index("by_address", ["addressId", "userId"])
+    .index("by_user", ["userId"])
+    .index("by_owner", ["ownerId"]),
+
+  /** Notes only the team sees, under a shared thread. */
+  threadNotes: defineTable({
+    threadId: v.id("threads"),
+    ownerId: v.id("users"),
+    authorId: v.id("users"),
+    body: v.string(),
+    at: v.number(),
+  })
+    .index("by_thread", ["threadId", "at"])
+    .index("by_owner", ["ownerId"]),
+
+  /** Who is looking at or answering a shared thread right now (heartbeat every ~10 s). */
+  presence: defineTable({
+    threadId: v.id("threads"),
+    userId: v.id("users"),
+    state: v.union(v.literal("viewing"), v.literal("replying")),
+    at: v.number(),
+  })
+    .index("by_thread", ["threadId", "at"])
+    .index("by_user", ["userId", "threadId"]),
 
 });
