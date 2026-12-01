@@ -83,11 +83,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* sidebar */
 .side { width: 212px; flex: none; padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 1px; }
 .side-label { margin: 12px 8px 4px; font-size: 11.5px; font-weight: 500; color: var(--ink-faint); }
-.si { position: relative; display: flex; align-items: center; height: 27px; padding: 0 8px 0 12px; border: 1px solid transparent; border-radius: 8px; color: var(--ink-soft); background: none; text-align: left; width: 100%; font-size: 12.5px; }
+.si { position: relative; display: flex; align-items: center; height: 28px; padding: 0 8px 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--ink-soft); background: none; text-align: left; width: 100%; font-size: 12.5px; }
 .si:hover { background: var(--lift); color: var(--ink); }
 .si .n { margin-left: auto; }
 .si.on { color: var(--ink); font-weight: 550; background: linear-gradient(var(--key), var(--raised)); border-color: var(--line); box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px var(--shade); }
-.si.on::before { content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--ink); }
 .av { width: 24px; height: 24px; flex: none; border-radius: 8px; background: var(--lift); display: inline-grid; place-items: center; font: 500 9.5px/1 var(--font-mono); color: var(--ink-soft); text-transform: uppercase; }
 
 /* the echo line */
@@ -112,7 +111,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .lesson-step { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 9px; color: var(--ink-soft); font-size: 12.5px; position: relative; }
 .lesson-step .num { width: 16px; font: 450 11px var(--font-mono); color: var(--ink-faint); text-align: right; flex: none; }
 .lesson-step.on { color: var(--ink); font-weight: 550; background: linear-gradient(var(--key), var(--raised)); border-color: var(--line); box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px var(--shade); }
-.lesson-step.on::before { content: ""; position: absolute; left: 3px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--ink); }
 .lesson-step.done { color: var(--ink-faint); }
 .lesson-step.done .k { opacity: .6; }
 .progress { display: flex; gap: 4px; }
