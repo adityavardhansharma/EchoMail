@@ -25,6 +25,7 @@ import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 import { ListsScreen } from "../mail/Lists";
 import { BroadcastsScreen } from "../mail/Broadcasts";
+import { ContactsScreen } from "../mail/Contacts";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -37,6 +38,7 @@ type Route =
   | { view: "shared"; addressId: Id<"addresses"> }
   | { view: "lists" }
   | { view: "broadcasts" }
+  | { view: "contacts" }
   | { view: "thread"; id: Id<"threads"> };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
@@ -393,6 +395,7 @@ function Window() {
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
     { group: "Go to", label: "Broadcasts", keys: ["G", "B"], run: () => go({ view: "broadcasts" }) },
     { group: "Go to", label: "Lists", run: () => go({ view: "lists" }) },
+    { group: "Go to", label: "Contacts", keys: ["G", "P"], run: () => go({ view: "contacts" }) },
     ...(team?.inboxes ?? []).map((t) => ({ group: "Team", label: t.address, run: () => go({ view: "shared", addressId: t.addressId }) })),
     { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
@@ -440,6 +443,7 @@ function Window() {
       "g #": () => go({ view: "mail", box: "trash" }),
       "g d": () => go({ view: "drafts" }),
       "g b": () => go({ view: "broadcasts" }),
+      "g p": () => go({ view: "contacts" }),
       z: () => echo?.undo?.(),
       ...(listView
         ? {
@@ -579,8 +583,9 @@ function Window() {
   };
 
   let body: React.ReactNode;
-  if (composeId && (route.view === "shared" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
+  if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
+  else if (route.view === "contacts") body = <ContactsScreen />;
   else if (route.view === "lists" || route.view === "broadcasts")
     body = (
       <div className="pane">
@@ -951,6 +956,9 @@ function Window() {
               </button>
             )}
             <div className="side-gap" />
+            <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => go({ view: "contacts" })}>
+              Contacts
+            </button>
             <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
             </button>

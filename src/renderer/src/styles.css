@@ -154,6 +154,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stage-glyph { color: var(--ink-soft); flex: none; }
 .pane.list { flex: none; width: 404px; border-right: 1px solid var(--line); }
 .pane.detail { flex: none; width: 360px; border-left: 1px solid var(--line); }
+/* contacts */
+.r.contact { padding-left: 46px; }
+.r.contact .av { position: absolute; left: 12px; top: 15px; }
+.contact-search { display: flex; align-items: center; gap: 8px; height: 38px; margin: 8px 10px 4px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--well); }
+.contact-search:focus-within { border-color: var(--edge); }
+.contact-search input { all: unset; flex: 1; min-width: 0; font-size: 13px; color: var(--ink); user-select: text; }
+.contact-search input::placeholder { color: var(--ink-faint); }
 .pane.domains-list { flex: none; width: 300px; border-right: 1px solid var(--line); }
 .pane.settings-nav { flex: none; width: 220px; border-right: 1px solid var(--line); }
 .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 46px; flex: none; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--line); }

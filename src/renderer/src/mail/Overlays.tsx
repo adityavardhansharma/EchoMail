@@ -89,7 +89,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
 }
 
 const MAP: [string, string[][]][] = [
-  ["Move", [["J", "next thread"], ["K", "previous thread"], ["1…4", "switch tab or split"], ["Tab", "next stream or split"], ["Shift F", "focus mode"], ["G I", "inbox"], ["G L", "reply later"], ["G X", "set aside"], ["G Z", "snoozed"], ["G R", "Screener"], ["G S", "pinned"], ["G T", "sent"], ["G D", "drafts"], ["G A", "done"], ["G !", "spam"], ["G #", "trash"]]],
+  ["Move", [["J", "next thread"], ["K", "previous thread"], ["1…4", "switch tab or split"], ["Tab", "next stream or split"], ["Shift F", "focus mode"], ["G I", "inbox"], ["G L", "reply later"], ["G X", "set aside"], ["G Z", "snoozed"], ["G R", "Screener"], ["G S", "pinned"], ["G T", "sent"], ["G D", "drafts"], ["G A", "done"], ["G !", "spam"], ["G #", "trash"], ["G P", "contacts"]]],
   ["Triage", [["E", "done"], ["L", "reply later"], ["A", "set aside"], ["H", "snooze"], ["P", "pin"], ["#", "trash"], ["!", "spam"], ["U", "mark unread"], ["M", "move to category"], ["T", "label"], ["B", "inbox from sender"], ["Z", "undo"], ["I", "load images"], ["Shift E", "clear section"], ["[ ]", "fold sections"]]],
   ["Screener", [["Y", "approve"], ["N", "block"], ["F", "into Feed"], ["R", "into Records"]]],
   ["Write", [["C", "compose"], ["R", "reply"], ["Shift R", "reply all"], ["F", "forward"], ["Ctrl ↵", "send"], ["Ctrl ⇧ ↵", "send later"], ["Ctrl ;", "template"], ["Ctrl U", "attach"], ["Esc", "keep as draft"]]],
