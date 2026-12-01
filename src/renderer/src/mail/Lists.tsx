@@ -9,6 +9,7 @@ import { ago, plural, shortTime } from "../lib/format";
 import { useKeys } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote, Field } from "../ui/kit";
+import { EmptyStage, NothingOpen } from "./Empty";
 
 type Status = "subscribed" | "pending" | "unsubscribed" | "bounced" | "complained";
 type Contacts = NonNullable<FunctionReturnType<typeof api.lists.contacts>>;
@@ -396,11 +397,6 @@ export function ListsScreen() {
               </span>
             </button>
           ))}
-          {!lists.length && !creating && (
-            <div className="p-5 text-[12.5px] text-ink-soft">
-              No lists yet. A list holds the people a broadcast goes to: add them by hand, import a CSV, or collect them with a signup form.
-            </div>
-          )}
         </div>
       </div>
       {list ? (
@@ -491,7 +487,22 @@ export function ListsScreen() {
           )}
         </div>
       ) : (
-        <div className="pane empty d3">{creating ? "" : "Create a list to start."}</div>
+        creating ? (
+          <div className="pane" />
+        ) : lists.length ? (
+          <NothingOpen text="Pick a list" />
+        ) : (
+          <EmptyStage
+            shape="circle"
+            title="No lists yet"
+            text="A list holds the people a broadcast goes to. Add them by hand, import a CSV, or collect them with a signup form."
+            action={
+              <Button variant="primary" onClick={() => setCreating(true)}>
+                New list
+              </Button>
+            }
+          />
+        )
       )}
       {list && tab === "contacts" && (
         <div className="pane detail">{cur ? <ContactDetail key={cur.id} c={cur} onGone={() => setCursor(0)} /> : <div className="empty d3">Pick a contact.</div>}</div>

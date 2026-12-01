@@ -8,7 +8,8 @@ import { broadcastProblem, renderBroadcast, toBlock, type StoredBlock } from "..
 import { longTime, plural, shortTime } from "../lib/format";
 import { useKeys } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
-import { Button, ErrorNote, Kbd } from "../ui/kit";
+import { Button, ErrorNote } from "../ui/kit";
+import { EmptyStage, NothingOpen } from "./Empty";
 import { WhenPicker } from "./Pickers";
 
 type B = NonNullable<FunctionReturnType<typeof api.broadcasts.get>>;
@@ -587,16 +588,20 @@ export function BroadcastsScreen({ onOpenThread }: { onOpenThread: (threadId: Id
           {rows.map(item)}
           {templates.length > 0 && <div className="side-label">Templates</div>}
           {templates.map(item)}
-          {!all.length && (
-            <div className="p-5 text-[12.5px] text-ink-soft">
-              A broadcast is one email to everyone on a list, each with their own name and unsubscribe link. Press <Kbd keys={["N"]} /> to write one.
-            </div>
-          )}
         </div>
       </div>
       <div className="pane">
         {!current || !full ? (
-          <div className="empty d3">{all.length ? "" : "Nothing yet."}</div>
+          all.length ? (
+            <NothingOpen text={current ? "Loading…" : "Pick a broadcast"} />
+          ) : (
+            <EmptyStage
+              shape="arrow"
+              title="No broadcasts yet"
+              text="A broadcast is one email to everyone on a list, each copy with their own name and unsubscribe link."
+              keys={[[["N"], "write one"]]}
+            />
+          )
         ) : full.status === "draft" || full.status === "failed" || full.isTemplate ? (
           <Editor key={full.id} b={full} onDuplicate={setOpenId} onDeleted={() => setOpenId(null)} />
         ) : (

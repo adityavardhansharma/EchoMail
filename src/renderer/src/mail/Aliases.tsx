@@ -8,6 +8,7 @@ import { ago, plural, shortTime } from "../lib/format";
 import { useKeys } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote } from "../ui/kit";
+import { NothingOpen, StageGlyph } from "./Empty";
 
 type AliasList = NonNullable<FunctionReturnType<typeof api.aliases.list>>;
 type Alias = AliasList["aliases"][number];
@@ -426,9 +427,11 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
             </tbody>
           </table>
           {!aliases.length && data.domain && (
-            <div className="empty d3">
-              <div className="flex flex-col items-center gap-3">
-                <span>{q ? "No alias matches." : "No aliases yet. Make one per service, and turn it off the day it starts getting spam."}</span>
+            <div className="empty">
+              <div className="flex max-w-[380px] flex-col items-center gap-3">
+                {!q && <StageGlyph shape="ring" />}
+                {!q && <h2 className="m-0 mt-2 text-[22px] leading-[28px] font-semibold tracking-[-0.03em]">No aliases yet</h2>}
+                <span className="text-[13px] leading-[20px] text-ink-soft">{q ? "No alias matches." : "Make one per service, and turn it off the day it starts getting spam."}</span>
                 {!q && (
                   <Button onClick={onNew} keys={["Ctrl", "Shift", "A"]}>
                     New alias
@@ -440,7 +443,7 @@ export function AliasesScreen({ onNew, onSearch }: { onNew: () => void; onSearch
         </div>
       </div>
       <div className="pane detail" data-delivery>
-        {cur ? <AliasDetail key={cur.id} a={cur} onDelete={() => setCursor(0)} onViewMail={() => onSearch(`alias:${cur.address} in:all`)} /> : <div className="empty d3">Pick an alias.</div>}
+        {cur ? <AliasDetail key={cur.id} a={cur} onDelete={() => setCursor(0)} onViewMail={() => onSearch(`alias:${cur.address} in:all`)} /> : <NothingOpen text={aliases.length ? "Pick an alias" : "Aliases you make show up here"} />}
       </div>
     </div>
   );
