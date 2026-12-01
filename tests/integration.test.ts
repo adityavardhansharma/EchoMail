@@ -73,7 +73,7 @@ run("accounts, sessions and webhooks on a live deployment", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const me = await client.query(api.sessions.me, { sessionToken: r.sessionToken });
-    expect(me).toEqual({ username: alice, resend: { kind: "apiKey", status: "ok", connectedAt: expect.any(Number) }, recoveryCodesLeft: 2 });
+    expect(me).toEqual({ username: alice, resend: { kind: "apiKey", status: "ok", connectedAt: expect.any(Number) }, recoveryCodesLeft: 2, twoFactor: false, userId: expect.any(String) });
 
     await client.mutation(api.sessions.signOut, { sessionToken: r.sessionToken });
     expect(await client.query(api.sessions.me, { sessionToken: r.sessionToken })).toBeNull();
