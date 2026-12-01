@@ -429,8 +429,9 @@ function Window() {
       "mod+,": () => go({ view: "settings" }),
       "mod+shift+a": () => setOverlay("alias"),
       "?": () => setOverlay("keys"),
-      c: () => void compose("new"),
-      "/": () => go({ view: "search" }),
+      // On Contacts, C writes to the open contact and / finds a contact; the page handles both.
+      c: () => route.view !== "contacts" && void compose("new"),
+      "/": () => route.view !== "contacts" && go({ view: "search" }),
       "g i": () => go({ view: "mail", box: "inbox" }),
       "g l": () => go({ view: "mail", box: "later" }),
       "g x": () => go({ view: "mail", box: "aside" }),
@@ -864,6 +865,8 @@ function Window() {
           ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
           : route.view === "shared"
             ? SHARED_HINTS
+            : route.view === "contacts"
+              ? [[["J", "K"], "move"], [["N"], "rename"], [["C"], "write"], [["/"], "find"]]
             : route.view === "lists"
               ? [[["J", "K"], "move"], [["N"], "add contacts"], [["Ctrl", "K"], "commands"]]
               : route.view === "broadcasts"

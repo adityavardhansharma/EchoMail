@@ -1,9 +1,10 @@
 // Everyone you've written with: who they are, how often you talk, and what they last sent.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { initials, longTime, plural, shortTime } from "../lib/format";
 import { Button } from "../ui/kit";
+import { EmptyStage, NothingOpen } from "./Empty";
 import { useKeys } from "../lib/keys";
 import { useMail } from "../lib/mail";
 
@@ -211,7 +212,32 @@ export function ContactsScreen({ actions }: { actions: ContactActions }) {
   const data = useQuery(api.people.contacts, { sessionToken: token, q: debounced || undefined, sort });
   const rows = data?.rows ?? [];
   const cur = rows.find((r) => r.address === current) ?? rows[0];
-  useKeys({ n: () => cur && setRenameKey((k) => k + 1), c: () => cur && actions.onWrite(cur.address) });
+  const search = useRef<HTMLInputElement>(null);
+  const step = (d: number) => {
+    if (!rows.length) return;
+    const i = Math.max(0, rows.findIndex((r) => r.address === cur?.address));
+    const next = rows[Math.min(rows.length - 1, Math.max(0, i + d))];
+    setCurrent(next.address);
+    document.getElementById(`c-${next.address}`)?.scrollIntoView({ block: "nearest" });
+  };
+  useKeys({
+    j: () => step(1),
+    k: () => step(-1),
+    ArrowDown: () => step(1),
+    ArrowUp: () => step(-1),
+    "/": () => search.current?.focus(),
+    n: () => cur && setRenameKey((k) => k + 1),
+    c: () => cur && actions.onWrite(cur.address),
+  });
+  if (data && data.total === 0)
+    return (
+      <EmptyStage
+        shape="circle"
+        title="No contacts yet"
+        text="Everyone you write to or hear from shows up here, with the name their mail is sent with. You can rename anyone."
+        keys={[[["C"], "compose"]]}
+      />
+    );
 
   return (
     <div className="panes">
@@ -236,15 +262,16 @@ export function ContactsScreen({ actions }: { actions: ContactActions }) {
         </div>
         <div className="contact-search">
           <span className="mono d3">/</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find by name or address" aria-label="Find a contact" spellCheck={false} />
+          <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" || e.key === "Enter") && (e.preventDefault(), e.currentTarget.blur())} placeholder="Find by name or address" aria-label="Find a contact" spellCheck={false} />
         </div>
         <div className="scroll pb-3" role="listbox" aria-label="Contacts">
+          {data && !rows.length && <div className="p-6 d3">Nobody matches “{debounced}”.</div>}
           {rows.map((c) => (
             <ContactListRow key={c.address} c={c} on={c.address === cur?.address} onClick={() => setCurrent(c.address)} />
           ))}
         </div>
       </div>
-      {cur ? <ContactDetail key={cur.address} address={cur.address} renameKey={renameKey} actions={actions} /> : <div className="pane" />}
+      {cur ? <ContactDetail key={cur.address} address={cur.address} renameKey={renameKey} actions={actions} /> : <NothingOpen text={data ? "Nobody to show" : ""} />}
     </div>
   );
 }
