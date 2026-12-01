@@ -1,7 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { decryptJson, sha256Hex, verifySvix } from "./lib/crypto";
+import { decryptJson, sha256Hex, verifyLink, verifySvix } from "./lib/crypto";
 import { toDomainArg } from "./lib/domainState";
 
 const http = httpRouter();
@@ -48,6 +48,11 @@ http.route({
       await ctx.scheduler.runAfter(0, internal.ingest.received, { connectionId: conn._id, emailId: data.email_id, svixId });
     } else if (type === "domain.updated" && typeof data.id === "string" && typeof data.name === "string") {
       await ctx.runMutation(internal.domains.applyWebhook, { userId: conn.userId, domain: toDomainArg(data as Parameters<typeof toDomainArg>[0]) });
+    } else if (/^email\.(delivered|opened|clicked|bounced|complained)$/.test(type) && typeof data.email_id === "string") {
+      // Broadcast stats. Events for ordinary mail find no broadcast and are ignored.
+      const bounce = data.bounce as { type?: string } | undefined;
+      const at = Date.parse(String((event as { created_at?: string }).created_at ?? "")) || Date.now();
+      await ctx.runMutation(internal.broadcasts.applyEvent, { resendId: data.email_id, type, at, transient: /transient|temporary|soft/i.test(bounce?.type ?? "") });
     }
     return new Response(null, { status: 200 });
   }),
@@ -85,6 +90,106 @@ http.route({
     return address
       ? htmlResponse(true, "Alias turned off", `${escHtml(address)} is now off. New mail to it will be blocked until you turn it back on in EchoMail.`)
       : htmlResponse(false, "This link doesn't work", "The alias was deleted or the link is invalid.");
+  }),
+});
+
+// ---------------- Phase 5: lists ----------------
+
+const formPage = (o: { title: string; list: string; publicId: string; note?: string }) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escHtml(o.title)}</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#f4f4f5;color:#18181b;font:15px system-ui"><form method="post" action="/forms/${encodeURIComponent(o.publicId)}" style="background:#fff;padding:28px;border-radius:14px;width:min(360px,90vw);display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 2px #0001"><div style="font-size:20px;font-weight:600">${escHtml(o.title)}</div><div style="color:#6b6b73;font-size:13px">Get emails from ${escHtml(o.list)}.</div>${o.note ? `<div style="color:#b42318;font-size:13px">${escHtml(o.note)}</div>` : ""}<input name="name" placeholder="Name" style="padding:10px;border:1px solid #d4d4d8;border-radius:8px;font:inherit"><input name="email" type="email" required placeholder="you@example.com" style="padding:10px;border:1px solid #d4d4d8;border-radius:8px;font:inherit"><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><button style="padding:10px;border:0;border-radius:8px;background:#18181b;color:#fff;font:inherit;font-weight:600;cursor:pointer">Subscribe</button></form>`;
+
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" };
+
+/** Hosted signup page for a form (the snippet can also post here from the user's own site). */
+http.route({
+  pathPrefix: "/forms/",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const publicId = new URL(req.url).pathname.split("/").pop() ?? "";
+    const f = publicId ? await ctx.runQuery(internal.lists.formByPublicId, { publicId }) : null;
+    if (!f) return htmlResponse(false, "This form is gone", "The signup form was removed.");
+    return new Response(formPage({ title: f.name, list: f.list, publicId }), {
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" },
+    });
+  }),
+});
+
+http.route({ pathPrefix: "/forms/", method: "OPTIONS", handler: httpAction(async () => new Response(null, { status: 204, headers: cors })) });
+
+/** A signup: form-encoded from a plain HTML form, or JSON from a script. Honeypot field `website` must stay empty. */
+http.route({
+  pathPrefix: "/forms/",
+  method: "POST",
+  handler: httpAction(async (ctx, req) => {
+    const publicId = new URL(req.url).pathname.split("/").pop() ?? "";
+    const isJson = (req.headers.get("content-type") ?? "").includes("application/json");
+    let data: Record<string, string> = {};
+    try {
+      const raw = await req.text();
+      if (raw.length > 20_000) throw new Error("too large");
+      data = isJson ? (JSON.parse(raw) as Record<string, string>) : Object.fromEntries(new URLSearchParams(raw));
+    } catch {
+      return new Response(JSON.stringify({ ok: false, error: "Bad request." }), { status: 400, headers: { ...cors, "Content-Type": "application/json" } });
+    }
+    const reply = (ok: boolean, status: number, message: string, successUrl?: string | null) => {
+      if (isJson) return new Response(JSON.stringify(ok ? { ok, message } : { ok, error: message }), { status, headers: { ...cors, "Content-Type": "application/json" } });
+      if (ok && successUrl) return new Response(null, { status: 303, headers: { Location: successUrl } });
+      return htmlResponse(ok, ok ? "Thanks!" : "That didn't work", message);
+    };
+    // Bots fill every field; people never see this one.
+    if (String(data.website ?? "").trim()) return reply(true, 200, "Thanks for subscribing.");
+    const fields: Record<string, string> = {};
+    for (const [k, val] of Object.entries(data)) if (!["email", "name", "website"].includes(k) && typeof val === "string") fields[k.slice(0, 40)] = val.slice(0, 500);
+    const visitor = await sha256Hex(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("cf-connecting-ip") || "unknown");
+    const r = await ctx.runMutation(internal.lists.submit, { publicId, email: String(data.email ?? ""), name: data.name ? String(data.name).slice(0, 120) : undefined, fields, visitor: visitor.slice(0, 24) });
+    if (!r.ok) return reply(false, r.status, r.error);
+    return reply(true, 200, r.confirm ? "Check your inbox and confirm your subscription." : "You're subscribed.", r.successUrl);
+  }),
+});
+
+/** Double opt-in link. */
+http.route({
+  path: "/lists/confirm",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const contactId = await verifyLink("confirm", new URL(req.url).searchParams.get("t") ?? "");
+    const r = contactId ? await ctx.runMutation(internal.lists.confirmContact, { contactId }) : null;
+    if (!r) return htmlResponse(false, "This link doesn't work", "It may be incomplete. Sign up again to get a new one.");
+    if (r.status !== "subscribed") return htmlResponse(false, "Can't subscribe this address", "Mail to it bounced or was reported, so it stays off the list.");
+    return htmlResponse(true, "You're subscribed", `${escHtml(r.email)} will get emails from ${escHtml(r.list)}. You can unsubscribe from any of them.`);
+  }),
+});
+
+const unsubscribePage = (token: string, b: string | null) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Unsubscribe</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0b0b0c;color:#ededef;font:15px system-ui"><form method="post" style="text-align:center;padding:24px"><div style="font-size:20px;font-weight:600;margin-bottom:6px">Unsubscribe?</div><div style="color:#a0a0a8;margin-bottom:16px">You won't get these emails anymore.</div><input type="hidden" name="t" value="${escHtml(token)}">${b ? `<input type="hidden" name="b" value="${escHtml(b)}">` : ""}<button style="padding:10px 18px;border:0;border-radius:8px;background:#ededef;color:#0b0b0c;font:inherit;font-weight:600;cursor:pointer">Unsubscribe</button></form>`;
+
+/** The link in every broadcast footer: a page with one button, so link scanners don't unsubscribe people. */
+http.route({
+  path: "/lists/unsubscribe",
+  method: "GET",
+  handler: httpAction(async (_ctx, req) => {
+    const u = new URL(req.url);
+    const token = u.searchParams.get("t") ?? "";
+    if (token === "test") return htmlResponse(true, "This was a test", "In the real email this link unsubscribes the reader.");
+    if (!(await verifyLink("unsubscribe", token))) return htmlResponse(false, "This link doesn't work", "It may be incomplete. Reply to the email and ask to be removed.");
+    return new Response(unsubscribePage(token, u.searchParams.get("b")), {
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" },
+    });
+  }),
+});
+
+/** The button on that page, and RFC 8058 one-click unsubscribe from mail apps (same URL, POST). */
+http.route({
+  path: "/lists/unsubscribe",
+  method: "POST",
+  handler: httpAction(async (ctx, req) => {
+    const u = new URL(req.url);
+    const form = new URLSearchParams(await req.text().catch(() => ""));
+    const token = form.get("t") ?? u.searchParams.get("t") ?? "";
+    const contactId = await verifyLink("unsubscribe", token);
+    const r = contactId ? await ctx.runMutation(internal.lists.unsubscribeContact, { contactId, broadcastId: form.get("b") ?? u.searchParams.get("b") ?? undefined }) : null;
+    if (!r) return htmlResponse(false, "This link doesn't work", "It may be incomplete. Reply to the email and ask to be removed.");
+    return htmlResponse(true, "You're unsubscribed", `${escHtml(r.email)} won't get emails from ${escHtml(r.list)} anymore.`);
   }),
 });
 
