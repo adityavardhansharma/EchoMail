@@ -174,7 +174,9 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 .mb { margin: 12px 0 0 34px; max-width: 720px; }
 .mb.text { font-size: 14px; line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .mb.text .q { color: var(--ink-faint); }
-.mb iframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.mb iframe { display: block; width: 100%; border: 0; background: transparent; }
+/* Designed mail keeps the light page it was made for, set in like a printed sheet. */
+.mb.page iframe { border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 1px 2px var(--shade); }
 .strip { display: flex; align-items: center; gap: 10px; margin: 12px 0 0 34px; min-height: 32px; padding-right: 4px; border-radius: 8px; background: var(--raised); overflow: hidden; max-width: 720px; }
 .strip i { width: 32px; align-self: stretch; border-right: 1px solid var(--line); background-image: radial-gradient(var(--edge) 1px, transparent 1.2px); background-size: 7px 7px; }
 .atts { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0 34px; }

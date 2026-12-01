@@ -2,7 +2,19 @@
 // Remote images are held unless asked for, and then go through the image proxy. Trackers are dropped and counted.
 import createDOMPurify, { type WindowLike } from "dompurify";
 
-export type Prepared = { doc: string; trackers: number; heldImages: number; mismatchedLinks: number; textLength: number; heightHint: number };
+export type Prepared = {
+  doc: string;
+  trackers: number;
+  heldImages: number;
+  mismatchedLinks: number;
+  textLength: number;
+  heightHint: number;
+  /** True when the mail sets no backgrounds of its own, so it was drawn in the app's colors instead of on white. */
+  adaptive: boolean;
+};
+
+/** The app's colors, used to draw mail that has no design of its own so it reads like the rest of the app. */
+export type Palette = { bg: string; ink: string; soft: string; faint: string; line: string; dark: boolean };
 
 export type PrepareOptions = {
   /** Load remote images (through `proxy`). */
@@ -11,6 +23,8 @@ export type PrepareOptions = {
   proxy: string;
   /** Inline images: content-id → short-lived signed URL. */
   inline: Record<string, string>;
+  /** Draw undesigned mail (no backgrounds, no fixed-width layout) in these colors. Without it, mail is drawn on white. */
+  palette?: Palette;
   /** For tests: a DOM window (jsdom). */
   window?: Window;
 };
@@ -49,6 +63,20 @@ export function linkMismatch(text: string, href: string): string | null {
   return host;
 }
 
+const PAINTS = /(^|[;{\s])background(-color|-image)?\s*:\s*(?!\s*(transparent|none|inherit|initial)\s*(!important)?\s*(;|}|$))/i;
+
+/**
+ * Mail that paints its own backgrounds or lays itself out on a fixed-width canvas was designed for a light page
+ * and keeps it. Everything else (people writing to people) is drawn in the app's colors.
+ */
+function isDesigned(body: HTMLElement): boolean {
+  if (body.querySelector("[bgcolor],[background]")) return true;
+  for (const el of Array.from(body.querySelectorAll("[style]"))) if (PAINTS.test(el.getAttribute("style") ?? "")) return true;
+  for (const st of Array.from(body.querySelectorAll("style"))) if (PAINTS.test(st.textContent ?? "")) return true;
+  for (const t of Array.from(body.querySelectorAll("table[width]"))) if (Number(t.getAttribute("width")) >= 400) return true;
+  return false;
+}
+
 const SAFE_LINK = /^(https?:|mailto:)/i;
 const REMOTE = /^https?:\/\//i;
 const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
@@ -83,6 +111,7 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
     ALLOW_DATA_ATTR: false,
   }) as unknown as HTMLElement;
 
+  const adaptive = !!opts.palette && !isDesigned(body);
   let trackers = 0;
   const counts = { held: 0 };
   let mismatchedLinks = 0;
@@ -164,12 +193,29 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   const blocks = body.querySelectorAll("p,div,tr,li,h1,h2,h3,h4,h5,h6,blockquote,pre,hr").length;
   const shown = body.querySelectorAll("img:not([data-held])").length;
   const held = body.querySelectorAll("img[data-held]").length;
-  const heightHint = Math.round(48 + Math.ceil(text.length / 80) * 22 + Math.min(blocks, 400) * 14 + shown * 220 + held * 28);
-  const docHtml = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>
-html{color-scheme:light}body{margin:16px;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111113;background:#fff;overflow-wrap:anywhere}
+  const breaks = body.querySelectorAll("br").length;
+  const headings = body.querySelectorAll("h1,h2,h3").length;
+  // Undesigned mail sits flush with the page (no margin), so its estimate can be tight; a little extra is invisible.
+  const heightHint = adaptive
+    ? Math.round(8 + (Math.ceil(text.length / 90) + breaks + Math.min(blocks, 400) * 0.6) * 23 + shown * 220 + held * 28)
+    : Math.round(140 + Math.ceil(text.length / 80) * 22 + Math.min(blocks, 400) * 16 + headings * 30 + shown * 220 + held * 28);
+  const p = opts.palette;
+  const style =
+    adaptive && p
+      ? `html{color-scheme:${p.dark ? "dark" : "light"};background:${p.bg}}body{margin:0;padding:1px 0;font:14px/23px system-ui,-apple-system,"Segoe UI",sans-serif;color:${p.ink};background:${p.bg};overflow-wrap:anywhere}
+body *{color:inherit!important;font-family:inherit!important}
+p{margin:0 0 .9em}p:last-child{margin-bottom:0}
+img{max-width:100%;height:auto;border-radius:6px}img[data-held]{display:inline-block;min-width:24px;min-height:16px;background:repeating-linear-gradient(45deg,${p.line} 0 4px,transparent 4px 8px);border-radius:4px}
+a{text-decoration:underline;text-decoration-color:${p.faint};text-underline-offset:2px}a:hover{text-decoration-color:${p.ink}}a[data-mismatch]{outline:1.5px dashed ${p.faint};outline-offset:2px;border-radius:2px}
+blockquote{margin:.6em 0 0;border-left:2px solid ${p.line};padding-left:12px}blockquote,blockquote *,.gmail_quote,.gmail_quote *{color:${p.soft}!important}div.gmail_quote{margin-top:.8em}
+hr{border:0;border-top:1px solid ${p.line}}table{max-width:100%;border-collapse:collapse}pre,code{white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace!important;font-size:12.5px}
+::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:${p.line};border-radius:8px;border:3px solid transparent;background-clip:content-box}`
+      : `html{color-scheme:light}body{margin:20px 24px;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:#111113;background:#fff;overflow-wrap:anywhere}
 img{max-width:100%;height:auto}img[data-held]{display:inline-block;min-width:24px;min-height:16px;background:repeating-linear-gradient(45deg,#ececef 0 4px,#f7f7f8 4px 8px);border-radius:4px}
 a{color:#111113}a[data-mismatch]{outline:1.5px dashed #6e6e76;outline-offset:2px;border-radius:2px}blockquote{margin:0 0 0 .8ex;border-left:2px solid #d3d3d8;padding-left:1ex;color:#55555c}
-table{max-width:100%}pre{white-space:pre-wrap}
+table{max-width:100%}pre{white-space:pre-wrap}`;
+  const docHtml = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>
+${style}
 </style></head><body>${body.innerHTML}</body></html>`;
-  return { doc: docHtml, trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint };
+  return { doc: docHtml, trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint, adaptive };
 }

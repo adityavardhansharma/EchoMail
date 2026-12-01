@@ -63,4 +63,26 @@ describe("heuristics", () => {
     expect(linkMismatch("x.io", "https://www.x.io/a")).toBeNull();
     expect(linkMismatch("x.io", "https://mail.x.io/a")).toBeNull();
   });
+
+  describe("app colors for undesigned mail", () => {
+    const palette = { bg: "#131315", ink: "#ededef", soft: "#a0a0a8", faint: "#7d7d86", line: "#33333a", dark: true };
+    it("draws person-to-person mail in the app's colors", () => {
+      const r = prepareMessageHtml(`<div style="font-family:system-ui;font-size:14px"><p>Hi,</p><p>Sent <span style="color:#222">via</span> EchoMail</p></div>`, { ...base, palette });
+      expect(r.adaptive).toBe(true);
+      expect(r.doc).toContain("background:#131315");
+      expect(r.doc).toContain("color-scheme:dark");
+      expect(r.doc).not.toContain("background:#fff");
+    });
+    it("keeps designed mail on the light page it was made for", () => {
+      for (const html of [`<table width="600"><tr><td>Sale</td></tr></table>`, `<table><tr><td bgcolor="#f4f4f4">x</td></tr></table>`, `<div style="background-color:#fff">x</div>`, `<p class="x">x</p><style>.x{background:#eee}</style>`]) {
+        const r = prepareMessageHtml(html, { ...base, palette });
+        expect(r.adaptive, html).toBe(false);
+        expect(r.doc).toContain("background:#fff");
+      }
+    });
+    it("ignores transparent backgrounds, and stays light without a palette", () => {
+      expect(prepareMessageHtml(`<div style="background:transparent">x</div>`, { ...base, palette }).adaptive).toBe(true);
+      expect(prepareMessageHtml(`<p>x</p>`, base).adaptive).toBe(false);
+    });
+  });
 });
