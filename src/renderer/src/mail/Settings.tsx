@@ -12,8 +12,9 @@ import { KINDS } from "./Pickers";
 import { VIEW_LABEL, type ViewMode } from "./Views";
 import { DataSection, TwoFactor } from "./Data";
 import { TeamSettings } from "./Team";
+import { UsageSection } from "./Usage";
 
-const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Team", "Broadcasts", "Account", "Data"] as const;
+const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Team", "Broadcasts", "Usage and limits", "Account", "Data"] as const;
 type SectionName = (typeof SECTIONS)[number];
 
 const VIEW_NOTES: Record<ViewMode, string> = {
@@ -510,6 +511,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
             {section === "Senders and privacy" && <Senders />}
             {section === "Team" && <TeamSettings />}
             {section === "Broadcasts" && <BroadcastSettings />}
+            {section === "Usage and limits" && <UsageSection />}
             {section === "Account" && <Account onReconnect={onReconnect} />}
             {section === "Data" && <DataSection />}
           </div>

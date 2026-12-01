@@ -876,7 +876,7 @@ function Window() {
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
-              ? [[["1"], "…8 sections"], [["Esc"], "close"]]
+              ? [[["1"], "…9 sections"], [["Esc"], "close"]]
               : listView
                 ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
                 : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];

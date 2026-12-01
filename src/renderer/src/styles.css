@@ -170,6 +170,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .contact-stats span { font-size: 11.5px; color: var(--ink-faint); }
 .contact-mail { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: 12.5px; }
 .contact-mail:hover { background: color-mix(in srgb, var(--lift) 55%, transparent); }
+/* usage and limits */
+.usage-card { padding: 18px 20px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: inset 0 1px 0 var(--highlight); }
+.usage-big { font: 600 40px/1 var(--font-sans); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.usage-big .d3 { font-size: 22px; letter-spacing: -.02em; }
+.cells { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 3px; }
+.cells i, .cell-key { height: 14px; border-radius: 4px; background: var(--lift); }
+.cells i.f, .cell-key.f { background: var(--ink); }
+.cells i.w, .cell-key.w { background: transparent; box-shadow: inset 0 0 0 1px var(--edge); }
+.cell-key { display: inline-block; width: 14px; height: 10px; border-radius: 3px; }
+.meter { flex: 1; max-width: 260px; height: 6px; margin-left: 12px; border-radius: 99px; background: var(--lift); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--ink); }
 .pane.domains-list { flex: none; width: 300px; border-right: 1px solid var(--line); }
 .pane.settings-nav { flex: none; width: 220px; border-right: 1px solid var(--line); }
 .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 46px; flex: none; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--line); }
