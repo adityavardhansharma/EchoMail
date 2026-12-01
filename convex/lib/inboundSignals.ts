@@ -1,5 +1,5 @@
 // Signals read from a received message at ingest: unsubscribe links, mailing list, spam score.
-import { domainOf, header, type Addr } from "./mail";
+import { domainOf, header, parseAddress, type Addr } from "./mail";
 
 export type Unsubscribe = { http?: string; mailto?: string; oneClick: boolean };
 
@@ -9,7 +9,17 @@ export function parseUnsubscribe(headers: Record<string, unknown> | null | undef
   if (!raw) return null;
   const urls = raw.match(/<([^>]+)>/g)?.map((x) => x.slice(1, -1).trim()) ?? [];
   const http = urls.find((u) => /^https:\/\//i.test(u));
-  const mailto = urls.find((u) => /^mailto:/i.test(u));
+  const mailtoRaw = urls.find((u) => /^mailto:/i.test(u));
+  let mailto: string | undefined;
+  if (mailtoRaw) {
+    try {
+      const addr = decodeURIComponent(mailtoRaw.slice(7).split("?")[0]).trim();
+      const parsed = parseAddress(addr);
+      if (parsed && !/[,;\s]/.test(addr)) mailto = parsed.address;
+    } catch {
+      // malformed percent-encoding: ignore mailto
+    }
+  }
   if (!http && !mailto) return null;
   const post = header(headers, "list-unsubscribe-post") ?? "";
   return { ...(http ? { http } : {}), ...(mailto ? { mailto } : {}), oneClick: !!http && /list-unsubscribe=one-click/i.test(post) };

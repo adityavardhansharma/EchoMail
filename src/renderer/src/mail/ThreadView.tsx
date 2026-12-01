@@ -222,7 +222,15 @@ export function MessageCard({
               data-unsubscribe={m.id}
               onClick={async () => {
                 setUnsubbing(true);
-                const r = await unsubscribe({ sessionToken: token, messageId: m.id });
+                let r = await unsubscribe({ sessionToken: token, messageId: m.id });
+                if (r.ok && r.how === "confirm") {
+                  if (window.confirm(`Send an unsubscribe email to ${r.to}?`)) {
+                    r = await unsubscribe({ sessionToken: token, messageId: m.id, confirmed: true });
+                  } else {
+                    setUnsubbing(false);
+                    return;
+                  }
+                }
                 setUnsubbing(false);
                 if (!r.ok) say(r.error);
                 else if (r.how === "open") {

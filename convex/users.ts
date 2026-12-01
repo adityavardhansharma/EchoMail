@@ -119,6 +119,21 @@ export const recordAttempt = internalMutation({
   },
 });
 
+/** Sliding-window counter backed by the attempts table. Returns `{ ok: false }` once `limit` is reached. */
+export const consumeRateLimit = internalMutation({
+  args: { key: v.string(), limit: v.number(), windowMs: v.number() },
+  handler: async (ctx, { key, limit, windowMs }) => {
+    const now = Date.now();
+    const a = await ctx.db.query("attempts").withIndex("by_key", (q) => q.eq("key", key)).unique();
+    const fresh = a && now - a.lastAt < windowMs;
+    if (fresh && a.failures >= limit) return { ok: false };
+    const failures = fresh ? a.failures + 1 : 1;
+    if (a) await ctx.db.patch(a._id, { failures, lastAt: now });
+    else await ctx.db.insert("attempts", { key, failures, lastAt: now, lockedUntil: 0 });
+    return { ok: true };
+  },
+});
+
 // ---------- pending connections (signup step 1 → step 2) ----------
 
 export const putPending = internalMutation({

@@ -7,7 +7,8 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { caller } from "./lib/actionUser";
 import { buildReply, type Partstat } from "./lib/ics";
-import { forwardBlock, formatAddress, parseAddress } from "./lib/mail";
+import { orgDomain } from "./lib/inboundSignals";
+import { domainOf, forwardBlock, formatAddress, parseAddress } from "./lib/mail";
 import { explainResendError, sendEmail, type OutgoingAttachment, type OutgoingEmail } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
 import { base64FromBytes, getBlobBytes } from "./lib/storage";
@@ -56,8 +57,11 @@ export const forwardByRule = internalAction({
 
 /** One click: RFC 8058 POST when offered, else an email to the list's mailto, else hand back the page to open. */
 export const unsubscribe = action({
-  args: { sessionToken: v.string(), messageId: v.id("messages") },
-  handler: async (ctx, a): Promise<{ ok: true; how: "one-click" | "email"; } | { ok: true; how: "open"; url: string } | Fail> => {
+  args: { sessionToken: v.string(), messageId: v.id("messages"), confirmed: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    a,
+  ): Promise<{ ok: true; how: "one-click" | "email" } | { ok: true; how: "open"; url: string } | { ok: true; how: "confirm"; to: string } | Fail> => {
     const who = await caller(ctx, a.sessionToken);
     if ("error" in who) return { ok: false, error: who.error };
     const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
@@ -71,12 +75,30 @@ export const unsubscribe = action({
         return { ok: true, how: "one-click" };
       }
       if (u.mailto && info.from) {
-        const mt = new URL(u.mailto);
-        const to = decodeURIComponent(mt.pathname);
+        const rawMailto = u.mailto.replace(/^mailto:/i, "").split("?")[0];
+        let decoded: string;
+        try {
+          decoded = decodeURIComponent(rawMailto).trim();
+        } catch {
+          return { ok: false, error: "This unsubscribe address looks wrong." };
+        }
+        const to = parseAddress(decoded);
+        if (!to || /[,;\s]/.test(decoded)) return { ok: false, error: "This unsubscribe address looks wrong." };
+        const sameOrg = orgDomain(domainOf(to.address)) === orgDomain(domainOf(info.message.from.address));
+        const dmarcPass = info.message.auth?.dmarc === "pass";
+        if (!sameOrg && !dmarcPass && !a.confirmed) {
+          return { ok: true, how: "confirm", to: to.address };
+        }
+        const rl = await ctx.runMutation(internal.users.consumeRateLimit, {
+          key: `unsub:${who.userId}`,
+          limit: 30,
+          windowMs: 24 * 60 * 60_000,
+        });
+        if (!rl.ok) return { ok: false, error: "Too many unsubscribe emails today. Try again tomorrow." };
         await sendFrom(
           ctx,
           who.userId,
-          { from: info.from.address, to: [to], subject: mt.searchParams.get("subject") ?? "unsubscribe", text: mt.searchParams.get("body") ?? "unsubscribe", html: "<p>unsubscribe</p>" },
+          { from: info.from.address, to: [to.address], subject: "unsubscribe", text: "unsubscribe", html: "<p>unsubscribe</p>" },
           `echomail-unsub-${a.messageId}`,
         );
         await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
