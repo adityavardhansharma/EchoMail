@@ -272,6 +272,20 @@ Turn any sender into its own inbox in the sidebar, from any email.
 * **Sidebar:** a **Senders** section with unread counts; drag to reorder.
 * Built as a saved filter in Convex (indexed by sender address and sender domain), so opening one is as instant as any other inbox and costs no Resend calls.
 
+### Phase 2 Decisions
+* **Triage places are folders:** Inbox, Reply later, Set aside, Snoozed, Screener, Spam, Done, Trash. A new reply brings Done, Snoozed and Set aside threads back; Reply later, Screener, Spam and Trash keep them. Replying from Reply later moves the thread to Done.
+* **Keys:** `A` is now Set aside, so reply all moves to `Shift+R`. `P` pins (same as `S`), `H` snoozes, `M` moves to a category, `T` labels, `B` makes a sender inbox, `!` marks spam, `Shift+F` enters Focus.
+* **Undo send and send later** both queue the draft on the Convex scheduler (default hold 10 s, 0 to turn it off). `Z` cancels the job and the draft comes back to edit. Scheduled messages show under Drafts.
+* **Snooze and follow-ups** come back through a one-minute job. A follow-up fires only when nothing arrived after my last message.
+* **Categories:** a first guess at ingest, overridden per thread with `M`, or per sender ("also for future mail"), which is remembered with the sender's approval.
+* **Spam:** a small score from SPF / DKIM / DMARC, a Reply-To on another organization, look-alike domains and scam wording (5 or more goes to Spam, with its reasons shown). Mark as spam blocks the sender; Not spam allows them. Images stay off in Spam.
+* **Screener:** a sender is known if I wrote to them, or they wrote before the Screener was switched on. Blocked senders go to Spam (nothing is dropped). It can be set per inbox.
+* **Rules** match on from, to, subject, files and mailing list, all conditions together, in order. Forwards are sent from the receiving address.
+* **Unsubscribe:** one-click POST (RFC 8058) when offered, else an email to the list's mailto, else the sender's page opens in the browser.
+* **Invites:** answers are a `METHOD:REPLY` calendar file sent to the organizer. Add to calendar saves the `.ics` file.
+* **Custom splits** are saved searches. Labels are free text on threads and searchable with `label:`. `with:` finds a person's whole history.
+* **Upgrading from Phase 1:** run `npx convex run mail:backfillSenders` once to index senders and build contacts from existing mail.
+
 ---
 
 ## Phase 3 — Privacy & Addressing

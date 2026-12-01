@@ -19,6 +19,8 @@ import {
 } from "./lib/mail";
 import { getReceivedEmail, listReceivedAttachments, listReceivedEmails, ResendError, type ReceivedEmail } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
+import { parseInvite } from "./lib/ics";
+import { parseListId, parseUnsubscribe, spamScore } from "./lib/inboundSignals";
 import { bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
 
 /** HTML bodies above this go to blob storage (Convex documents max out at 1 MB). */
@@ -87,6 +89,7 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
 
   // Attachments: copy to our storage now; Resend's download links expire.
   const attachments: AttachmentRow[] = [];
+  let invite: ReturnType<typeof parseInvite> = null;
   if ((email.attachments ?? []).length) {
     const metas = await withResend(ctx, connectionId, (b) => listReceivedAttachments(b, emailId));
     for (const m of metas) {
@@ -101,6 +104,9 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
       try {
         if (!m.download_url) throw new Error("No download link.");
         const bytes = await download(m.download_url);
+        if (!invite && (/text\/calendar/i.test(row.contentType) || /\.ics$/i.test(row.filename)) && bytes.length < 512_000) {
+          invite = parseInvite(new TextDecoder().decode(bytes));
+        }
         row.blob = await putBlob(ctx, userId, bytes, row.contentType);
         row.size = bytes.length;
         row.status = "stored";
@@ -138,6 +144,9 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
 
   const visibleNames = attachments.filter((a) => !a.inline).map((a) => a.filename);
   const auth = email.authentication ?? undefined;
+  const unsubscribe = parseUnsubscribe(email.headers) ?? undefined;
+  const listId = parseListId(email.headers);
+  const spam = spamScore({ from: n.from, replyTo: n.replyTo, subject: n.subject, text, auth });
   const result = await ctx.runMutation(internal.mail.insertInbound, {
     userId,
     addressId: inbox.addressId,
@@ -160,8 +169,12 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     bodyBlob,
     auth: auth ? { spf: auth.spf, dkim: auth.dkim, dmarc: auth.dmarc } : undefined,
     searchText: buildSearchText({ subject: n.subject, from: n.from, to: n.to, cc: n.cc, text, attachmentNames: visibleNames }),
-    kind: guessKind({ from: n.from as Addr, subject: n.subject, headers: email.headers }),
+    kind: invite ? "person" : guessKind({ from: n.from as Addr, subject: n.subject, headers: email.headers }),
     attachments,
+    unsubscribe,
+    listId,
+    invite: invite ?? undefined,
+    spam: spam.score > 0 ? spam : undefined,
   });
   await ctx.runMutation(internal.mail.markSeen, { resendId: emailId, userId, outcome: "stored" });
   return result.stored ? "stored" : "duplicate";

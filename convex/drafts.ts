@@ -7,6 +7,7 @@ import { addr, blobRef } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { canSend } from "./lib/domainState";
 import {
+  recipientsProblem,
   buildSearchText,
   forwardBlock,
   forwardSubject,
@@ -20,6 +21,9 @@ import {
   type Addr,
 } from "./lib/mail";
 import { deleteBlobInMutation } from "./lib/storage";
+import { firstNameOf, withSignature } from "./lib/templates";
+import { countDone, settingsFor } from "./settings";
+import { touchContacts } from "./people";
 
 /** Resend accepts up to 40 MB per email after base64 encoding (≈ 30 MB of files). */
 export const ATTACH_LIMIT_BYTES = 30 * 1024 * 1024;
@@ -47,6 +51,9 @@ function view(d: Doc<"drafts">, atts: Doc<"attachments">[]) {
     sending: !!d.sending,
     error: d.error ?? null,
     updatedAt: d.updatedAt,
+    sendAt: d.sendAt ?? null,
+    sendKind: d.sendKind ?? null,
+    followUpDays: d.followUpDays ?? null,
     attachments: atts.map((a) => ({ id: a._id, filename: a.filename, size: a.size, contentType: a.contentType })),
   };
 }
@@ -57,7 +64,7 @@ export const list = query({
     const userId = await maybeUser(ctx, sessionToken);
     if (!userId) return [];
     const ds = await ctx.db.query("drafts").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(200);
-    return ds.map((d) => ({ id: d._id, to: d.to, subject: d.subject, snippet: snippetOf(d.body, 120), updatedAt: d.updatedAt, mode: d.mode, error: d.error ?? null }));
+    return ds.map((d) => ({ id: d._id, to: d.to, subject: d.subject, snippet: snippetOf(d.body, 120), updatedAt: d.updatedAt, mode: d.mode, error: d.error ?? null, sendAt: d.sendAt ?? null, sendKind: d.sendKind ?? null }));
   },
 });
 
@@ -82,8 +89,11 @@ export const start = mutation({
     const userId = await requireUser(ctx, a.sessionToken);
     const mine = await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
     const now = Date.now();
+    const settings = await settingsFor(ctx, userId);
+    const followUpDays = settings.followUpDays || undefined;
     if (a.mode === "new" || !a.messageId) {
-      return ctx.db.insert("drafts", { userId, mode: "new", fromAddressId: mine[0]?._id, to: a.to ?? "", cc: "", bcc: "", subject: "", body: "", updatedAt: now });
+      const from = mine[0];
+      return ctx.db.insert("drafts", { userId, mode: "new", fromAddressId: from?._id, to: a.to ?? "", cc: "", bcc: "", subject: "", body: withSignature("", undefined, from?.signature), updatedAt: now, followUpDays });
     }
     const m = await ctx.db.get(a.messageId);
     if (!m || m.userId !== userId) fail("That message is gone.");
@@ -110,6 +120,7 @@ export const start = mutation({
       subject = forwardSubject(m.subject);
       body = `\n\n${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: original })}`;
     }
+    const sig = mine.find((x) => x._id === fromAddressId)?.signature;
     const draftId = await ctx.db.insert("drafts", {
       userId,
       mode: a.mode,
@@ -120,8 +131,9 @@ export const start = mutation({
       cc,
       bcc: "",
       subject,
-      body,
+      body: withSignature(body, undefined, sig),
       updatedAt: now,
+      followUpDays,
     });
     if (a.mode === "forward") {
       const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
@@ -156,15 +168,17 @@ export const save = mutation({
     bcc: v.optional(v.string()),
     subject: v.optional(v.string()),
     body: v.optional(v.string()),
+    followUpDays: v.optional(v.number()),
   },
   handler: async (ctx, { sessionToken, draftId, ...fields }) => {
     const userId = await requireUser(ctx, sessionToken);
     const d = await ownedDraft(ctx, userId, draftId);
-    if (d.sending) return;
+    if (d.sending || d.sendAt) return;
     if (fields.fromAddressId) {
       const a = await ctx.db.get(fields.fromAddressId);
       if (!a || a.userId !== userId) fail("You can't send from that address.");
     }
+    if (fields.followUpDays !== undefined) fields.followUpDays = Math.max(0, Math.min(60, Math.round(fields.followUpDays)));
     for (const k of ["to", "cc", "bcc"] as const) if ((fields[k]?.length ?? 0) > 20_000) fail("That recipient list is too long.");
     if ((fields.subject?.length ?? 0) > 998) fail("That subject is too long.");
     if ((fields.body?.length ?? 0) > 400_000) fail("That message is too long.");
@@ -184,6 +198,7 @@ export const discard = mutation({
     const userId = await requireUser(ctx, a.sessionToken);
     const d = await ctx.db.get(a.draftId);
     if (!d || d.userId !== userId || d.sending) return;
+    if (d.sendJob) await ctx.scheduler.cancel(d.sendJob);
     const keys: string[] = [];
     for (const at of await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect()) {
       const k = await removeDraftAttachment(ctx, at);
@@ -256,13 +271,69 @@ export const forSend = internalQuery({
 });
 
 export const setSending = internalMutation({
-  args: { draftId: v.id("drafts"), sending: v.boolean(), error: v.optional(v.string()) },
+  args: { draftId: v.id("drafts"), sending: v.boolean(), error: v.optional(v.string()), clearSchedule: v.optional(v.boolean()) },
   handler: async (ctx, a) => {
     const d = await ctx.db.get(a.draftId);
     if (!d) return false;
     if (a.sending && d.sending) return false; // already on its way
-    await ctx.db.patch(d._id, { sending: a.sending, error: a.error });
+    await ctx.db.patch(d._id, { sending: a.sending, error: a.error, ...(a.clearSchedule ? { sendAt: undefined, sendJob: undefined, sendKind: undefined } : {}) });
     return true;
+  },
+});
+
+export const ownerOf = internalQuery({
+  args: { draftId: v.id("drafts") },
+  handler: async (ctx, { draftId }) => (await ctx.db.get(draftId))?.userId ?? null,
+});
+
+export const clearScheduleInternal = internalMutation({
+  args: { userId: v.id("users"), draftId: v.id("drafts") },
+  handler: async (ctx, a) => {
+    const d = await ctx.db.get(a.draftId);
+    if (!d || d.userId !== a.userId || !d.sendAt) return;
+    if (d.sendJob) await ctx.scheduler.cancel(d.sendJob);
+    await ctx.db.patch(d._id, { sendAt: undefined, sendJob: undefined, sendKind: undefined });
+  },
+});
+
+/**
+ * Send: held for the undo window (Settings › undo seconds), or until a chosen time.
+ * Checks what it can up front so mistakes show before the window starts.
+ */
+export const queueSend = mutation({
+  args: { sessionToken: v.string(), draftId: v.id("drafts"), at: v.optional(v.number()) },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const d = await ownedDraft(ctx, userId, a.draftId);
+    if (d.sending) fail("This message is already sending.");
+    const from = d.fromAddressId ? await ctx.db.get(d.fromAddressId) : null;
+    if (!from || from.userId !== userId) fail("Pick an address to send from.");
+    const domain = await ctx.db.get(from.domainId);
+    if (!domain || !canSend(domain)) fail(`${domain?.name ?? "That domain"} can't send yet. Finish its DNS records under Domains.`);
+    const problem = recipientsProblem(d.to, d.cc, d.bcc);
+    if (problem) fail(problem);
+    const now = Date.now();
+    if (a.at !== undefined && (a.at < now + 30_000 || a.at > now + 365 * 86_400_000)) fail("Pick a time between a minute from now and a year out.");
+    if (d.sendJob) await ctx.scheduler.cancel(d.sendJob);
+    const undo = (await settingsFor(ctx, userId)).undoSeconds;
+    const sendAt = a.at ?? now + undo * 1000;
+    const sendJob = await ctx.scheduler.runAt(sendAt, internal.sendActions.deliver, { draftId: d._id });
+    await ctx.db.patch(d._id, { sendAt, sendJob, sendKind: a.at !== undefined ? "later" : "undo", error: undefined });
+    return { sendAt, kind: a.at !== undefined ? ("later" as const) : ("undo" as const) };
+  },
+});
+
+/** Z during the undo window, or Cancel on a scheduled message: back to an editable draft. */
+export const cancelSend = mutation({
+  args: { sessionToken: v.string(), draftId: v.id("drafts") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const d = await ctx.db.get(a.draftId);
+    if (!d || d.userId !== userId) return { ok: false as const, error: "Too late: it was already sent." };
+    if (d.sending) return { ok: false as const, error: "Too late: it's already on its way." };
+    if (d.sendJob) await ctx.scheduler.cancel(d.sendJob);
+    await ctx.db.patch(d._id, { sendAt: undefined, sendJob: undefined, sendKind: undefined });
+    return { ok: true as const };
   },
 });
 
@@ -283,9 +354,11 @@ export const insertSent = internalMutation({
     subject: v.string(),
     text: v.string(),
     html: v.string(),
+    followUpDays: v.optional(v.number()),
   },
   handler: async (ctx, m) => {
     const now = Date.now();
+    const followUpAt = m.followUpDays ? now + m.followUpDays * 86_400_000 : undefined;
     const d = await ctx.db.get(m.draftId);
     const atts = d ? await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect() : [];
     let thread = d?.threadId ? await ctx.db.get(d.threadId) : null;
@@ -301,7 +374,15 @@ export const insertSent = internalMutation({
         lastMessageAt: now,
         lastSentAt: now,
         unread: false,
+        followUpAt,
+        noReply: undefined,
+        // Replying clears it from Reply later.
+        ...(thread.folder === "later" ? { folder: "archive" as const } : {}),
       });
+      if (thread.folder === "later") {
+        for (const x of await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", thread!._id)).collect()) await ctx.db.patch(x._id, { folder: "archive" });
+        await countDone(ctx, m.userId, 1);
+      }
     } else {
       // A new conversation is filed (not in the inbox) and shows under Sent.
       threadId = await ctx.db.insert("threads", {
@@ -320,10 +401,11 @@ export const insertSent = internalMutation({
         attachmentCount: atts.length,
         lastMessageAt: now,
         lastSentAt: now,
+        followUpAt,
       });
     }
     thread = await ctx.db.get(threadId);
-    const { draftId: _d, ...rest } = m;
+    const { draftId: _d, followUpDays: _f, ...rest } = m;
     const msgId = await ctx.db.insert("messages", {
       ...rest,
       threadId,
@@ -332,6 +414,8 @@ export const insertSent = internalMutation({
       recipientAddress: m.from.address,
       date: now,
       snippet,
+      fromAddress: m.from.address,
+      fromDomain: m.from.address.split("@")[1],
       searchText: buildSearchText({ subject: m.subject, from: m.from, to: m.to, cc: m.cc, text: m.text, attachmentNames: atts.map((a) => a.filename) }),
       hasAttachments: atts.length > 0,
       folder: thread!.folder,
@@ -339,6 +423,8 @@ export const insertSent = internalMutation({
       starred: thread!.starred,
     });
     for (const at of atts) await ctx.db.patch(at._id, { draftId: undefined, messageId: msgId });
+    const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
+    await touchContacts(ctx, m.userId, [...m.to, ...m.cc, ...m.bcc], "sent", now, mine);
     if (d) await ctx.db.delete(d._id);
     return threadId;
   },

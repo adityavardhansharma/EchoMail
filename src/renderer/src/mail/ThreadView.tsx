@@ -14,6 +14,7 @@ type Message = Thread["messages"][number];
 type Attachment = Message["attachments"][number];
 
 const KIND_LABEL: Record<string, string> = { person: "People", newsletter: "Newsletter", record: "Record", update: "Update" };
+const FOLDER_TAG: Record<string, string> = { archive: "Done", trash: "In trash", later: "Reply later", aside: "Set aside", screener: "In the Screener", spam: "Spam" };
 
 function useThread(threadId: ThreadId | null) {
   const { token } = useMail();
@@ -95,12 +96,81 @@ function AuthWarning({ m }: { m: Message }) {
   return <span className="tg h" title={`Failed ${failed.join(", ")} checks. The sender may not be who they say.`}>Sender not verified</span>;
 }
 
-function MessageCard({ m, onReply, loadKey }: { m: Message; onReply: (mode: ReplyMode, id: Id<"messages">) => void; loadKey: number }) {
+function InviteCard({ m }: { m: Message }) {
+  const { token, say } = useMail();
+  const respond = useAction(api.mailActions.respondInvite);
+  const sign = useAction(api.files.signedUrls);
+  const [busy, setBusy] = useState<string | null>(null);
+  const inv = m.invite!;
+  const ics = m.attachments.find((a) => /calendar/i.test(a.contentType) || /\.ics$/i.test(a.filename));
+  const when = inv.start
+    ? inv.allDay
+      ? new Date(inv.start).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })
+      : `${longTime(inv.start)}${inv.end ? ` – ${new Date(inv.end).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`
+    : "No time given";
+  const answer = async (a: "ACCEPTED" | "TENTATIVE" | "DECLINED") => {
+    setBusy(a);
+    const r = await respond({ sessionToken: token, messageId: m.id, answer: a });
+    setBusy(null);
+    say(r.ok ? `Told ${inv.organizer ?? m.from.address}: ${a.toLowerCase()}` : r.error);
+  };
+  if (inv.method === "CANCEL")
+    return (
+      <div className="card mt-3 ml-[34px] flex max-w-[720px] items-center gap-3 px-4 py-3">
+        <span className="st bad" />
+        <span className="flex-1">
+          <b className="font-semibold">Cancelled:</b> {inv.summary}
+        </span>
+      </div>
+    );
+  return (
+    <div className="card kx mt-3 ml-[34px] flex max-w-[720px] flex-col gap-3 px-4 py-3.5">
+      <div className="flex items-start gap-3">
+        <span className="tg x mono">ICS</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <b className="font-semibold">{inv.summary}</b>
+          <span className="mono d2">{when}</span>
+          {inv.location && <span className="d3">{inv.location}</span>}
+        </div>
+        {inv.response && <span className="tg">{inv.response.toLowerCase()}</span>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button className="s" variant={inv.response === "ACCEPTED" ? "primary" : undefined} keys={["Y"]} busy={busy === "ACCEPTED"} onClick={() => void answer("ACCEPTED")}>
+          Accept
+        </Button>
+        <Button className="s" busy={busy === "TENTATIVE"} onClick={() => void answer("TENTATIVE")}>
+          Maybe
+        </Button>
+        <Button className="s" keys={["N"]} busy={busy === "DECLINED"} onClick={() => void answer("DECLINED")}>
+          Decline
+        </Button>
+        {ics && (
+          <Button
+            className="s ghost"
+            onClick={async () => {
+              const r = await sign({ sessionToken: token, attachmentIds: [ics.id], download: true });
+              if (r.ok && r.urls[ics.id]) {
+                const saved = await window.echo.files.saveAs(r.urls[ics.id], `${inv.summary.replace(/[^\w .-]/g, "").slice(0, 60) || "event"}.ics`);
+                if (saved.ok) say("Saved. Open the file to add it to your calendar.");
+              }
+            }}
+          >
+            Add to calendar
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MessageCard({ m, onReply, loadKey, kind }: { m: Message; onReply: (mode: ReplyMode, id: Id<"messages">) => void; loadKey: number; kind: string }) {
   const { token, say, attempt } = useMail();
   const allow = useMutation(api.mail.allowImages);
+  const unsubscribe = useAction(api.mailActions.unsubscribe);
+  const [unsubbing, setUnsubbing] = useState(false);
   const [loadImages, setLoadImages] = useState(false);
   const [stats, setStats] = useState<BodyStats>({ trackers: 0, heldImages: 0, mismatchedLinks: 0 });
-  const allowRemote = m.imagesAllowed || loadImages;
+  const allowRemote = kind !== "spam" && (m.imagesAllowed || loadImages);
 
   // "I" loads images for the open message.
   useEffect(() => {
@@ -124,6 +194,32 @@ function MessageCard({ m, onReply, loadKey }: { m: Message; onReply: (mode: Repl
           Reply
         </Button>
       </div>
+      {m.unsubscribe && m.direction === "in" && (kind === "newsletter" || !!m.listId) && (
+        <div className="strip">
+          <i />
+          <span className="mono d2 e1 flex-1">{m.unsubscribedAt ? "unsubscribed" : "mailing list"}</span>
+          {!m.unsubscribedAt && (
+            <Button
+              className="s ghost"
+              keys={["U"]}
+              busy={unsubbing}
+              data-unsubscribe={m.id}
+              onClick={async () => {
+                setUnsubbing(true);
+                const r = await unsubscribe({ sessionToken: token, messageId: m.id });
+                setUnsubbing(false);
+                if (!r.ok) say(r.error);
+                else if (r.how === "open") {
+                  window.echo.openExternal(r.url);
+                  say("Opened the sender's unsubscribe page in your browser");
+                } else say(r.how === "one-click" ? "Unsubscribed" : "Unsubscribe request sent");
+              }}
+            >
+              Unsubscribe
+            </Button>
+          )}
+        </div>
+      )}
       {(stats.trackers > 0 || stats.heldImages > 0 || stats.mismatchedLinks > 0) && (
         <div className="strip">
           <i />
@@ -151,6 +247,7 @@ function MessageCard({ m, onReply, loadKey }: { m: Message; onReply: (mode: Repl
           )}
         </div>
       )}
+      {m.invite && <InviteCard m={m} />}
       <MessageBody
         messageId={m.id}
         html={m.html}
@@ -177,15 +274,19 @@ export function ThreadView({
   onReply,
   actions,
   loadImagesKey,
+  onKind,
+  onSearch,
 }: {
   threadId: ThreadId;
   position: string;
   onReply: (mode: ReplyMode, messageId: Id<"messages">) => void;
   actions: React.ReactNode;
   loadImagesKey: number;
+  onKind?: () => void;
+  onSearch?: (q: string) => void;
 }) {
   const t = useThread(threadId);
-  const { setUnread } = useMail();
+  const { setUnread, spam, labels: setLabels } = useMail();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -217,14 +318,38 @@ export function ThreadView({
       <div className="scroll" ref={scroller}>
         <div className="rd">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="tg">
+            <button className="tg" onClick={onKind} title="Move to another category (M)">
               <Glyph kind={t.kind} />
               {KIND_LABEL[t.kind]}
-            </span>
+            </button>
             {last?.recipientAddress && <span className="tg">{last.recipientAddress}</span>}
-            {t.starred && <span className="tg">★ Starred</span>}
-            {t.folder !== "inbox" && <span className="tg h">{t.folder === "archive" ? "Done" : "In trash"}</span>}
+            {t.starred && <span className="tg">★ Pinned</span>}
+            {t.noReply && <span className="tg h">No reply yet</span>}
+            {t.snoozedUntil && t.folder === "snoozed" && <span className="tg h">Back {longTime(t.snoozedUntil)}</span>}
+            {t.folder !== "inbox" && t.folder !== "snoozed" && <span className="tg h">{FOLDER_TAG[t.folder] ?? t.folder}</span>}
+            {t.labels.map((l) => (
+              <span key={l} className="tg x">
+                <button className="border-0 bg-transparent p-0" onClick={() => onSearch?.(`label:"${l}" in:all`)}>
+                  {l}
+                </button>
+                <button className="border-0 bg-transparent p-0 d3" aria-label={`Remove label ${l}`} onClick={() => void setLabels([t.id], [], [l])}>
+                  ×
+                </button>
+              </span>
+            ))}
           </div>
+          {t.folder === "spam" && (
+            <div className="mt-3 flex max-w-[760px] items-center gap-3 rounded-[10px] border border-edge bg-raised px-3.5 py-2.5">
+              <span className="h-2 w-2 rotate-45 bg-ink" aria-hidden />
+              <span className="flex-1 text-[12.5px]">
+                <b className="font-semibold">In Spam.</b>{" "}
+                <span className="text-ink-soft">{t.messages.find((x) => x.spam)?.spam?.reasons.join(" · ") || "You or a block list put it here."} Images stay off.</span>
+              </span>
+              <Button className="s" onClick={() => void spam([t.id], false)}>
+                Not spam
+              </Button>
+            </div>
+          )}
           <h1 className="sub" data-selectable>
             {t.subject}
           </h1>
@@ -240,14 +365,14 @@ export function ThreadView({
                   <span className="mono d3">{longTime(m.date)}</span>
                 </button>
               );
-            return <MessageCard key={m.id} m={m} onReply={onReply} loadKey={m.id === last.id ? loadImagesKey : 0} />;
+            return <MessageCard key={m.id} m={m} onReply={onReply} loadKey={m.id === last.id ? loadImagesKey : 0} kind={t.folder === "spam" ? "spam" : t.kind} />;
           })}
           {last && (
             <div className="mt-2 flex gap-2 pl-[34px]">
               <Button keys={["R"]} onClick={() => onReply("reply", last.id)}>
                 Reply
               </Button>
-              <Button keys={["A"]} onClick={() => onReply("replyAll", last.id)}>
+              <Button keys={["Shift", "R"]} onClick={() => onReply("replyAll", last.id)}>
                 Reply all
               </Button>
               <Button keys={["F"]} onClick={() => onReply("forward", last.id)}>

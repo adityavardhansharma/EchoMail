@@ -19,9 +19,56 @@ export function Highlight({ text, words }: { text: string; words: string[] }) {
   );
 }
 
-function names(r: ThreadRow): string {
+export function names(r: ThreadRow): string {
   const ps = r.participants.slice(0, 3).map(who);
   return ps.join(", ") || "(unknown)";
+}
+
+/** One list row: shape = category, quiet cursor bar, lifted when open. */
+export function RowView({
+  r,
+  cursor,
+  open,
+  highlight = [],
+  onClick,
+  style,
+}: {
+  r: ThreadRow & { matchSnippet?: string };
+  cursor: boolean;
+  open: boolean;
+  highlight?: string[];
+  onClick: (e: React.MouseEvent) => void;
+  style?: React.CSSProperties;
+}) {
+  const cls = ["r", r.unread && "u", cursor && "cur", open && "sel"].filter(Boolean).join(" ");
+  return (
+    <button id={`t-${r.id}`} role="option" aria-selected={open} className={cls} style={style} onClick={onClick}>
+      <Glyph kind={r.kind} />
+      <div className="a">
+        <span className="f">
+          <Highlight text={names(r)} words={highlight} />
+        </span>
+        {r.messageCount > 1 && <span className="mono d3">{r.messageCount}</span>}
+        {r.starred && <span className="star" aria-label="Pinned">★</span>}
+        {r.noReply && <span className="tg h">no reply yet</span>}
+        {r.labels.slice(0, 2).map((l) => (
+          <span key={l} className="tg">
+            {l}
+          </span>
+        ))}
+        {r.attachmentCount > 0 && <span className="tg">{r.attachmentCount === 1 ? "1 file" : `${r.attachmentCount} files`}</span>}
+        <span className="mono d3 t">{r.folder === "snoozed" && r.snoozedUntil ? `⏾ ${shortTime(r.snoozedUntil)}` : shortTime(r.lastMessageAt)}</span>
+      </div>
+      <div className="b">
+        <b>
+          <Highlight text={r.subject} words={highlight} />
+        </b>{" "}
+        <span>
+          — <Highlight text={r.matchSnippet ?? r.snippet} words={highlight} />
+        </span>
+      </div>
+    </button>
+  );
 }
 
 /** Fixed-height rows, only the visible window rendered, so 50,000 threads scroll like 50. */
@@ -75,36 +122,16 @@ export function ThreadList({
       <div style={{ height: rows.length * ROW_H + 12, position: "relative" }}>
         {rows.slice(first, last).map((r, i) => {
           const idx = first + i;
-          const cls = ["r", r.unread && "u", idx === cursor && "cur", r.id === openId && "sel"].filter(Boolean).join(" ");
           return (
-            <button
+            <RowView
               key={r.id}
-              id={`t-${r.id}`}
-              role="option"
-              aria-selected={r.id === openId}
-              className={cls}
+              r={r}
+              cursor={idx === cursor}
+              open={r.id === openId}
+              highlight={highlight}
               style={{ position: "absolute", top: idx * ROW_H + 6, left: 0 }}
               onClick={(e) => onPick(idx, e)}
-            >
-              <Glyph kind={r.kind} />
-              <div className="a">
-                <span className="f">
-                  <Highlight text={names(r)} words={highlight} />
-                </span>
-                {r.messageCount > 1 && <span className="mono d3">{r.messageCount}</span>}
-                {r.starred && <span className="star" aria-label="Starred">★</span>}
-                {r.attachmentCount > 0 && <span className="tg">{r.attachmentCount === 1 ? "1 file" : `${r.attachmentCount} files`}</span>}
-                <span className="mono d3 t">{shortTime(r.lastMessageAt)}</span>
-              </div>
-              <div className="b">
-                <b>
-                  <Highlight text={r.subject} words={highlight} />
-                </b>{" "}
-                <span>
-                  — <Highlight text={r.matchSnippet ?? r.snippet} words={highlight} />
-                </span>
-              </div>
-            </button>
+            />
           );
         })}
       </div>

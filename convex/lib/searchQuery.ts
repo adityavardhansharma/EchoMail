@@ -1,7 +1,7 @@
 // Parses the search box: free words plus operators.
 // from: to: subject: has:attachment in: is:unread is:read is:starred before: after: alias:
 
-export type Folder = "inbox" | "archive" | "trash" | "sent" | "starred" | "drafts";
+export type Folder = "inbox" | "later" | "aside" | "snoozed" | "screener" | "spam" | "archive" | "trash" | "sent" | "starred" | "drafts";
 
 export type ParsedSearch = {
   text: string; // free words, for the full-text index
@@ -15,12 +15,15 @@ export type ParsedSearch = {
   before?: number; // epoch ms, exclusive
   after?: number; // epoch ms, inclusive
   alias: string[];
+  with: string[]; // from or to: a person's whole history
+  label: string[];
   errors: string[];
 };
 
 const FOLDERS: Record<string, Folder | "all"> = {
   inbox: "inbox", archive: "archive", archived: "archive", done: "archive", trash: "trash", bin: "trash",
   sent: "sent", starred: "starred", drafts: "drafts", all: "all", anywhere: "all",
+  later: "later", "reply-later": "later", aside: "aside", "set-aside": "aside", snoozed: "snoozed", screener: "screener", spam: "spam", junk: "spam",
 };
 
 /** `2026-11-30`, `2026/11/30`, `30d` (days ago), `2w`, `3m`, `1y`. */
@@ -46,7 +49,7 @@ function tokens(q: string): string[] {
 }
 
 export function parseSearch(q: string, now = Date.now()): ParsedSearch {
-  const out: ParsedSearch = { text: "", from: [], to: [], subject: [], alias: [], errors: [] };
+  const out: ParsedSearch = { text: "", from: [], to: [], subject: [], alias: [], with: [], label: [], errors: [] };
   const words: string[] = [];
   for (const tok of tokens(q)) {
     const m = tok.match(/^([a-z]+):(.*)$/i);
@@ -69,6 +72,12 @@ export function parseSearch(q: string, now = Date.now()): ParsedSearch {
         break;
       case "alias":
         out.alias.push(val.toLowerCase());
+        break;
+      case "with":
+        out.with.push(val.toLowerCase());
+        break;
+      case "label":
+        out.label.push(val.toLowerCase());
         break;
       case "has":
         if (/^(attachments?|files?)$/i.test(val)) out.hasAttachment = true;
@@ -116,6 +125,7 @@ export type SearchableMessage = {
   starred: boolean;
   direction: "in" | "out";
   recipientAddress?: string;
+  labels?: string[];
 };
 
 /** The operator checks that the full-text index can't do. */
@@ -127,6 +137,11 @@ export function matchesOperators(p: ParsedSearch, m: SearchableMessage): boolean
     if (!p.to.every((t) => all.includes(t))) return false;
   }
   if (p.subject.length && !p.subject.every((s) => m.subject.toLowerCase().includes(s))) return false;
+  if (p.with.length) {
+    const everyone = [m.from, ...m.to, ...m.cc].map(who).join(" ");
+    if (!p.with.every((w) => everyone.includes(w))) return false;
+  }
+  if (p.label.length && !p.label.every((l) => (m.labels ?? []).some((x) => x.toLowerCase() === l))) return false;
   if (p.alias.length) {
     const rcpt = (m.recipientAddress ?? "").toLowerCase();
     if (!p.alias.some((a) => rcpt === a || rcpt.startsWith(`${a}@`) || rcpt.includes(a))) return false;
@@ -141,6 +156,6 @@ export function matchesOperators(p: ParsedSearch, m: SearchableMessage): boolean
     if (p.in === "starred") return m.starred;
     if (p.in === "drafts") return false;
     if (m.folder !== p.in) return false;
-  } else if (!p.in && m.folder === "trash") return false; // trash only when asked for
+  } else if (!p.in && (m.folder === "trash" || m.folder === "spam")) return false; // trash and spam only when asked for
   return true;
 }

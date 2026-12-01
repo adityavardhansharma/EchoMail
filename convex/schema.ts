@@ -21,8 +21,50 @@ export const dnsRecord = v.object({
   status: recordStatus,
 });
 
-export const folder = v.union(v.literal("inbox"), v.literal("archive"), v.literal("trash"));
 export const kind = v.union(v.literal("person"), v.literal("newsletter"), v.literal("record"), v.literal("update"));
+
+/** Where a thread lives. Phase 2 adds the triage places, the Screener and spam. */
+export const folder = v.union(
+  v.literal("inbox"),
+  v.literal("later"), // reply later
+  v.literal("aside"), // set aside, for reference
+  v.literal("snoozed"),
+  v.literal("screener"),
+  v.literal("spam"),
+  v.literal("archive"),
+  v.literal("trash"),
+);
+export const viewMode = v.union(v.literal("classic"), v.literal("tabs"), v.literal("streams"), v.literal("split"), v.literal("sections"));
+
+export const unsubscribeInfo = v.object({ http: v.optional(v.string()), mailto: v.optional(v.string()), oneClick: v.boolean() });
+export const inviteInfo = v.object({
+  method: v.string(), // REQUEST | CANCEL | REPLY …
+  uid: v.string(),
+  summary: v.string(),
+  start: v.optional(v.number()),
+  end: v.optional(v.number()),
+  allDay: v.optional(v.boolean()),
+  location: v.optional(v.string()),
+  organizer: v.optional(v.string()),
+  sequence: v.optional(v.number()),
+  response: v.optional(v.string()), // what I answered: ACCEPTED | TENTATIVE | DECLINED
+});
+
+export const ruleCondition = v.object({
+  from: v.optional(v.string()),
+  to: v.optional(v.string()),
+  subject: v.optional(v.string()),
+  hasAttachment: v.optional(v.boolean()),
+  list: v.optional(v.string()), // List-Id contains, or "any" for any mailing list
+});
+export const ruleActions = v.object({
+  label: v.optional(v.string()),
+  moveTo: v.optional(v.union(v.literal("archive"), v.literal("aside"), v.literal("later"), v.literal("trash"), v.literal("spam"))),
+  markRead: v.optional(v.boolean()),
+  star: v.optional(v.boolean()),
+  kind: v.optional(kind),
+  forwardTo: v.optional(v.string()),
+});
 
 export default defineSchema({
   users: defineTable({
@@ -121,6 +163,9 @@ export default defineSchema({
     domainId: v.id("domains"),
     address: v.string(), // lowercase, full
     displayName: v.optional(v.string()),
+    signature: v.optional(v.string()),
+    screener: v.optional(v.boolean()), // per-inbox override of the global Screener switch
+    viewMode: v.optional(viewMode), // per-inbox override of the global view
     createdAt: v.number(),
   })
     .index("by_user", ["userId", "address"])
@@ -145,8 +190,18 @@ export default defineSchema({
     lastInboundAt: v.optional(v.number()),
     lastSentAt: v.optional(v.number()),
     trashedAt: v.optional(v.number()),
+    // Phase 2
+    labels: v.optional(v.array(v.string())),
+    snoozedUntil: v.optional(v.number()),
+    followUpAt: v.optional(v.number()),
+    noReply: v.optional(v.boolean()), // follow-up came due with no answer
+    hiddenFromInbox: v.optional(v.boolean()), // a sender inbox took it out of the main inbox
+    lastFromAddress: v.optional(v.string()),
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
+    .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
+    .index("by_snooze", ["snoozedUntil"])
+    .index("by_followup", ["followUpAt"])
     .index("by_address_folder", ["userId", "addressId", "folder", "lastMessageAt"])
     .index("by_unread", ["userId", "folder", "unread", "addressId"])
     .index("by_starred", ["userId", "starred", "lastMessageAt"])
@@ -176,6 +231,13 @@ export default defineSchema({
     html: v.optional(v.string()),
     bodyBlob: v.optional(blobRef), // HTML too large to keep inline
     hasRemoteContent: v.optional(v.boolean()),
+    fromAddress: v.optional(v.string()), // = from.address, top level so it can be indexed
+    fromDomain: v.optional(v.string()),
+    listId: v.optional(v.string()),
+    unsubscribe: v.optional(unsubscribeInfo),
+    unsubscribedAt: v.optional(v.number()),
+    invite: v.optional(inviteInfo),
+    spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
     auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
     searchText: v.string(),
     hasAttachments: v.boolean(),
@@ -188,6 +250,8 @@ export default defineSchema({
     .index("by_message_id", ["userId", "messageId"])
     .index("by_thread", ["threadId", "date"])
     .index("by_user_date", ["userId", "date"])
+    .index("by_from", ["userId", "fromAddress", "date"])
+    .index("by_from_domain", ["userId", "fromDomain", "date"])
     .searchIndex("search", { searchField: "searchText", filterFields: ["userId", "folder", "addressId", "hasAttachments"] }),
 
   attachments: defineTable({
@@ -231,9 +295,90 @@ export default defineSchema({
     sending: v.optional(v.boolean()),
     error: v.optional(v.string()),
     updatedAt: v.number(),
+    // Phase 2: undo send / send later
+    sendAt: v.optional(v.number()),
+    sendJob: v.optional(v.id("_scheduled_functions")),
+    sendKind: v.optional(v.union(v.literal("undo"), v.literal("later"))),
+    followUpDays: v.optional(v.number()),
   })
+    .index("by_send_at", ["userId", "sendAt"])
     .index("by_user", ["userId", "updatedAt"])
     .index("by_thread", ["threadId"]),
+
+  // ---------------- Phase 2: productivity ----------------
+
+  settings: defineTable({
+    userId: v.id("users"),
+    viewMode: viewMode,
+    undoSeconds: v.number(), // 0 turns undo send off
+    screener: v.boolean(),
+    screenerSince: v.optional(v.number()),
+    followUpDays: v.number(), // default for "bring it back if nobody replies"; 0 = off by default
+    coach: v.boolean(), // shortcut hints when the mouse is used
+    onboarded: v.boolean(),
+    doneToday: v.optional(v.object({ day: v.string(), count: v.number(), firstAt: v.number(), lastAt: v.number() })),
+  }).index("by_user", ["userId"]),
+
+  /** Built from correspondence; ranks autocomplete and decides who skips the Screener. */
+  contacts: defineTable({
+    userId: v.id("users"),
+    address: v.string(),
+    name: v.optional(v.string()),
+    sent: v.number(), // times I wrote to them
+    received: v.number(), // times they wrote to me
+    lastAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_user", ["userId", "address"])
+    .index("by_user_last", ["userId", "lastAt"]),
+
+  /** Allow / block lists from Mark as spam, Not spam and the Screener. `sender` is an address or "@domain". */
+  senderLists: defineTable({
+    userId: v.id("users"),
+    sender: v.string(),
+    list: v.union(v.literal("allow"), v.literal("block")),
+    kind: v.optional(kind), // Screener "approve into" category, also the sender's default category
+    at: v.number(),
+  }).index("by_user", ["userId", "sender"]),
+
+  templates: defineTable({
+    userId: v.id("users"),
+    kind: v.union(v.literal("template"), v.literal("snippet")),
+    name: v.string(),
+    subject: v.optional(v.string()),
+    body: v.string(),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId", "name"]),
+
+  rules: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    enabled: v.boolean(),
+    order: v.number(),
+    when: ruleCondition,
+    then: ruleActions,
+    hits: v.number(),
+    createdAt: v.number(),
+  }).index("by_user", ["userId", "order"]),
+
+  /** A sender turned into its own inbox: a saved filter by exact address or whole domain. */
+  senderInboxes: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    match: v.array(v.object({ kind: v.union(v.literal("address"), v.literal("domain")), value: v.string() })),
+    keepInInbox: v.boolean(),
+    includeReplies: v.boolean(),
+    order: v.number(),
+    createdAt: v.number(),
+  }).index("by_user", ["userId", "order"]),
+
+  /** Custom splits for the Split view: a name and a search query. */
+  splits: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    query: v.string(),
+    order: v.number(),
+  }).index("by_user", ["userId", "order"]),
 
   /** Senders whose remote images always load. */
   imageAllow: defineTable({

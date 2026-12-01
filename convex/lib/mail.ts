@@ -228,3 +228,15 @@ export function textToHtml(text: string): string {
     .join("\n");
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:14px;line-height:1.5">${body}</div>`;
 }
+
+export const MAX_RECIPIENTS = 50;
+
+/** The sentence to show when a draft's recipients can't be sent to, or null. */
+export function recipientsProblem(to: string, cc: string, bcc: string): string | null {
+  const bad = [to, cc, bcc].join(",").split(/[,;]/).map((x) => x.trim()).filter((x) => x && !parseAddressList(x).length);
+  if (bad.length) return `“${bad[0]}” isn't an email address.`;
+  const n = parseAddressList(to).length + parseAddressList(cc).length + parseAddressList(bcc).length;
+  if (!n) return "Add at least one recipient.";
+  if (n > MAX_RECIPIENTS) return `Send to at most ${MAX_RECIPIENTS} people at once.`;
+  return null;
+}
