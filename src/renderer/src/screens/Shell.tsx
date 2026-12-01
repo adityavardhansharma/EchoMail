@@ -9,6 +9,7 @@ import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
 import { AccountMenu } from "../mail/AccountMenu";
+import { EmptyStage, type StageShape } from "../mail/Empty";
 import { ThreadList } from "../mail/ThreadList";
 import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/ThreadView";
 import { Compose } from "../mail/Compose";
@@ -72,6 +73,18 @@ const BOX_NOTE: Partial<Record<Box, string>> = {
   snoozed: "they come back on their own",
   trash: "emptied after 30 days",
   spam: "images stay off here",
+};
+
+/** What an empty folder says, in the shape language: dashed = waiting, square = records, diamond = spam. */
+const EMPTY: Partial<Record<Box, { shape: StageShape; title: string; text: string; keys?: [string[], string][] }>> = {
+  later: { shape: "dashed-circle", title: "Nothing waiting on you", text: "Press L on a thread to set it aside for a reply. Answer them in one pass; replying clears them.", keys: [[["G", "I"], "back to inbox"]] },
+  snoozed: { shape: "moon", title: "Nothing snoozed", text: "Snoozed threads leave the inbox and come back on their own at the time you pick.", keys: [[["H"], "snooze a thread"]] },
+  sent: { shape: "arrow", title: "Nothing sent yet", text: "Mail you send from any of your addresses shows up here.", keys: [[["C"], "compose"]] },
+  aside: { shape: "square", title: "Nothing set aside", text: "Keep things you'll need again, like tickets or confirmations, out of the inbox without marking them done.", keys: [[["A"], "set aside"]] },
+  starred: { shape: "circle", title: "Nothing pinned", text: "Pinned threads stay at hand here until you unpin them.", keys: [[["S"], "pin a thread"]] },
+  archive: { shape: "ring", title: "Nothing done yet", text: "Threads you mark done land here, searchable forever.", keys: [[["E"], "mark done"]] },
+  spam: { shape: "diamond", title: "No spam", text: "Suspicious mail lands here with its images off. Nothing to look at right now." },
+  trash: { shape: "dashed-square", title: "Trash is empty", text: "Deleted mail waits here for 30 days, then it's gone for good." },
 };
 
 export function Shell() {
@@ -555,6 +568,9 @@ function Window() {
   const inboxZero =
     route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
   const doneToday = settings?.doneToday;
+  // An empty folder is one centered page across the sheet, not an empty list beside an empty reading pane.
+  const folderEmpty =
+    route.view === "mail" && !route.addressId && !!EMPTY[box] && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
 
   const sharedCompose = (id: Id<"drafts">, threadId?: Id<"threads">) => {
     setComposeId(id);
@@ -652,6 +668,7 @@ function Window() {
         </div>
       </div>
     );
+  else if (folderEmpty && !composeId) body = <EmptyStage {...EMPTY[box]!} />;
   else if (route.view === "drafts")
     body = (
       <div className="panes">
