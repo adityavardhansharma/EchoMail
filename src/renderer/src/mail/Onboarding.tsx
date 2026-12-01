@@ -57,21 +57,27 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [cursor, history, lesson, onDone, rows, step]);
 
+  const keyName = (k: string) => k.replace("mod+", "Ctrl ").toUpperCase();
   return (
     <div className="fixed inset-0 z-50 grid bg-window" style={{ gridTemplateRows: "40px minmax(0,1fr) 34px" }}>
       <header className="titlebar">
         <span className="mark" />
         <b className="font-semibold tracking-tight">EchoMail</b>
-        <span className="mono text-ink-faint">/ lesson · sample inbox, your mail is untouched</span>
+        <span className="mono text-ink-faint">/ lessons</span>
+        <span className="flex-1" />
+        <span className="tg h mr-2">Practice mode · your mail is untouched</span>
       </header>
       <div className="flex min-h-0 flex-col gap-2 px-2 md:flex-row md:gap-0">
-        <aside className="flex w-full flex-none flex-row flex-wrap gap-2 px-3 py-2 md:w-[220px] md:flex-col md:gap-1.5 md:py-4">
-          <span className="d3 mb-1 w-full md:w-auto">Six keys</span>
+        <aside className="flex w-full flex-none flex-col gap-1 px-2 py-2 md:w-[232px] md:py-3">
+          <div className="px-2.5 pb-3">
+            <div className="text-[14px] font-semibold tracking-[-0.01em]">Learn the keys</div>
+            <p className="m-0 mt-1 text-[12px] leading-[18px] text-ink-faint">Six short lessons on a sample inbox. Each one takes a single key press.</p>
+          </div>
           {LESSONS.map((l, i) => (
-            <div key={l.key} className={`flex items-center gap-2.5 ${i === step ? "" : i < step ? "d3" : "text-ink-soft"}`}>
-              <Kbd keys={[l.key.replace("mod+", "Ctrl ").toUpperCase()]} />
-              <span>{l.label}</span>
-              {i < step && <span className="ml-auto mono d3">✓</span>}
+            <div key={l.key} className={`lesson-step ${i === step ? "on" : i < step ? "done" : ""}`} aria-current={i === step ? "step" : undefined}>
+              <span className="num">{i < step ? "✓" : i + 1}</span>
+              <span className="flex-1">{l.title}</span>
+              <Kbd keys={[keyName(l.key)]} />
             </div>
           ))}
         </aside>
@@ -79,6 +85,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           <div className="pane list">
             <div className="ph">
               <span className="pt">Sample inbox</span>
+              <span className="tg h">practice</span>
             </div>
             <div className="pt-1.5">
               {rows.map((r, i) => (
@@ -93,26 +100,39 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   </div>
                 </div>
               ))}
+              {!rows.length && <div className="p-6 d3">All cleared. Press Z to bring one back.</div>}
             </div>
           </div>
-          <div className="pane relative grid place-items-center">
-            <div className="rings pointer-events-none absolute inset-0" aria-hidden />
+          <div className="pane stage">
+            <div className="rings" aria-hidden />
             {lesson && (
-              <div className="relative flex max-w-[380px] flex-col items-center gap-4 text-center">
-                <div className="key" style={{ minHeight: 84, minWidth: 96, justifyContent: "center", flexDirection: "column", background: "linear-gradient(var(--primary-top), var(--primary))", color: "var(--on-primary)", borderColor: "transparent" }}>
-                  <b style={{ fontSize: 22 }}>{lesson.key.replace("mod+", "Ctrl ").toUpperCase()}</b>
-                  <span style={{ color: "inherit", opacity: 0.7 }}>press it</span>
+              <div className="flex max-w-[400px] flex-col items-center text-center">
+                <span className="eyebrow">
+                  Lesson {step + 1} of {LESSONS.length}
+                </span>
+                <div className="progress mt-2.5 mb-8" aria-hidden>
+                  {LESSONS.map((_, i) => (
+                    <i key={i} className={i <= step ? "on" : ""} />
+                  ))}
                 </div>
-                <h1 className="m-0 text-[28px] font-semibold tracking-[-0.03em]">{lesson.title}</h1>
-                <p className="m-0 text-[13.5px] leading-[21px] text-ink-soft">{lesson.text}</p>
+                <div className="keycap-xl" key={step}>
+                  <b>{keyName(lesson.key)}</b>
+                  <span>press it</span>
+                </div>
+                <h1 className="m-0 mt-7 text-[28px] leading-[32px] font-semibold tracking-[-0.03em]">{lesson.title}</h1>
+                <p className="m-0 mt-2.5 text-[13.5px] leading-[21px] text-ink-soft">{lesson.text}</p>
               </div>
             )}
           </div>
         </main>
       </div>
       <footer className="echo">
-        <span className="echo-mode">Lesson {step + 1}/6</span>
-        <span className="echo-say">{echo}</span>
+        <span className="echo-mode">
+          Lesson {step + 1}/{LESSONS.length}
+        </span>
+        <span className="echo-say" key={echo}>
+          {echo}
+        </span>
         <span className="flex-1" />
         <span className="echo-hint">
           <Kbd keys={["Esc"]} />
