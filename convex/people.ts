@@ -100,6 +100,31 @@ export const contacts = query({
   },
 });
 
+/** One contact: their name, how you know them, latest mail from them, and whether they're allowed or blocked. */
+export const contact = query({
+  args: { sessionToken: v.string(), address: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const address = a.address.trim().toLowerCase();
+    const c = await ctx.db.query("contacts").withIndex("by_user", (q) => q.eq("userId", userId).eq("address", address)).unique();
+    if (!c) return null;
+    const recent = await ctx.db.query("messages").withIndex("by_from", (q) => q.eq("userId", userId).eq("fromAddress", address)).order("desc").take(6);
+    const entries = await listEntries(ctx, userId, address);
+    return {
+      address: c.address,
+      name: c.name ?? null,
+      nameSource: c.nameSource ?? null,
+      sent: c.sent,
+      received: c.received,
+      lastAt: c.lastAt,
+      since: c.createdAt,
+      list: entries[0] ? { list: entries[0].list, sender: entries[0].sender } : null,
+      recent: recent.map((m) => ({ id: m._id, threadId: m.threadId, subject: m.subject, snippet: m.snippet, date: m.date })),
+    };
+  },
+});
+
 export const lists = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, a) => {
