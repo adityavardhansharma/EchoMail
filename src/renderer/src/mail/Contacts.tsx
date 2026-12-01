@@ -27,11 +27,12 @@ export function ContactsScreen() {
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [current, setCurrent] = useState<string | null>(null);
+  const [sort, setSort] = useState<"recent" | "most" | "name">("recent");
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q), 150);
     return () => clearTimeout(t);
   }, [q]);
-  const data = useQuery(api.people.contacts, { sessionToken: token, q: debounced || undefined });
+  const data = useQuery(api.people.contacts, { sessionToken: token, q: debounced || undefined, sort });
   const rows = data?.rows ?? [];
   const cur = rows.find((r) => r.address === current) ?? rows[0];
 
@@ -42,6 +43,19 @@ export function ContactsScreen() {
           <span className="pt">Contacts</span>
           {data && <span className="mono d3">{data.total}</span>}
           <span className="flex-1" />
+          <div className="seg" role="tablist" aria-label="Sort contacts">
+            {(
+              [
+                ["recent", "Recent"],
+                ["most", "Most"],
+                ["name", "A–Z"],
+              ] as const
+            ).map(([k, label]) => (
+              <button key={k} role="tab" aria-selected={sort === k} onClick={() => setSort(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="contact-search">
           <span className="mono d3">/</span>
