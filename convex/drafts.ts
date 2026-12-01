@@ -20,7 +20,7 @@ import {
   snippetOf,
   type Addr,
 } from "./lib/mail";
-import { deleteBlobInMutation } from "./lib/storage";
+import { deleteBlobInMutation, ownsUploadKey, usingR2 } from "./lib/storage";
 import { firstNameOf, withSignature } from "./lib/templates";
 import { countDone, settingsFor } from "./settings";
 import { touchContacts } from "./people";
@@ -239,30 +239,45 @@ export const discard = mutation({
   },
 });
 
+async function attachBlob(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  a: { draftId: Id<"drafts">; blob: { kind: "r2"; key: string } | { kind: "convex"; storageId: Id<"_storage"> }; filename: string; size: number; contentType: string },
+) {
+  const d = await ownedDraft(ctx, userId, a.draftId);
+  if (!Number.isInteger(a.size) || a.size <= 0 || a.size > ATTACH_LIMIT_BYTES) fail("That file size looks wrong.");
+  if (a.blob.kind === "r2" && !ownsUploadKey(userId, a.blob.key)) fail("That upload isn't yours.");
+  if (a.blob.kind === "convex" && usingR2()) fail("That upload isn't yours.");
+  const current = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
+  const total = current.reduce((s, x) => s + x.size, 0) + a.size;
+  if (total > ATTACH_LIMIT_BYTES) fail("Attachments can add up to 30 MB per email.");
+  const id = await ctx.db.insert("attachments", {
+    userId,
+    draftId: d._id,
+    filename: a.filename.replace(/[\\/\r\n]/g, "_").slice(0, 255) || "file",
+    contentType: a.contentType.slice(0, 200) || "application/octet-stream",
+    size: a.size,
+    inline: false,
+    blob: a.blob,
+    status: "stored",
+    createdAt: Date.now(),
+  });
+  await ctx.db.patch(d._id, { updatedAt: Date.now() });
+  return id;
+}
+
 /** After the app uploaded a file to the target from attachments.uploadTarget. */
 export const attach = mutation({
   args: { sessionToken: v.string(), draftId: v.id("drafts"), blob: blobRef, filename: v.string(), size: v.number(), contentType: v.string() },
   handler: async (ctx, a) => {
     const userId = await requireUser(ctx, a.sessionToken);
-    const d = await ownedDraft(ctx, userId, a.draftId);
-    if (a.blob.kind === "r2" && !a.blob.key.startsWith(`up/${userId}/`)) fail("That upload isn't yours.");
-    const current = await ctx.db.query("attachments").withIndex("by_draft", (i) => i.eq("draftId", d._id)).collect();
-    const total = current.reduce((s, x) => s + x.size, 0) + a.size;
-    if (total > ATTACH_LIMIT_BYTES) fail("Attachments can add up to 30 MB per email.");
-    const id = await ctx.db.insert("attachments", {
-      userId,
-      draftId: d._id,
-      filename: a.filename.replace(/[\\/\r\n]/g, "_").slice(0, 255) || "file",
-      contentType: a.contentType.slice(0, 200) || "application/octet-stream",
-      size: a.size,
-      inline: false,
-      blob: a.blob,
-      status: "stored",
-      createdAt: Date.now(),
-    });
-    await ctx.db.patch(d._id, { updatedAt: Date.now() });
-    return id;
+    return attachBlob(ctx, userId, a);
   },
+});
+
+export const attachInternal = internalMutation({
+  args: { userId: v.id("users"), draftId: v.id("drafts"), blob: blobRef, filename: v.string(), size: v.number(), contentType: v.string() },
+  handler: async (ctx, { userId, ...rest }) => attachBlob(ctx, userId, rest),
 });
 
 export const detach = mutation({

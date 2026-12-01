@@ -49,9 +49,13 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
       headers["References"] = references.join(" ");
     }
     const attachments: OutgoingAttachment[] = [];
+    let totalBytes = 0;
     for (const at of s.attachments) {
       if (!at.blob) continue;
-      attachments.push({ filename: at.filename, content: base64FromBytes(await getBlobBytes(ctx, at.blob)), content_type: at.contentType });
+      const bytes = await getBlobBytes(ctx, at.blob);
+      totalBytes += bytes.length;
+      if (totalBytes > 30 * 1024 * 1024) throw new Error("Attachments can add up to 30 MB per email.");
+      attachments.push({ filename: at.filename, content: base64FromBytes(bytes), content_type: at.contentType });
     }
     const text = draft.body.replace(/\s+$/, "") + "\n";
     const html = textToHtml(text);

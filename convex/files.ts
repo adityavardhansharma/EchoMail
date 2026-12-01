@@ -4,7 +4,8 @@ import { v } from "convex/values";
 import { action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { getBlobBytes, signedUrl, uploadTarget as target, type UploadTarget } from "./lib/storage";
+import { getBlobBytes, headR2Size, ownsUploadKey, signedUrl, uploadTarget as target, type UploadTarget } from "./lib/storage";
+import { blobRef } from "./schema";
 
 type Fail = { ok: false; error: string };
 
@@ -30,12 +31,46 @@ export const signedUrls = action({
   handler: signedUrlsHandler,
 });
 
+const UPLOAD_MAX_BYTES = 60 * 1024 * 1024;
+const ATTACH_LIMIT_BYTES = 30 * 1024 * 1024;
+
 export const uploadTarget = action({
-  args: { sessionToken: v.string() },
+  args: { sessionToken: v.string(), size: v.optional(v.number()), contentType: v.optional(v.string()) },
   handler: async (ctx, a): Promise<{ ok: true; target: UploadTarget } | Fail> => {
     const userId = await userOf(ctx, a.sessionToken);
     if (!userId) return { ok: false, error: "You're signed out. Sign in again." };
-    return { ok: true, target: await target(ctx, userId) };
+    if (a.size !== undefined && (!Number.isInteger(a.size) || a.size <= 0 || a.size > UPLOAD_MAX_BYTES)) {
+      return { ok: false, error: "That file size looks wrong." };
+    }
+    return {
+      ok: true,
+      target: await target(ctx, userId, a.size ? { size: a.size, contentType: a.contentType || "application/octet-stream" } : undefined),
+    };
+  },
+});
+
+/** Verifies the uploaded object's real size via R2 HEAD before attaching it to a draft. */
+export const attachUpload = action({
+  args: { sessionToken: v.string(), draftId: v.id("drafts"), blob: blobRef, filename: v.string(), size: v.number(), contentType: v.string() },
+  handler: async (ctx, a): Promise<Id<"attachments">> => {
+    const userId = await userOf(ctx, a.sessionToken);
+    if (!userId) throw new Error("You're signed out. Sign in again.");
+    let realSize = a.size;
+    if (a.blob.kind === "r2") {
+      if (!ownsUploadKey(userId, a.blob.key)) throw new Error("That upload isn't yours.");
+      const head = await headR2Size(a.blob.key);
+      if (head === null) throw new Error("Upload not found in storage.");
+      if (head <= 0 || head > ATTACH_LIMIT_BYTES) throw new Error("That file size looks wrong.");
+      realSize = head;
+    }
+    return ctx.runMutation(internal.drafts.attachInternal, {
+      userId,
+      draftId: a.draftId,
+      blob: a.blob,
+      filename: a.filename,
+      size: realSize,
+      contentType: a.contentType,
+    });
   },
 });
 
