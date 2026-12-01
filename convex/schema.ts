@@ -66,6 +66,15 @@ export const ruleActions = v.object({
   forwardTo: v.optional(v.string()),
 });
 
+export const broadcastBlock = v.object({
+  type: v.union(v.literal("heading"), v.literal("text"), v.literal("image"), v.literal("button"), v.literal("divider")),
+  text: v.optional(v.string()),
+  url: v.optional(v.string()),
+  alt: v.optional(v.string()),
+  href: v.optional(v.string()),
+  label: v.optional(v.string()),
+});
+
 export default defineSchema({
   users: defineTable({
     username: v.string(), // lowercase, unique
@@ -123,6 +132,7 @@ export default defineSchema({
     routeId: v.string(),
     webhookSecret: encrypted,
     connectedAt: v.number(),
+    eventsVersion: v.optional(v.number()), // Phase 5: the webhook also carries delivery, open and click events
   })
     .index("by_user", ["userId"])
     .index("by_route", ["routeId"])
@@ -225,6 +235,8 @@ export default defineSchema({
     // Phase 4: shared inboxes
     assigneeId: v.optional(v.id("users")),
     teamStatus: v.optional(v.union(v.literal("open"), v.literal("pending"), v.literal("done"))), // unset = open
+    // Phase 5: the broadcast this thread collects replies for
+    broadcastId: v.optional(v.id("broadcasts")),
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -351,6 +363,7 @@ export default defineSchema({
     followUpDays: v.number(), // default for "bring it back if nobody replies"; 0 = off by default
     coach: v.boolean(), // shortcut hints when the mouse is used
     onboarded: v.boolean(),
+    postalAddress: v.optional(v.string()), // Phase 5: required in every broadcast footer
     doneToday: v.optional(v.object({ day: v.string(), count: v.number(), firstAt: v.number(), lastAt: v.number() })),
   }).index("by_user", ["userId"]),
 
@@ -536,4 +549,92 @@ export default defineSchema({
     .index("by_thread", ["threadId", "at"])
     .index("by_user", ["userId", "threadId"]),
 
+  // ---------------- Phase 5: broadcasts & lists ----------------
+
+  lists: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    description: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index("by_user", ["userId", "name"]),
+
+  listContacts: defineTable({
+    userId: v.id("users"),
+    listId: v.id("lists"),
+    email: v.string(),
+    name: v.optional(v.string()),
+    fields: v.record(v.string(), v.string()),
+    tags: v.array(v.string()),
+    status: v.union(v.literal("pending"), v.literal("subscribed"), v.literal("unsubscribed"), v.literal("bounced"), v.literal("complained")),
+    source: v.union(v.literal("manual"), v.literal("csv"), v.literal("form")),
+    confirmSentAt: v.optional(v.number()),
+    subscribedAt: v.optional(v.number()),
+    unsubscribedAt: v.optional(v.number()),
+    opens: v.number(),
+    clicks: v.number(),
+    lastActivityAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_list", ["listId", "email"])
+    .index("by_list_status", ["listId", "status"])
+    .index("by_user", ["userId"]),
+
+  /** A hosted signup endpoint for a list, embeddable on the user's website. */
+  signupForms: defineTable({
+    userId: v.id("users"),
+    listId: v.id("lists"),
+    publicId: v.string(),
+    name: v.string(),
+    doubleOptIn: v.boolean(),
+    fromAddressId: v.id("addresses"),
+    tags: v.array(v.string()), // added to everyone who signs up here
+    successUrl: v.optional(v.string()),
+    submissions: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_public", ["publicId"])
+    .index("by_user", ["userId"]),
+
+  broadcasts: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    subject: v.string(),
+    preheader: v.optional(v.string()),
+    fromAddressId: v.optional(v.id("addresses")),
+    replyToAddressId: v.optional(v.id("addresses")), // replies land in this inbox, threaded under the broadcast
+    listId: v.optional(v.id("lists")),
+    segment: v.optional(v.object({ tags: v.optional(v.array(v.string())), field: v.optional(v.object({ key: v.string(), value: v.string() })), engagement: v.optional(v.union(v.literal("opened"), v.literal("clicked"), v.literal("notOpened"))) })),
+    blocks: v.array(broadcastBlock),
+    status: v.union(v.literal("draft"), v.literal("scheduled"), v.literal("sending"), v.literal("sent"), v.literal("failed")),
+    isTemplate: v.optional(v.boolean()),
+    sendAt: v.optional(v.number()),
+    sendJob: v.optional(v.id("_scheduled_functions")),
+    sentAt: v.optional(v.number()),
+    recipients: v.number(),
+    sentCount: v.number(),
+    stats: v.object({ delivered: v.number(), opened: v.number(), clicked: v.number(), bounced: v.number(), complained: v.number(), unsubscribed: v.number(), failed: v.number() }),
+    threadId: v.optional(v.id("threads")),
+    rootMessageId: v.optional(v.string()),
+    error: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId", "updatedAt"]),
+
+  /** One per recipient of a broadcast: what Resend reported back about it. */
+  broadcastSends: defineTable({
+    userId: v.id("users"),
+    broadcastId: v.id("broadcasts"),
+    contactId: v.id("listContacts"),
+    email: v.string(),
+    status: v.union(v.literal("queued"), v.literal("sent"), v.literal("delivered"), v.literal("bounced"), v.literal("complained"), v.literal("failed")),
+    resendId: v.optional(v.string()),
+    openedAt: v.optional(v.number()),
+    clickedAt: v.optional(v.number()),
+    error: v.optional(v.string()),
+    at: v.number(),
+  })
+    .index("by_broadcast", ["broadcastId", "status"])
+    .index("by_resend", ["resendId"])
+    .index("by_contact", ["contactId", "at"])
+    .index("by_user", ["userId"]),
 });
