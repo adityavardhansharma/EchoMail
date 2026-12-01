@@ -21,6 +21,8 @@ import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../
 import { Onboarding } from "../mail/Onboarding";
 import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
+import { ListsScreen } from "../mail/Lists";
+import { BroadcastsScreen } from "../mail/Broadcasts";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -30,7 +32,10 @@ type Route =
   | { view: "domains" }
   | { view: "aliases" }
   | { view: "settings" }
-  | { view: "shared"; addressId: Id<"addresses"> };
+  | { view: "shared"; addressId: Id<"addresses"> }
+  | { view: "lists" }
+  | { view: "broadcasts" }
+  | { view: "thread"; id: Id<"threads"> };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
@@ -357,6 +362,8 @@ function Window() {
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
+    { group: "Go to", label: "Broadcasts", keys: ["G", "B"], run: () => go({ view: "broadcasts" }) },
+    { group: "Go to", label: "Lists", run: () => go({ view: "lists" }) },
     ...(team?.inboxes ?? []).map((t) => ({ group: "Team", label: t.address, run: () => go({ view: "shared", addressId: t.addressId }) })),
     { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
@@ -403,6 +410,7 @@ function Window() {
       "g !": () => go({ view: "mail", box: "spam" }),
       "g #": () => go({ view: "mail", box: "trash" }),
       "g d": () => go({ view: "drafts" }),
+      "g b": () => go({ view: "broadcasts" }),
       z: () => echo?.undo?.(),
       ...(listView
         ? {
@@ -437,7 +445,7 @@ function Window() {
             "]": () => viewMode === "sections" && setFolded(new Set()),
             Escape: () => (focus ? setFocus(false) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined),
           }
-        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && go({ view: "mail", box: "inbox" }) }),
+        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && go({ view: "mail", box: "inbox" }) }),
     },
     // Onboarding takes the keyboard while it's showing.
     { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
@@ -537,8 +545,27 @@ function Window() {
   };
 
   let body: React.ReactNode;
-  if (composeId && route.view === "shared") body = <div className="panes">{rightPane}</div>;
+  if (composeId && (route.view === "shared" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
+  else if (route.view === "lists") body = <ListsScreen />;
+  else if (route.view === "broadcasts") body = <BroadcastsScreen onOpenThread={(id) => go({ view: "thread", id })} />;
+  else if (route.view === "thread")
+    body = (
+      <div className="panes">
+        <ThreadView
+          threadId={route.id}
+          position=""
+          onReply={(m, id) => void compose(m, id)}
+          actions={
+            <Button className="s" keys={["Esc"]} onClick={() => go({ view: "broadcasts" })}>
+              Back
+            </Button>
+          }
+          loadImagesKey={loadImagesKey}
+          onSearch={searchFor}
+        />
+      </div>
+    );
   else if (route.view === "domains") body = <Domains />;
   else if (route.view === "aliases") body = <AliasesScreen onNew={() => setOverlay("alias")} onSearch={searchFor} />;
   else if (route.view === "settings")
@@ -745,6 +772,12 @@ function Window() {
                 ? (sender?.name ?? "Sender")
                 : route.view === "shared"
                   ? "Team"
+                  : route.view === "lists"
+                    ? "Lists"
+                    : route.view === "broadcasts"
+                      ? "Broadcasts"
+                      : route.view === "thread"
+                        ? "Thread"
                 : viewMode !== "classic"
                   ? `${VIEW_LABEL[viewMode]}${specs.length > 1 ? ` · ${spec.label}` : ""}`
                   : BOX_LABEL[box];
@@ -758,12 +791,16 @@ function Window() {
           ? [[["Space"], "next issue"], [["↵"], "open"], [["U"], "unsubscribe"], [["Tab"], "next stream"]]
           : route.view === "shared"
             ? SHARED_HINTS
+            : route.view === "lists"
+              ? [[["J", "K"], "move"], [["N"], "add contacts"], [["Ctrl", "K"], "commands"]]
+              : route.view === "broadcasts"
+                ? [[["N"], "new"], [["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "schedule"], [["J", "K"], "move"]]
           : route.view === "aliases"
             ? [[["X"], "turn off"], [["Y"], "copy"], [["D"], "change destination"], [["Ctrl", "Shift", "A"], "new, from anywhere"]]
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
-              ? [[["1"], "…7 sections"], [["Esc"], "close"]]
+              ? [[["1"], "…8 sections"], [["Esc"], "close"]]
               : listView
                 ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
                 : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
@@ -861,6 +898,13 @@ function Window() {
                 <span className="n">{team.invites.length}</span>
               </button>
             )}
+            <div className="side-label">Broadcasts</div>
+            <button className={route.view === "broadcasts" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
+              Broadcasts
+            </button>
+            <button className={route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "lists" })}>
+              Lists
+            </button>
             <div className="side-label">Privacy</div>
             <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
               Aliases

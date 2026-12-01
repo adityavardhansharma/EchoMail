@@ -32,11 +32,13 @@ export const update = mutation({
     followUpDays: v.optional(v.number()),
     coach: v.optional(v.boolean()),
     onboarded: v.optional(v.boolean()),
+    postalAddress: v.optional(v.string()),
   },
   handler: async (ctx, { sessionToken, ...patch }) => {
     const userId = await requireUser(ctx, sessionToken);
     if (patch.undoSeconds !== undefined) patch.undoSeconds = Math.max(0, Math.min(30, Math.round(patch.undoSeconds)));
     if (patch.followUpDays !== undefined) patch.followUpDays = Math.max(0, Math.min(60, Math.round(patch.followUpDays)));
+    if (patch.postalAddress !== undefined) patch.postalAddress = patch.postalAddress.trim().slice(0, 300);
     const existing = await ctx.db.query("settings").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
     const extra = patch.screener && !existing?.screener ? { screenerSince: Date.now() } : {};
     if (existing) await ctx.db.patch(existing._id, { ...patch, ...extra });
