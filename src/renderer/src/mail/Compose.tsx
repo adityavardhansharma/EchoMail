@@ -400,9 +400,14 @@ export function Compose({
         <span className="pt">{TITLES[draft.mode]}</span>
         <span className="mono d3">{savedAt ? `draft saved ${ago(savedAt)}` : "draft"}</span>
         <span className="flex-1" />
-        <span className="echo-hint mono d3">
-          <span className="k">Esc</span>keep as draft
-        </span>
+        <Button className="s ghost" keys={["Esc"]} title="Save this draft and close the editor" onClick={() => void close()}>
+          Save draft
+        </Button>
+        <button className="winbtn" aria-label="Close (kept as a draft)" title="Close · kept as a draft" onClick={() => void close()}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+        </button>
       </div>
       <div className="fl">
         <span className="d3">From</span>

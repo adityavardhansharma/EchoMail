@@ -96,17 +96,25 @@ function AddDomain({ onDone, onCancel }: { onDone: (id: Id<"domains">) => void; 
   );
 }
 
-function NewAddress({ d }: { d: Domain }) {
+function NewAddress({ d, startOpen }: { d: Domain; startOpen: boolean }) {
   const { token, say } = useMail();
   const create = useMutation(api.domains.createAddress);
   const [local, setLocal] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(startOpen);
   if (!d.unlocked)
-    return <div className="note mx-7 mb-6">Addresses unlock once the records above verify. Add them at your registrar, then press V to check.</div>;
+    return <div className="note mt-3">Addresses unlock once the DNS records below verify. Add them at your registrar, then press V to check.</div>;
+  if (!open)
+    return (
+      <button className="addr-row add" onClick={() => setOpen(true)}>
+        <span className="mono d3 w-[7px] text-center">+</span>
+        New address
+      </button>
+    );
   return (
     <form
-      className="mx-7 mb-6 flex flex-col gap-3"
+      className="mt-4 flex flex-col gap-3"
       onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
@@ -122,7 +130,7 @@ function NewAddress({ d }: { d: Domain }) {
     >
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[180px] flex-1 max-w-[260px]">
-          <Field label="New address" mono placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
+          <Field label="New address" mono autoFocus={!startOpen} placeholder="me" value={local} onChange={(e) => setLocal(e.target.value)} trailing={<span className="mono d3">@{d.name}</span>} />
         </div>
         <div className="min-w-[160px] flex-1 max-w-[240px]">
           <Field label="Name on sent mail" placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
@@ -130,6 +138,11 @@ function NewAddress({ d }: { d: Domain }) {
         <Button type="submit" variant="primary" disabled={!local.trim()} className="mb-[4px]">
           Create inbox
         </Button>
+        {!startOpen && (
+          <Button variant="ghost" className="mb-[4px]" onClick={() => (setOpen(false), setLocal(""), setName(""), setError(null))}>
+            Cancel
+          </Button>
+        )}
       </div>
       <ErrorNote>{error}</ErrorNote>
     </form>
@@ -145,7 +158,7 @@ function DomainOptions({ d }: { d: Domain }) {
     <button type="button" role="switch" aria-checked={on} aria-label={label} className={`sw ${on ? "on" : ""}`} onClick={onChange} />
   );
   return (
-    <div className="mx-7 mt-6 flex flex-col">
+    <div className="mt-8 flex flex-col">
       <div className="d3 mb-1">Aliases</div>
       <div className="row-setting">
         <div className="flex flex-1 flex-col gap-0.5">
@@ -210,99 +223,94 @@ function DomainDetail({ d }: { d: Domain }) {
   d.records.slice(0, 9).forEach((_, i) => (keys[String(i + 1)] = () => copy(i)));
   useKeys(keys);
 
-  const steps = [
-    ["Added", true],
-    ["Records verified", d.progress.done === d.progress.total && d.progress.total > 0],
-    ["Receiving", d.canReceive],
-    ["Sending", d.canSend],
-  ] as const;
+  const verified = d.status === "verified";
+  // Records matter while setting up; once verified they fold away (and open again if anything breaks).
+  const [dnsOpen, setDnsOpen] = useState(!verified);
+  useEffect(() => setDnsOpen(!verified), [verified, d.id]);
+  const can = [d.canReceive && "receiving", d.canSend && "sending"].filter(Boolean).join(" and ");
+  const summary = verified
+    ? can
+      ? `Verified · ${can}`
+      : "Verified"
+    : d.status === "failed"
+      ? "Records not found"
+      : `${d.progress.done} of ${d.progress.total} records verified`;
+
+  const dns = (
+    <section className={verified ? "mt-8" : "mt-7"}>
+      <button className="sec-head fold" aria-expanded={dnsOpen} onClick={() => setDnsOpen((o) => !o)}>
+        <span className="mono w-3">{dnsOpen ? "▾" : "▸"}</span>
+        <span>DNS records</span>
+        <span className="mono d3">
+          {d.progress.done}/{d.progress.total} verified
+        </span>
+      </button>
+      {dnsOpen && (
+        <div className="dns">
+          {d.records.map((r, i) => (
+            <div key={`${r.record}-${r.name}-${r.type}-${i}`} className="dns-row">
+              {r.status === "verified" ? <span className="dns-ok" aria-label="verified" title="verified" /> : <Status s={r.status} />}
+              <span className="mono dns-type">{r.type}</span>
+              <span className="mono dns-name" title={r.record} data-selectable>
+                {r.name || "@"}
+              </span>
+              <span className="mono d2 dns-value" title={r.value} data-selectable>
+                {r.priority != null && <span className="d3">{r.priority} </span>}
+                {r.value}
+              </span>
+              <button className="btn s ghost dns-copy" onClick={() => copy(i)} aria-label={`Copy ${r.type} ${r.name}`}>
+                Copy{i < 9 && <span className="k">{i + 1}</span>}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <div className="scroll">
-      <div className="border-b border-line px-7 pt-6 pb-5">
-        <span className="d3">
-          {d.status === "verified" ? "Verified" : "Under verification"} · <span className="mono">{d.region}</span>
-        </span>
-        <h1 className="mt-1.5 mb-4 text-[30px] leading-[34px] font-semibold tracking-[-0.03em]" data-selectable>
-          {d.name}
-        </h1>
-        <div className="flex flex-wrap items-center gap-4 text-[11.5px] font-medium">
-          {steps.map(([label, ok], i) => (
-            <span key={label} className={`flex items-center gap-1.5 ${ok ? "" : "d3"}`}>
-              {i > 0 && <span className="d3 mr-2">——</span>}
-              <span className={`st ${ok ? "ok" : "none"}`} />
-              {label}
+      <div className="domain-page">
+        <header className="domain-head">
+          <h1 className="m-0 text-[30px] leading-[34px] font-semibold tracking-[-0.03em]" data-selectable>
+            {d.name}
+          </h1>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12.5px]">
+            <span className={`st ${verified ? "ok" : d.status === "failed" ? "bad" : "wait"}`} aria-hidden />
+            <span className="font-medium">{summary}</span>
+            <span className="mono d3">
+              {d.region} · checked {ago(d.checkedAt, now)}
             </span>
-          ))}
-        </div>
-      </div>
-      <table className="tbl">
-        <colgroup>
-          <col style={{ width: 40 }} />
-          <col style={{ width: 70 }} />
-          <col style={{ width: "22%" }} />
-          <col />
-          <col style={{ width: 56 }} />
-          <col style={{ width: 64 }} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th />
-            <th>Type</th>
-            <th>Name</th>
-            <th>Value</th>
-            <th>Prio</th>
-            <th className="rt">Copy</th>
-          </tr>
-        </thead>
-        <tbody>
-          {d.records.map((r, i) => (
-            <tr key={`${r.record}-${r.name}-${r.type}-${i}`}>
-              <td>
-                <Status s={r.status} />
-              </td>
-              <td className="mono">{r.type}</td>
-              <td className="mono wrap" title={r.record}>
-                {r.name}
-              </td>
-              <td className="mono d2 wrap">{r.value}</td>
-              <td className="mono">{r.priority ?? ""}</td>
-              <td className="rt">
-                <button className="k" onClick={() => copy(i)} aria-label={`Copy ${r.type} ${r.name}`} style={{ cursor: "pointer" }}>
-                  {i < 9 ? i + 1 : "⧉"}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="mx-7 my-5 flex items-center gap-2.5 rounded-[10px] border border-edge bg-raised px-3.5 py-3">
-        <span className={`st ${d.status === "verified" ? "ok" : d.status === "failed" ? "bad" : "wait"}`} />
-        <span className="flex-1 text-[12.5px]">
-          {d.status === "verified"
-            ? "Everything checks out."
-            : d.status === "failed"
-              ? "Resend couldn't find these records. Check names and values at your registrar (some add the domain to the name for you), then check again."
-              : "DNS changes can take a few minutes to an hour. EchoMail watches and updates live."}
-          <span className="mono d3"> · checked {ago(d.checkedAt, now)}</span>
-        </span>
-        <Button className="s" keys={["V"]} busy={busy} onClick={() => void check()}>
-          Check now
-        </Button>
-      </div>
-      <DomainOptions d={d} />
-      <div className="mx-7 mb-3 mt-6 d3">Addresses</div>
-      {d.addresses.length > 0 && (
-        <div className="mx-7 mb-5 flex flex-col">
+            <span className="flex-1" />
+            <Button className="s" keys={["V"]} busy={busy} onClick={() => void check()}>
+              Check now
+            </Button>
+          </div>
+          {!verified && (
+            <p className="m-0 mt-3 max-w-[620px] text-[12.5px] leading-[19px] text-ink-soft">
+              {d.status === "failed"
+                ? "Resend couldn't find these records. Check names and values at your registrar (some add the domain to the name for you), then check again."
+                : "Add the records below at your registrar. DNS changes can take a few minutes to an hour; EchoMail watches and updates live."}
+            </p>
+          )}
+        </header>
+        {!verified && dns}
+        <section className="mt-7">
+          <div className="sec-head">
+            <span>Addresses</span>
+            <span className="mono d3">{d.addresses.length}</span>
+          </div>
           {d.addresses.map((a) => (
-            <div key={a.id} className="flex h-10 items-center gap-3 border-b border-line">
+            <div key={a.id} className="addr-row">
               <span className="g person x" />
-              <span className="mono">{a.address}</span>
-              <span className="d3">{a.displayName}</span>
+              <span className="mono" data-selectable>
+                {a.address}
+              </span>
+              <span className="d3 truncate">{a.displayName}</span>
               <span className="flex-1" />
               <Button
                 variant="ghost"
-                className="s"
+                className="s reveal"
                 onClick={() =>
                   void attempt(async () => {
                     await remove({ sessionToken: token, addressId: a.id });
@@ -314,9 +322,11 @@ function DomainDetail({ d }: { d: Domain }) {
               </Button>
             </div>
           ))}
-        </div>
-      )}
-      <NewAddress d={d} />
+          <NewAddress d={d} startOpen={d.addresses.length === 0} />
+        </section>
+      <DomainOptions d={d} />
+      {verified && dns}
+      </div>
     </div>
   );
 }

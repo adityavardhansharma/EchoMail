@@ -83,15 +83,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* sidebar */
 .side { width: 212px; flex: none; padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 1px; }
 .side-label { margin: 12px 8px 4px; font-size: 11.5px; font-weight: 500; color: var(--ink-faint); }
-.si { position: relative; display: flex; align-items: center; height: 27px; padding: 0 8px 0 12px; border: 1px solid transparent; border-radius: 8px; color: var(--ink-soft); background: none; text-align: left; width: 100%; font-size: 12.5px; }
+.si { position: relative; display: flex; align-items: center; height: 28px; padding: 0 8px 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--ink-soft); background: none; text-align: left; width: 100%; font-size: 12.5px; }
 .si:hover { background: var(--lift); color: var(--ink); }
 .si .n { margin-left: auto; }
 .si.on { color: var(--ink); font-weight: 550; background: linear-gradient(var(--key), var(--raised)); border-color: var(--line); box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px var(--shade); }
-.si.on::before { content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--ink); }
 .av { width: 24px; height: 24px; flex: none; border-radius: 8px; background: var(--lift); display: inline-grid; place-items: center; font: 500 9.5px/1 var(--font-mono); color: var(--ink-soft); text-transform: uppercase; }
 
 /* the echo line */
-.echo { display: flex; align-items: center; gap: 16px; padding: 0 14px 0 10px; font: 450 11.5px/1 var(--font-sans); color: var(--ink-faint); white-space: nowrap; overflow: hidden; }
+.echo { display: flex; align-items: center; gap: 16px; padding: 0 16px; font: 450 11.5px/1 var(--font-sans); color: var(--ink-faint); white-space: nowrap; overflow: hidden; }
 .echo-mode { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 7px; background: var(--lift); color: var(--ink); font-weight: 600; }
 .echo-mode::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
 .echo-say { color: var(--ink); animation: fade .18s ease-out both; }
@@ -112,7 +111,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .lesson-step { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 9px; color: var(--ink-soft); font-size: 12.5px; position: relative; }
 .lesson-step .num { width: 16px; font: 450 11px var(--font-mono); color: var(--ink-faint); text-align: right; flex: none; }
 .lesson-step.on { color: var(--ink); font-weight: 550; background: linear-gradient(var(--key), var(--raised)); border-color: var(--line); box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px var(--shade); }
-.lesson-step.on::before { content: ""; position: absolute; left: 3px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--ink); }
 .lesson-step.done { color: var(--ink-faint); }
 .lesson-step.done .k { opacity: .6; }
 .progress { display: flex; gap: 4px; }
@@ -134,6 +132,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side .si .n { font: 450 11px var(--font-mono); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .side .si.on .n { color: var(--ink-soft); }
 .si.ad { font-family: var(--font-mono); font-size: 11.5px; }
+.acct { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px 0 6px; border: 1px solid transparent; border-radius: 9px; background: none; font-weight: 600; text-align: left; color: var(--ink); }
+.acct:hover, .acct.open { background: var(--lift); }
+.acct.here { border-color: var(--line); }
+.acct svg { color: var(--ink-faint); }
+.menu.acct-menu { top: calc(100% + 4px); left: 0; right: 0; min-width: 0; }
+.menu button[aria-current="page"] { color: var(--ink); background: var(--lift); }
+.menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.side-gap { height: 10px; flex: none; }
+.si.more { gap: 6px; color: var(--ink-faint); font-size: 12px; }
 .si .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .panes { display: flex; min-width: 0; min-height: 0; flex: 1; }
@@ -142,6 +149,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pane.stage { display: grid; place-items: center; position: relative; overflow: hidden; padding: 32px 24px; }
 .pane.stage > .rings { position: absolute; inset: 0; pointer-events: none; }
 .pane.stage > :not(.rings) { position: relative; }
+.pane.stage.quiet > .rings { opacity: .6; }
+.pane.stage.idle { background: color-mix(in srgb, var(--window) 25%, transparent); }
+.stage-glyph { color: var(--ink-soft); flex: none; }
 .pane.list { flex: none; width: 404px; border-right: 1px solid var(--line); }
 .pane.detail { flex: none; width: 360px; border-left: 1px solid var(--line); }
 .pane.domains-list { flex: none; width: 300px; border-right: 1px solid var(--line); }
@@ -165,7 +175,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .r.u .f { font-weight: 600; }
 .r.u .b b { font-weight: 550; }
 .r.u .b span { color: var(--ink-soft); }
-.r.cur::before { content: ""; position: absolute; left: 2px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--ink); }
+/* The open thread is the lifted row. A keyboard cursor away from it gets a faint ring, never a bar. */
+.r.cur:not(.sel) { box-shadow: inset 0 0 0 1px var(--edge); }
 .r.sel { background: var(--lift); box-shadow: inset 0 1px 0 var(--highlight); }
 .r .star { color: var(--ink); font-size: 11px; }
 .g { display: inline-block; width: 7px; height: 7px; border-radius: 1.5px; background: var(--ink-faint); opacity: .7; flex: none; }
@@ -241,6 +252,25 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 .dm { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); width: 100%; background: none; text-align: left; }
 .dm:hover { background: color-mix(in srgb, var(--lift) 55%, transparent); }
 .dm.on { background: var(--lift); }
+/* domain page: one readable column, like the reader */
+.domain-page { max-width: 820px; padding: 28px 32px 48px; }
+.domain-head { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.sec-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--ink-faint); }
+.addr-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+.addr-row .reveal { opacity: 0; transition: opacity .12s; }
+.addr-row:hover .reveal, .addr-row .reveal:focus-visible { opacity: 1; }
+.addr-row.add { color: var(--ink-soft); border-bottom: 0; }
+.addr-row.add:hover { color: var(--ink); }
+.sec-head.fold { border: 0; background: none; padding: 0; height: 24px; cursor: pointer; }
+.sec-head.fold:hover { color: var(--ink-soft); }
+.dns { border-top: 1px solid var(--line); }
+.dns-row { display: grid; grid-template-columns: 14px 52px minmax(90px, 160px) minmax(0, 1fr) auto; align-items: center; gap: 12px; height: 40px; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.dns-row > * { min-width: 0; }
+.dns-name, .dns-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-ok { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); justify-self: center; }
+.dns-row .st { width: 10px; height: 10px; justify-self: center; }
+.dns-copy { opacity: .55; }
+.dns-row:hover .dns-copy, .dns-copy:focus-visible { opacity: 1; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
 .tbl th { text-align: left; height: 34px; padding: 0 14px; border-bottom: 1px solid var(--line); font: 500 11.5px var(--font-sans); color: var(--ink-faint); }
 .tbl td { height: 42px; padding: 0 14px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

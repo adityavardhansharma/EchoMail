@@ -8,6 +8,8 @@ import { useKeys } from "../lib/keys";
 import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
+import { AccountMenu } from "../mail/AccountMenu";
+import { EmptyStage, NothingOpen, type StageShape } from "../mail/Empty";
 import { ThreadList } from "../mail/ThreadList";
 import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/ThreadView";
 import { Compose } from "../mail/Compose";
@@ -73,6 +75,18 @@ const BOX_NOTE: Partial<Record<Box, string>> = {
   spam: "images stay off here",
 };
 
+/** What an empty folder says, in the shape language: dashed = waiting, square = records, diamond = spam. */
+const EMPTY: Partial<Record<Box, { shape: StageShape; title: string; text: string; keys?: [string[], string][] }>> = {
+  later: { shape: "dashed-circle", title: "Nothing waiting on you", text: "Press L on a thread to set it aside for a reply. Answer them in one pass; replying clears them.", keys: [[["G", "I"], "back to inbox"]] },
+  snoozed: { shape: "moon", title: "Nothing snoozed", text: "Snoozed threads leave the inbox and come back on their own at the time you pick.", keys: [[["H"], "snooze a thread"]] },
+  sent: { shape: "arrow", title: "Nothing sent yet", text: "Mail you send from any of your addresses shows up here.", keys: [[["C"], "compose"]] },
+  aside: { shape: "square", title: "Nothing set aside", text: "Keep things you'll need again, like tickets or confirmations, out of the inbox without marking them done.", keys: [[["A"], "set aside"]] },
+  starred: { shape: "circle", title: "Nothing pinned", text: "Pinned threads stay at hand here until you unpin them.", keys: [[["S"], "pin a thread"]] },
+  archive: { shape: "ring", title: "Nothing done yet", text: "Threads you mark done land here, searchable forever.", keys: [[["E"], "mark done"]] },
+  spam: { shape: "diamond", title: "No spam", text: "Suspicious mail lands here with its images off. Nothing to look at right now." },
+  trash: { shape: "dashed-square", title: "Trash is empty", text: "Deleted mail waits here for 30 days, then it's gone for good." },
+};
+
 export function Shell() {
   return (
     <MailProvider>
@@ -114,6 +128,20 @@ function Window() {
   const [loadImagesKey, setLoadImagesKey] = useState(0);
   const [specIndex, setSpecIndex] = useState(0);
   const [folded, setFolded] = useState<Set<string>>(readFolded);
+  const [moreFolded, setMoreFolded] = useState(() => {
+    try {
+      return localStorage.getItem("echomail.more") !== "open";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("echomail.more", moreFolded ? "folded" : "open");
+    } catch {
+      /* per-viewer convenience only */
+    }
+  }, [moreFolded]);
   const [settingsAt, setSettingsAt] = useState<{ section?: SectionName; rule?: RuleDraft | null }>({});
   const [splitDraft, setSplitDraft] = useState({ name: "", query: "" });
   const searchInput = useRef<HTMLInputElement>(null);
@@ -532,7 +560,7 @@ function Window() {
       }}
     />
   ) : (
-    (threadView ?? <div className="pane empty d3">{route.view === "search" ? "Pick a result to read it." : "Nothing selected."}</div>)
+    (threadView ?? <NothingOpen count={rows.length} noun={route.view === "search" ? "result" : "thread"} />)
   );
 
   // Only "no addresses" once the list has loaded; while it loads the inbox stays blank rather than asking for setup.
@@ -540,6 +568,10 @@ function Window() {
   const inboxZero =
     route.view === "mail" && route.box === "inbox" && !route.addressId && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
   const doneToday = settings?.doneToday;
+  const addressEmpty = route.view === "mail" && !!route.addressId && box === "inbox" && list.status !== "LoadingFirstPage" && list.results.length === 0;
+  // An empty folder is one centered page across the sheet, not an empty list beside an empty reading pane.
+  const folderEmpty =
+    route.view === "mail" && !route.addressId && !!EMPTY[box] && !spec.query && !spec.kinds && list.status !== "LoadingFirstPage" && list.results.length === 0;
 
   const sharedCompose = (id: Id<"drafts">, threadId?: Id<"threads">) => {
     setComposeId(id);
@@ -549,8 +581,20 @@ function Window() {
   let body: React.ReactNode;
   if (composeId && (route.view === "shared" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
-  else if (route.view === "lists") body = <ListsScreen />;
-  else if (route.view === "broadcasts") body = <BroadcastsScreen onOpenThread={(id) => go({ view: "thread", id })} />;
+  else if (route.view === "lists" || route.view === "broadcasts")
+    body = (
+      <div className="pane">
+        <div className="tabs" role="tablist" aria-label="Broadcasts">
+          <button role="tab" aria-selected={route.view === "broadcasts"} className={`tab ${route.view === "broadcasts" ? "on" : ""}`} onClick={() => go({ view: "broadcasts" })}>
+            Broadcasts
+          </button>
+          <button role="tab" aria-selected={route.view === "lists"} className={`tab ${route.view === "lists" ? "on" : ""}`} onClick={() => go({ view: "lists" })}>
+            Lists
+          </button>
+        </div>
+        {route.view === "lists" ? <ListsScreen /> : <BroadcastsScreen onOpenThread={(id) => go({ view: "thread", id })} />}
+      </div>
+    );
   else if (route.view === "thread")
     body = (
       <div className="panes">
@@ -625,6 +669,22 @@ function Window() {
         </div>
       </div>
     );
+  else if (folderEmpty && !composeId) body = <EmptyStage {...EMPTY[box]!} />;
+  else if (addressEmpty && !composeId && address)
+    body = (
+      <EmptyStage
+        shape="ring"
+        title="Nothing here yet"
+        text={
+          <>
+            Mail sent to <span className="mono text-ink">{address.address}</span> lands here, and in Inbox with the rest.
+          </>
+        }
+        keys={[[["C"], "compose from it"], [["G", "I"], "all inboxes"]]}
+      />
+    );
+  else if (route.view === "drafts" && drafts?.length === 0 && !composeId)
+    body = <EmptyStage shape="dashed-square" title="No drafts" text="Anything you start and leave is kept here, and so is mail scheduled to send later." keys={[[["C"], "compose"], [["Esc"], "in compose keeps a draft"]]} />;
   else if (route.view === "drafts")
     body = (
       <div className="panes">
@@ -651,7 +711,7 @@ function Window() {
             {drafts?.length === 0 && <div className="p-6 d3">No drafts. Press C to write one.</div>}
           </div>
         </div>
-        {composeId ? rightPane : <div className="pane empty d3">Pick a draft to keep writing.</div>}
+        {composeId ? rightPane : <NothingOpen text="Pick a draft to keep writing" />}
       </div>
     );
   else if (isFeed && !composeId)
@@ -757,33 +817,29 @@ function Window() {
       </div>
     );
 
-  const mode = focus
-    ? "Focus"
-    : composeId
-      ? "Write"
-      : route.view === "search"
-        ? "Search"
-        : route.view === "domains" || route.view === "aliases"
-          ? route.view === "aliases"
-            ? "Aliases"
-            : "Domains"
-          : route.view === "settings"
-            ? "Settings"
-            : route.view === "drafts"
-              ? "Drafts"
-              : route.view === "sender"
-                ? (sender?.name ?? "Sender")
-                : route.view === "shared"
-                  ? "Team"
-                  : route.view === "lists"
-                    ? "Lists"
-                    : route.view === "broadcasts"
-                      ? "Broadcasts"
-                      : route.view === "thread"
-                        ? "Thread"
-                : viewMode !== "classic"
-                  ? `${VIEW_LABEL[viewMode]}${specs.length > 1 ? ` · ${spec.label}` : ""}`
-                  : BOX_LABEL[box];
+  // The everyday folders stay; the rest fold under More. A folded one still shows while open or when spam needs a look.
+  const boxItem = (box: Box, main: boolean, n?: number, promote = false) => ({
+    key: box,
+    label: BOX_LABEL[box],
+    main,
+    n,
+    promote,
+    on: route.view === "mail" && route.box === box && !route.addressId,
+    go: () => go({ view: "mail", box }),
+  });
+  const sideItems = [
+    boxItem("inbox", true, counts?.inbox),
+    boxItem("later", true, counts?.later),
+    boxItem("snoozed", true, counts?.snoozed),
+    ...(settings?.screener || counts?.screener ? [boxItem("screener", true, counts?.screener)] : []),
+    { key: "drafts", label: "Drafts", main: true, n: (counts?.drafts ?? 0) + (counts?.scheduled ?? 0), promote: false, on: route.view === "drafts", go: () => go({ view: "drafts" }) },
+    boxItem("sent", true),
+    boxItem("aside", false, counts?.aside),
+    boxItem("starred", false),
+    boxItem("archive", false),
+    boxItem("spam", false, counts?.spam, !!counts?.spam),
+    boxItem("trash", false),
+  ];
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
@@ -814,39 +870,32 @@ function Window() {
       <div className="flex min-h-0 pr-2">
         {!focus && (
           <nav className="side" aria-label="Mailboxes">
-            <div className="mb-2 flex h-8 flex-none items-center gap-2 px-1.5 font-semibold">
-              <span className="av">{me?.username.slice(0, 2) ?? "··"}</span>
-              <span className="truncate">{me?.username ?? "…"}</span>
-            </div>
+            <AccountMenu
+              name={me?.username ?? "…"}
+              current={route.view}
+              aliases={aliasData?.on ?? 0}
+              resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
+              onGo={(view) => go({ view })}
+              onReconnect={() => setOverlay("reconnect")}
+              onSignOut={() => void signOut()}
+            />
             <Button variant="primary" block keys={["C"]} onClick={() => void compose("new")}>
               Compose
             </Button>
             <div className="h-2 flex-none" />
-            {BOXES.filter((b) => b.box !== "screener" || settings?.screener || !!counts?.screener).map((b) => {
-              const on = route.view === "mail" && route.box === b.box && !route.addressId;
-              const n = b.box === "inbox" ? counts?.inbox : b.box === "later" ? counts?.later : b.box === "aside" ? counts?.aside : b.box === "snoozed" ? counts?.snoozed : b.box === "screener" ? counts?.screener : 0;
-              return (
-                <button key={b.box} className={on ? "si on" : "si"} aria-current={on ? "page" : undefined} onClick={() => go({ view: "mail", box: b.box })}>
-                  {b.label}
-                  {!!n && <span className="n">{n}</span>}
-                </button>
-              );
-            })}
-            <button className={route.view === "drafts" ? "si on" : "si"} onClick={() => go({ view: "drafts" })}>
-              Drafts
-              {!!(counts?.drafts || counts?.scheduled) && <span className="n">{counts!.drafts + counts!.scheduled}</span>}
+            {sideItems.filter((it) => it.main || !moreFolded || it.on || it.promote).map((it) => (
+              <button key={it.key} className={it.on ? "si on" : "si"} aria-current={it.on ? "page" : undefined} onClick={it.go}>
+                {it.label}
+                {!!it.n && <span className="n">{it.n}</span>}
+              </button>
+            ))}
+            <button className="si more" aria-expanded={!moreFolded} onClick={() => setMoreFolded((f) => !f)}>
+              <span className="mono d3 w-3">{moreFolded ? "▸" : "▾"}</span>
+              {moreFolded ? "More" : "Less"}
             </button>
-            {MORE.map((b) => {
-              const on = route.view === "mail" && route.box === b.box && !route.addressId;
-              return (
-                <button key={b.box} className={on ? "si on" : "si"} onClick={() => go({ view: "mail", box: b.box })}>
-                  {b.label}
-                  {b.box === "spam" && !!counts?.spam && <span className="n">{counts.spam}</span>}
-                </button>
-              );
-            })}
-            {addresses.length > 0 && <div className="side-label">Inboxes</div>}
-            {addresses.map((a) => {
+            {/* With one address its inbox is just Inbox, so the group only appears from two on. */}
+            {addresses.length > 1 && <div className="side-label">Inboxes</div>}
+            {addresses.length > 1 && addresses.map((a) => {
               const on = route.view === "mail" && route.addressId === a.id;
               const n = counts?.byAddress[a.id] ?? 0;
               return (
@@ -901,41 +950,11 @@ function Window() {
                 <span className="n">{team.invites.length}</span>
               </button>
             )}
-            <div className="side-label">Broadcasts</div>
-            <button className={route.view === "broadcasts" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
+            <div className="side-gap" />
+            <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
             </button>
-            <button className={route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "lists" })}>
-              Lists
-            </button>
-            <div className="side-label">Privacy</div>
-            <button className={route.view === "aliases" ? "si on" : "si"} onClick={() => go({ view: "aliases" })}>
-              Aliases
-              {!!aliasData?.on && <span className="n">{aliasData.on}</span>}
-            </button>
-            <div className="side-label">Setup</div>
-            <button className={route.view === "domains" ? "si on" : "si"} onClick={() => go({ view: "domains" })}>
-              Domains
-            </button>
-            <button className={route.view === "settings" ? "si on" : "si"} onClick={() => go({ view: "settings" })}>
-              Settings
-              <span className="n inline-flex gap-1">
-                <Kbd keys={["Ctrl", ","]} />
-              </span>
-            </button>
             <span className="flex-1" />
-            <div className="mt-2 flex flex-none flex-col gap-1 border-t border-line pt-2">
-              <button className="si" onClick={() => (needsReconnect ? setOverlay("reconnect") : undefined)}>
-                Resend
-                <span className="n">{needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}</span>
-              </button>
-              <button className="si" onClick={() => void signOut()}>
-                Sign out
-                <span className="n inline-flex gap-1">
-                  <Kbd keys={["Ctrl", "Q"]} />
-                </span>
-              </button>
-            </div>
           </nav>
         )}
         <main className={`sheet relative flex min-w-0 flex-1 flex-col ${focus ? "ml-2" : ""}`}>
@@ -991,7 +1010,6 @@ function Window() {
         </main>
       </div>
       <footer className="echo" role="status" aria-live="polite">
-        <span className="echo-mode">{mode}</span>
         {echo ? (
           <span className="echo-say" key={echo.at}>
             {echo.text}
@@ -1021,10 +1039,6 @@ function Window() {
             {label}
           </span>
         ))}
-        <span className="echo-hint" title={me ? `Signed in as ${me.username}` : undefined}>
-          <span className="h-1.5 w-1.5 rounded-full bg-ink shadow-[0_0_0_3px_var(--line)]" />
-          LIVE
-        </span>
       </footer>
       {overlay === "palette" && <Palette commands={commands} onClose={() => setOverlay(null)} />}
       {overlay === "keys" && <KeyMap onClose={() => setOverlay(null)} />}
