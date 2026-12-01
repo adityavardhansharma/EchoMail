@@ -25,6 +25,7 @@ import { withResend } from "./lib/resendAuth";
 import { parseInvite } from "./lib/ics";
 import { parseListId, parseUnsubscribe, spamScore, SPAM_THRESHOLD } from "./lib/inboundSignals";
 import { reverseLocal } from "./lib/aliases";
+import { randomToken, sha256Hex } from "./lib/crypto";
 import { randomInt, randomUUID } from "node:crypto";
 import { base64FromBytes, bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
 
@@ -210,12 +211,14 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   let forwarded = 0;
   if (route.type === "alias" && route.forwardTo.length && spam.score < SPAM_THRESHOLD) {
     const candidates = Array.from({ length: 5 }, () => reverseLocal(() => randomInt(0, 2 ** 31) / 2 ** 31));
-    const { address: reverse, disableToken } = await ctx.runMutation(internal.aliases.reverseFor, {
+    const disableToken = randomToken();
+    const { address: reverse } = await ctx.runMutation(internal.aliases.reverseFor, {
       aliasId: route.aliasId,
       contact: n.from.address,
       contactName: n.from.name,
       messageId: n.messageId,
       candidates,
+      disableTokenHash: await sha256Hex(disableToken),
     });
     const { attachments, skipped } = outgoingFiles(files);
     const note = skipped ? `\n\n[EchoMail: ${skipped} attachment(s) were too large to forward.]` : "";

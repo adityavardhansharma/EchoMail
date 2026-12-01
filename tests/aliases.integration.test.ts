@@ -175,9 +175,12 @@ run("Phase 3 aliases on a live deployment", () => {
     await expect(client.mutation(api.aliases.create, { sessionToken: token, local: "shop", label: "Lumen", forwardTo: [destId] })).rejects.toThrow(/hasn't confirmed/);
     const mail = (await waitFor(async () => sentSince(before), (s) => s.length > 0))[0];
     expect(mail).toMatchObject({ to: [outside], subject: "Confirm forwarding to this mailbox" });
-    const link = mail.text.match(/https?:\/\/\S+\/destinations\/verify\?token=\S+/)![0];
-    expect((await fetch(link.replace(/^https?:\/\/[^/]+/, SITE!))).status).toBe(200);
-    expect((await fetch(link.replace(/^https?:\/\/[^/]+/, SITE!))).status).toBe(400); // one use only
+    const link = mail.text.match(/https?:\/\/\S+\/destinations\/verify\?token=\S+/)![0].replace(/^https?:\/\/[^/]+/, SITE!);
+    const tokenVal = new URL(link).searchParams.get("token")!;
+    expect((await fetch(link)).status).toBe(200);
+    expect((await client.query(api.aliases.destinations, { sessionToken: token })).find((d) => d.email === outside)).toMatchObject({ verified: false });
+    expect((await fetch(`${SITE}/destinations/verify`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: `token=${encodeURIComponent(tokenVal)}` })).status).toBe(200);
+    expect((await fetch(`${SITE}/destinations/verify`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: `token=${encodeURIComponent(tokenVal)}` })).status).toBe(400); // one use only
     expect((await client.query(api.aliases.destinations, { sessionToken: token })).find((d) => d.email === outside)).toMatchObject({ verified: true });
   });
 
@@ -215,10 +218,14 @@ run("Phase 3 aliases on a live deployment", () => {
     expect(await receive({ from: "stranger@else.test", to: [reverse], subject: "spoof", authentication: { dmarc: "pass" } })).toBe("blocked");
     expect(await aliasBy(shop.address)).toMatchObject({ forwarded: 1, replied: 1, quota: 1 + 2 + 2 });
 
-    // One-click disable link in the forwarded footer turns the alias off.
+    // One-click disable link in the forwarded footer shows confirm on GET and turns the alias off on POST.
     const disableLink = fwd.text.match(/https?:\/\/\S+\/aliases\/disable\?token=\S+/)?.[0];
     if (disableLink) {
-      expect((await fetch(disableLink.replace(/^https?:\/\/[^/]+/, SITE!))).status).toBe(200);
+      const localUrl = disableLink.replace(/^https?:\/\/[^/]+/, SITE!);
+      const tok = new URL(localUrl).searchParams.get("token")!;
+      expect((await fetch(localUrl)).status).toBe(200);
+      expect((await aliasBy(shop.address))!.on).toBe(true);
+      expect((await fetch(`${SITE}/aliases/disable`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: `token=${encodeURIComponent(tok)}` })).status).toBe(200);
       expect((await aliasBy(shop.address))!.on).toBe(false);
     }
   });

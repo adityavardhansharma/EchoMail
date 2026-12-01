@@ -6,7 +6,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
-import { randomToken } from "./lib/crypto";
+import { randomToken, sha256Hex } from "./lib/crypto";
 import { addressesUnlocked, canReceive, canSend } from "./lib/domainState";
 import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, REVERSE_PREFIX } from "./lib/aliases";
 import { domainOf, parseAddress } from "./lib/mail";
@@ -444,20 +444,17 @@ export const reverseFor = internalMutation({
     contactName: v.optional(v.string()),
     messageId: v.optional(v.string()),
     candidates: v.array(v.string()),
+    disableTokenHash: v.string(),
   },
   handler: async (ctx, a) => {
     const al = await ctx.db.get(a.aliasId);
     if (!al) throw new Error("No alias.");
-    let disableToken = al.disableToken;
-    if (!disableToken) {
-      disableToken = randomToken();
-      await ctx.db.patch(al._id, { disableToken });
-    }
+    await ctx.db.patch(al._id, { disableTokenHash: a.disableTokenHash, disableToken: undefined });
     const contact = a.contact.toLowerCase();
     const existing = await ctx.db.query("reverseAliases").withIndex("by_alias_contact", (i) => i.eq("aliasId", al._id).eq("contact", contact)).first();
     if (existing) {
       await ctx.db.patch(existing._id, { lastMessageId: a.messageId ?? existing.lastMessageId, contactName: a.contactName ?? existing.contactName });
-      return { address: existing.address, disableToken };
+      return { address: existing.address };
     }
     const domain = al.address.split("@")[1];
     for (const local of a.candidates) {
@@ -465,7 +462,7 @@ export const reverseFor = internalMutation({
       const address = `${local}@${domain}`;
       if (await addressTaken(ctx, address)) continue;
       await ctx.db.insert("reverseAliases", { userId: al.userId, aliasId: al._id, address, contact, contactName: a.contactName, lastMessageId: a.messageId, createdAt: Date.now() });
-      return { address, disableToken };
+      return { address };
     }
     throw new Error("Couldn't make a reverse alias.");
   },
@@ -474,10 +471,27 @@ export const reverseFor = internalMutation({
 export const disableByToken = internalMutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
-    const al = await ctx.db.query("aliases").withIndex("by_disable_token", (i) => i.eq("disableToken", token)).first();
+    const hash = await sha256Hex(token);
+    const al =
+      (await ctx.db.query("aliases").withIndex("by_disable_hash", (i) => i.eq("disableTokenHash", hash)).first()) ??
+      (await ctx.db.query("aliases").withIndex("by_disable_token", (i) => i.eq("disableToken", token)).first());
     if (!al || al.status === "deleted") return null;
     await ctx.db.patch(al._id, { status: "off" });
     return al.address;
+  },
+});
+
+export const migrateDisableTokens = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let migrated = 0;
+    for (const al of await ctx.db.query("aliases").collect()) {
+      if (al.disableToken && !al.disableTokenHash) {
+        await ctx.db.patch(al._id, { disableTokenHash: await sha256Hex(al.disableToken), disableToken: undefined });
+        migrated++;
+      }
+    }
+    return { migrated };
   },
 });
 

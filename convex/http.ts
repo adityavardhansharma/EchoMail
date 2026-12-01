@@ -67,12 +67,35 @@ const htmlResponse = (ok: boolean, title: string, text: string) =>
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
   });
 
+const confirmActionPage = (title: string, detail: string, actionPath: string, buttonLabel: string, token: string) =>
+  new Response(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escHtml(title)}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0b0b0c;color:#ededef;font:15px system-ui"><form method="post" action="${actionPath}" style="text-align:center;padding:24px;max-width:420px"><div style="font-size:20px;font-weight:600;margin-bottom:6px">${escHtml(title)}</div><div style="color:#a0a0a8;margin-bottom:16px">${escHtml(detail)}</div><input type="hidden" name="token" value="${escHtml(token)}"><button style="padding:10px 18px;border:0;border-radius:8px;background:#ededef;color:#0b0b0c;font:inherit;font-weight:600;cursor:pointer">${escHtml(buttonLabel)}</button></form>`,
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+      },
+    },
+  );
+
 /** Link from the confirmation email: marks an outside mailbox as allowed for alias forwarding. */
 http.route({
   path: "/destinations/verify",
   method: "GET",
-  handler: httpAction(async (ctx, req) => {
+  handler: httpAction(async (_ctx, req) => {
     const token = new URL(req.url).searchParams.get("token") ?? "";
+    if (!token) return htmlResponse(false, "This link doesn't work", "It was already used or has expired. Add the mailbox again in EchoMail.");
+    return confirmActionPage("Confirm this mailbox?", "Aliases will be allowed to forward mail to this address.", "/destinations/verify", "Confirm mailbox", token);
+  }),
+});
+
+http.route({
+  path: "/destinations/verify",
+  method: "POST",
+  handler: httpAction(async (ctx, req) => {
+    const token = new URLSearchParams(await req.text()).get("token") ?? "";
     const email = token ? await ctx.runMutation(internal.aliases.verifyDestination, { tokenHash: await sha256Hex(token) }) : null;
     return email
       ? htmlResponse(true, "Mailbox confirmed", `Aliases can now forward to ${escHtml(email)}. You can close this tab.`)
@@ -84,8 +107,18 @@ http.route({
 http.route({
   path: "/aliases/disable",
   method: "GET",
-  handler: httpAction(async (ctx, req) => {
+  handler: httpAction(async (_ctx, req) => {
     const token = new URL(req.url).searchParams.get("token") ?? "";
+    if (!token) return htmlResponse(false, "This link doesn't work", "The alias was deleted or the link is invalid.");
+    return confirmActionPage("Turn off this alias?", "New mail to this alias will be blocked until you turn it back on in EchoMail.", "/aliases/disable", "Turn off alias", token);
+  }),
+});
+
+http.route({
+  path: "/aliases/disable",
+  method: "POST",
+  handler: httpAction(async (ctx, req) => {
+    const token = new URLSearchParams(await req.text()).get("token") ?? "";
     const address = token ? await ctx.runMutation(internal.aliases.disableByToken, { token }) : null;
     return address
       ? htmlResponse(true, "Alias turned off", `${escHtml(address)} is now off. New mail to it will be blocked until you turn it back on in EchoMail.`)
