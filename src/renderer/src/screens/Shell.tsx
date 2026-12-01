@@ -337,6 +337,9 @@ function Window() {
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
+    { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
+    { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
+    { group: "Account", label: "Two-factor sign-in", run: () => (setSettingsAt({ section: "Account" }), go({ view: "settings" })) },
     { group: "Privacy", label: "New alias", keys: ["Ctrl", "Shift", "A"], run: () => setOverlay("alias") },
     { group: "Go to", label: "Settings", keys: ["Ctrl", ","], run: () => go({ view: "settings" }) },
     ...addresses.map((a) => ({ group: "Inbox", label: a.address, run: () => go({ view: "mail", box: "inbox", addressId: a.id }) })),
@@ -726,7 +729,7 @@ function Window() {
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
-              ? [[["1"], "…5 sections"], [["Esc"], "close"]]
+              ? [[["1"], "…6 sections"], [["Esc"], "close"]]
               : listView
                 ? [[["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["R"], "reply"], [["/"], "search"], [["Ctrl", "K"], "commands"]]
                 : [[["C"], "compose"], [["Ctrl", "K"], "commands"]];
