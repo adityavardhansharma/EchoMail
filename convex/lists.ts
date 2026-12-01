@@ -231,3 +231,149 @@ export const activity = query({
     return { contact: contactView(c), sends: rows };
   },
 });
+
+// ---------- signup forms ----------
+
+export const forms = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, { sessionToken }) => {
+    const userId = await maybeUser(ctx, sessionToken);
+    if (!userId) return [];
+    const fs = await ctx.db.query("signupForms").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
+    return Promise.all(fs.map(async (f) => ({ id: f._id, listId: f.listId, list: (await ctx.db.get(f.listId))?.name ?? "", publicId: f.publicId, name: f.name, doubleOptIn: f.doubleOptIn, fromAddressId: f.fromAddressId, tags: f.tags, successUrl: f.successUrl ?? null, submissions: f.submissions })));
+  },
+});
+
+export const saveForm = mutation({
+  args: {
+    sessionToken: v.string(),
+    id: v.optional(v.id("signupForms")),
+    listId: v.id("lists"),
+    name: v.string(),
+    doubleOptIn: v.boolean(),
+    fromAddressId: v.id("addresses"),
+    tags: v.string(),
+    successUrl: v.optional(v.string()),
+  },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    await ownedList(ctx, userId, a.listId);
+    const from = await ctx.db.get(a.fromAddressId);
+    if (!from || from.userId !== userId) fail("Pick one of your addresses to send confirmations from.");
+    const successUrl = a.successUrl?.trim() || undefined;
+    if (successUrl && !/^https:\/\//i.test(successUrl)) fail("The thank-you page must start with https://.");
+    const doc = { listId: a.listId, name: a.name.trim().slice(0, 80) || "Signup form", doubleOptIn: a.doubleOptIn, fromAddressId: a.fromAddressId, tags: splitTags(a.tags), successUrl };
+    if (a.id) {
+      const f = await ctx.db.get(a.id);
+      if (!f || f.userId !== userId) fail("That form is gone.");
+      await ctx.db.patch(f._id, doc);
+      return f._id;
+    }
+    return ctx.db.insert("signupForms", { userId, ...doc, publicId: newPublicId(), submissions: 0, createdAt: Date.now() });
+  },
+});
+
+export const removeForm = mutation({
+  args: { sessionToken: v.string(), id: v.id("signupForms") },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    const f = await ctx.db.get(a.id);
+    if (f && f.userId === userId) await ctx.db.delete(f._id);
+  },
+});
+
+// ---------- public endpoints (called by http.ts) ----------
+
+export const formByPublicId = internalQuery({
+  args: { publicId: v.string() },
+  handler: async (ctx, { publicId }) => {
+    const f = await ctx.db.query("signupForms").withIndex("by_public", (i) => i.eq("publicId", publicId)).unique();
+    if (!f) return null;
+    const list = await ctx.db.get(f.listId);
+    return list ? { name: f.name, list: list.name, successUrl: f.successUrl ?? null } : null;
+  },
+});
+
+const SIGNUPS_PER_HOUR = 20;
+
+/**
+ * A signup from the hosted form or the embedded snippet. Rate limited per form and visitor.
+ * Double opt-in: the contact waits as pending and a confirmation email goes out.
+ */
+export const submit = internalMutation({
+  args: { publicId: v.string(), email: v.string(), name: v.optional(v.string()), fields: v.record(v.string(), v.string()), visitor: v.string() },
+  handler: async (ctx, a): Promise<{ ok: true; successUrl: string | null; confirm: boolean } | { ok: false; error: string; status: number }> => {
+    const f = await ctx.db.query("signupForms").withIndex("by_public", (i) => i.eq("publicId", a.publicId)).unique();
+    if (!f) return { ok: false, error: "This signup form no longer exists.", status: 404 };
+    const now = Date.now();
+    const key = `form:${f.publicId}:${a.visitor}`;
+    const at = await ctx.db.query("attempts").withIndex("by_key", (i) => i.eq("key", key)).unique();
+    const fresh = at && now - at.lastAt < 3_600_000;
+    if (fresh && at.failures >= SIGNUPS_PER_HOUR) return { ok: false, error: "Too many signups from here. Try again later.", status: 429 };
+    if (at) await ctx.db.patch(at._id, { failures: fresh ? at.failures + 1 : 1, lastAt: now });
+    else await ctx.db.insert("attempts", { key, failures: 1, lastAt: now, lockedUntil: 0 });
+    const parsed = parseAddress(a.email);
+    if (!parsed || a.email.length > 254) return { ok: false, error: "That doesn't look like an email address.", status: 400 };
+    const r = await upsertContact(ctx, f.userId, f.listId, { email: parsed.address, name: a.name, fields: a.fields, tags: f.tags }, "form", f.doubleOptIn ? "pending" : "subscribed");
+    await ctx.db.patch(f._id, { submissions: f.submissions + 1 });
+    // Someone who unsubscribed may sign up again on purpose; that needs the confirmation email too.
+    const needsConfirm = f.doubleOptIn && (r.status === "pending" || r.status === "unsubscribed");
+    if (!f.doubleOptIn && r.status === "unsubscribed") await ctx.db.patch(r.id, { status: "subscribed", subscribedAt: now });
+    if (needsConfirm) {
+      const c = await ctx.db.get(r.id);
+      if (c && (!c.confirmSentAt || now - c.confirmSentAt > 10 * 60_000)) {
+        await ctx.db.patch(c._id, { confirmSentAt: now });
+        await ctx.scheduler.runAfter(0, internal.broadcastActions.sendConfirmation, { contactId: c._id, formId: f._id });
+      }
+    }
+    return { ok: true, successUrl: f.successUrl ?? null, confirm: needsConfirm };
+  },
+});
+
+/** The contact id comes from a signed link (http.ts checks the signature). */
+export const confirmContact = internalMutation({
+  args: { contactId: v.string() },
+  handler: async (ctx, a) => {
+    const id = ctx.db.normalizeId("listContacts", a.contactId);
+    const c = id ? await ctx.db.get(id) : null;
+    if (!c) return null;
+    if (c.status === "pending" || c.status === "unsubscribed") await ctx.db.patch(c._id, { status: "subscribed", subscribedAt: Date.now(), unsubscribedAt: undefined });
+    return { email: c.email, list: (await ctx.db.get(c.listId))?.name ?? "the list", status: c.status === "bounced" || c.status === "complained" ? c.status : "subscribed" };
+  },
+});
+
+export const unsubscribeContact = internalMutation({
+  args: { contactId: v.string(), broadcastId: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    const id = ctx.db.normalizeId("listContacts", a.contactId);
+    const c = id ? await ctx.db.get(id) : null;
+    if (!c) return null;
+    if (c.status === "subscribed" || c.status === "pending") {
+      await ctx.db.patch(c._id, { status: "unsubscribed", unsubscribedAt: Date.now() });
+      const bid = a.broadcastId ? ctx.db.normalizeId("broadcasts", a.broadcastId) : null;
+      const b = bid ? await ctx.db.get(bid) : null;
+      if (b && b.userId === c.userId) await ctx.db.patch(b._id, { stats: { ...b.stats, unsubscribed: b.stats.unsubscribed + 1 } });
+    }
+    return { email: c.email, list: (await ctx.db.get(c.listId))?.name ?? "the list" };
+  },
+});
+
+export const contactForConfirm = internalQuery({
+  args: { contactId: v.id("listContacts"), formId: v.id("signupForms") },
+  handler: async (ctx, a) => {
+    const c = await ctx.db.get(a.contactId);
+    const f = await ctx.db.get(a.formId);
+    if (!c || !f || c.status !== "pending" && c.status !== "unsubscribed") return null;
+    const from = await ctx.db.get(f.fromAddressId);
+    const list = await ctx.db.get(c.listId);
+    const conn = await ctx.db.query("resendConnections").withIndex("by_user", (i) => i.eq("userId", c.userId)).unique();
+    if (!from || !list || !conn) return null;
+    return { contactId: c._id, email: c.email, name: c.name ?? null, list: list.name, from: { address: from.address, name: from.displayName ?? undefined }, connectionId: conn._id };
+  },
+});
+
+/** Where public signup forms live (this deployment's HTTP host). */
+export const siteUrl = query({
+  args: {},
+  handler: async () => (process.env.CONVEX_SITE_URL ?? "").replace(/\/$/, "") || null,
+});
