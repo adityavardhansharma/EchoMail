@@ -114,6 +114,20 @@ function Window() {
   const [loadImagesKey, setLoadImagesKey] = useState(0);
   const [specIndex, setSpecIndex] = useState(0);
   const [folded, setFolded] = useState<Set<string>>(readFolded);
+  const [moreFolded, setMoreFolded] = useState(() => {
+    try {
+      return localStorage.getItem("echomail.more") !== "open";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("echomail.more", moreFolded ? "folded" : "open");
+    } catch {
+      /* per-viewer convenience only */
+    }
+  }, [moreFolded]);
   const [settingsAt, setSettingsAt] = useState<{ section?: SectionName; rule?: RuleDraft | null }>({});
   const [splitDraft, setSplitDraft] = useState({ name: "", query: "" });
   const searchInput = useRef<HTMLInputElement>(null);
@@ -757,6 +771,29 @@ function Window() {
       </div>
     );
 
+  // The everyday folders stay; the rest fold under More. A folded one still shows while open or when spam needs a look.
+  const boxItem = (box: Box, main: boolean, n?: number, promote = false) => ({
+    key: box,
+    label: BOX_LABEL[box],
+    main,
+    n,
+    promote,
+    on: route.view === "mail" && route.box === box && !route.addressId,
+    go: () => go({ view: "mail", box }),
+  });
+  const sideItems = [
+    boxItem("inbox", true, counts?.inbox),
+    boxItem("later", true, counts?.later),
+    boxItem("snoozed", true, counts?.snoozed),
+    ...(settings?.screener || counts?.screener ? [boxItem("screener", true, counts?.screener)] : []),
+    { key: "drafts", label: "Drafts", main: true, n: (counts?.drafts ?? 0) + (counts?.scheduled ?? 0), promote: false, on: route.view === "drafts", go: () => go({ view: "drafts" }) },
+    boxItem("sent", true),
+    boxItem("aside", false, counts?.aside),
+    boxItem("starred", false),
+    boxItem("archive", false),
+    boxItem("spam", false, counts?.spam, !!counts?.spam),
+    boxItem("trash", false),
+  ];
   const hints: [string[], string][] = composeId
     ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
@@ -795,29 +832,16 @@ function Window() {
               Compose
             </Button>
             <div className="h-2 flex-none" />
-            {BOXES.filter((b) => b.box !== "screener" || settings?.screener || !!counts?.screener).map((b) => {
-              const on = route.view === "mail" && route.box === b.box && !route.addressId;
-              const n = b.box === "inbox" ? counts?.inbox : b.box === "later" ? counts?.later : b.box === "aside" ? counts?.aside : b.box === "snoozed" ? counts?.snoozed : b.box === "screener" ? counts?.screener : 0;
-              return (
-                <button key={b.box} className={on ? "si on" : "si"} aria-current={on ? "page" : undefined} onClick={() => go({ view: "mail", box: b.box })}>
-                  {b.label}
-                  {!!n && <span className="n">{n}</span>}
-                </button>
-              );
-            })}
-            <button className={route.view === "drafts" ? "si on" : "si"} onClick={() => go({ view: "drafts" })}>
-              Drafts
-              {!!(counts?.drafts || counts?.scheduled) && <span className="n">{counts!.drafts + counts!.scheduled}</span>}
+            {sideItems.filter((it) => it.main || !moreFolded || it.on || it.promote).map((it) => (
+              <button key={it.key} className={it.on ? "si on" : "si"} aria-current={it.on ? "page" : undefined} onClick={it.go}>
+                {it.label}
+                {!!it.n && <span className="n">{it.n}</span>}
+              </button>
+            ))}
+            <button className="si more" aria-expanded={!moreFolded} onClick={() => setMoreFolded((f) => !f)}>
+              <span className="mono d3 w-3">{moreFolded ? "▸" : "▾"}</span>
+              {moreFolded ? "More" : "Less"}
             </button>
-            {MORE.map((b) => {
-              const on = route.view === "mail" && route.box === b.box && !route.addressId;
-              return (
-                <button key={b.box} className={on ? "si on" : "si"} onClick={() => go({ view: "mail", box: b.box })}>
-                  {b.label}
-                  {b.box === "spam" && !!counts?.spam && <span className="n">{counts.spam}</span>}
-                </button>
-              );
-            })}
             {addresses.length > 0 && <div className="side-label">Inboxes</div>}
             {addresses.map((a) => {
               const on = route.view === "mail" && route.addressId === a.id;
