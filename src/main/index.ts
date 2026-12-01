@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, Notification, session, shell, type WebContents } from "electron";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
 import { clearSession, getDeviceId, getSession, setSession } from "./sessionStore";
@@ -18,6 +19,17 @@ registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
+const APP_URL = isDev
+  ? new URL(process.env.ELECTRON_RENDERER_URL as string).origin
+  : pathToFileURL(join(import.meta.dirname, "../renderer/index.html")).toString();
+
+function isAppUrl(url: string): boolean {
+  try {
+    return isDev ? new URL(url).origin === APP_URL : url.split("#")[0].split("?")[0] === APP_URL;
+  } catch {
+    return false;
+  }
+}
 
 /** Only these schemes may leave the app, and only to the system browser / mail handler. */
 function safeExternal(url: string): boolean {
@@ -34,11 +46,12 @@ function lockDown(contents: WebContents) {
     return { action: "deny" };
   });
   contents.on("will-navigate", (e, url) => {
-    const allowed = isDev ? url.startsWith(process.env.ELECTRON_RENDERER_URL as string) : url.startsWith("file://");
-    if (!allowed) {
-      e.preventDefault();
-      if (safeExternal(url)) void shell.openExternal(url);
-    }
+    if (isAppUrl(url)) return;
+    e.preventDefault();
+    if (safeExternal(url)) void shell.openExternal(url);
+  });
+  contents.on("will-redirect", (e, url) => {
+    if (!isAppUrl(url)) e.preventDefault();
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
 }
@@ -71,28 +84,39 @@ function createWindow() {
 
 function registerIpc() {
   const winOf = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender);
-  ipcMain.on(IPC.minimize, (e) => winOf(e)?.minimize());
-  ipcMain.on(IPC.toggleMaximize, (e) => {
+  const trusted = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
+    const f = e.senderFrame;
+    return !!f && f === e.sender.mainFrame && isAppUrl(f.url);
+  };
+  const handle = (ch: string, fn: (e: Electron.IpcMainInvokeEvent, ...a: unknown[]) => unknown) =>
+    ipcMain.handle(ch, (e, ...a) => (trusted(e) ? fn(e, ...a) : null));
+  const on = (ch: string, fn: (e: Electron.IpcMainEvent, ...a: unknown[]) => void) =>
+    ipcMain.on(ch, (e, ...a) => {
+      if (trusted(e)) fn(e, ...a);
+    });
+
+  on(IPC.minimize, (e) => winOf(e)?.minimize());
+  on(IPC.toggleMaximize, (e) => {
     const w = winOf(e);
     if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
   });
-  ipcMain.on(IPC.close, (e) => winOf(e)?.close());
+  on(IPC.close, (e) => winOf(e)?.close());
 
-  ipcMain.handle(IPC.sessionGet, () => getSession());
-  ipcMain.handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
-  ipcMain.handle(IPC.sessionClear, () => clearSession());
-  ipcMain.handle(IPC.deviceId, () => getDeviceId());
+  handle(IPC.sessionGet, () => getSession());
+  handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
+  handle(IPC.sessionClear, () => clearSession());
+  handle(IPC.deviceId, () => getDeviceId());
 
-  ipcMain.handle(IPC.resendConnect, () => connectResend(OAUTH_CLIENT_ID, (url) => shell.openExternal(url)));
+  handle(IPC.resendConnect, () => connectResend(OAUTH_CLIENT_ID, (url) => shell.openExternal(url)));
 
-  ipcMain.on(IPC.openExternal, (_e, url: unknown) => {
+  on(IPC.openExternal, (_e, url: unknown) => {
     if (typeof url === "string" && safeExternal(url)) void shell.openExternal(url);
   });
-  ipcMain.on(IPC.copy, (_e, text: unknown) => {
+  on(IPC.copy, (_e, text: unknown) => {
     if (typeof text === "string" && text.length < 10_000) clipboard.writeText(text);
   });
 
-  ipcMain.on(IPC.notify, (e, n: unknown) => {
+  on(IPC.notify, (e, n: unknown) => {
     const x = n as { title?: unknown; body?: unknown; threadId?: unknown };
     if (!Notification.isSupported() || typeof x?.title !== "string" || typeof x.body !== "string" || typeof x.threadId !== "string") return;
     const note = new Notification({ title: x.title.slice(0, 120), body: x.body.slice(0, 240), silent: false });
@@ -107,14 +131,14 @@ function registerIpc() {
     });
     note.show();
   });
-  ipcMain.on(IPC.badge, (_e, count: unknown) => {
+  on(IPC.badge, (_e, count: unknown) => {
     if (typeof count === "number" && Number.isFinite(count)) app.setBadgeCount(Math.max(0, Math.min(99_999, Math.floor(count))));
   });
 
-  ipcMain.handle(IPC.saveAs, (e, url: unknown, filename: unknown) =>
+  handle(IPC.saveAs, (e, url: unknown, filename: unknown) =>
     typeof url === "string" && typeof filename === "string" && isStorageUrl(url) ? saveAs(winOf(e), url, filename) : { ok: false, error: "Not a storage link." },
   );
-  ipcMain.handle(IPC.prepareDrag, async (_e, url: unknown, filename: unknown) => {
+  handle(IPC.prepareDrag, async (_e, url: unknown, filename: unknown) => {
     if (typeof url !== "string" || typeof filename !== "string" || !isStorageUrl(url)) return null;
     try {
       return await prepareDrag(url, filename);
@@ -122,31 +146,31 @@ function registerIpc() {
       return null;
     }
   });
-  ipcMain.on(IPC.startDrag, (e, token: unknown) => {
+  on(IPC.startDrag, (e, token: unknown) => {
     if (typeof token === "string") startDrag(e.sender, token);
   });
 
   const str = (x: unknown, max = 200) => typeof x === "string" && x.length <= max;
-  ipcMain.handle(IPC.pickImport, async (e) => {
+  handle(IPC.pickImport, async (e) => {
     try {
       return await pickImport(winOf(e));
     } catch (err) {
       return { error: err instanceof Error ? err.message : "Couldn't open that file." };
     }
   });
-  ipcMain.handle(IPC.reopenImport, (_e, fp: unknown) => (str(fp) ? reopenImport(fp as string) : null));
-  ipcMain.handle(IPC.readImport, (_e, handle: unknown, offset: unknown, max: unknown) => {
-    if (!str(handle, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
+  handle(IPC.reopenImport, (_e, fp: unknown) => (str(fp) ? reopenImport(fp as string) : null));
+  handle(IPC.readImport, (_e, handleId: unknown, offset: unknown, max: unknown) => {
+    if (!str(handleId, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
     try {
-      return readImport(handle as string, offset, Math.max(1, Math.min(200, max)));
+      return readImport(handleId as string, offset, Math.max(1, Math.min(200, max)));
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Reading the file failed." };
     }
   });
-  ipcMain.handle(IPC.beginExport, (e, format: unknown) => (format === "mbox" || format === "zip" ? beginExport(winOf(e), format) : null));
-  ipcMain.handle(IPC.writeExport, (_e, handle: unknown, items: unknown) => (str(handle, 40) && Array.isArray(items) ? writeExport(handle as string, items) : { ok: false, written: 0, error: "Bad request." }));
-  ipcMain.handle(IPC.finishExport, (_e, handle: unknown, cancel: unknown) => (str(handle, 40) ? finishExport(handle as string, cancel === true) : { ok: false }));
-  ipcMain.on(IPC.showInFolder, (_e, path: unknown) => {
+  handle(IPC.beginExport, (e, format: unknown) => (format === "mbox" || format === "zip" ? beginExport(winOf(e), format) : null));
+  handle(IPC.writeExport, (_e, handleId: unknown, items: unknown) => (str(handleId, 40) && Array.isArray(items) ? writeExport(handleId as string, items) : { ok: false, written: 0, error: "Bad request." }));
+  handle(IPC.finishExport, (_e, handleId: unknown, cancel: unknown) => (str(handleId, 40) ? finishExport(handleId as string, cancel === true) : { ok: false }));
+  on(IPC.showInFolder, (_e, path: unknown) => {
     if (str(path, 4096)) showInFolder(path as string);
   });
 }
