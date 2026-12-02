@@ -104,6 +104,10 @@ describe("kind guess", () => {
     expect(guessKind({ from: { address: "news@a.io" }, subject: "Hi", headers: { "list-unsubscribe": "<x>" } })).toBe("newsletter");
     expect(guessKind({ from: { address: "shop@a.io" }, subject: "Receipt for order #1" })).toBe("record");
     expect(guessKind({ from: { address: "noreply@ci.io" }, subject: "Build passed" })).toBe("update");
+    expect(guessKind({ from: { name: "DevConf", address: "events@devconf.test" }, subject: "DevConf 2027: early-bird pricing ends Friday" })).toBe("update");
+    expect(guessKind({ from: { address: "team@a.io" }, subject: "Product news", headers: { precedence: "bulk" } })).toBe("update");
+    expect(guessKind({ from: { address: "bot@a.io" }, subject: "Status", headers: { "auto-submitted": "auto-generated" } })).toBe("update");
     expect(guessKind({ from: { address: "maya@a.io" }, subject: "Coffee?" })).toBe("person");
+    expect(guessKind({ from: { address: "evan@a.io" }, subject: "Lunch?" })).toBe("person");
   });
 });

@@ -16,6 +16,7 @@ const bridge: EchoBridge = {
     clear: () => ipcRenderer.invoke(IPC.sessionClear) as Promise<void>,
     deviceId: () => ipcRenderer.invoke(IPC.deviceId) as Promise<string | null>,
   },
+  mcpCommand: () => ipcRenderer.invoke(IPC.mcpCommand) as Promise<{ command: string; args: string[] }>,
   resend: {
     connect: () => ipcRenderer.invoke(IPC.resendConnect) as Promise<OAuthResult>,
   },

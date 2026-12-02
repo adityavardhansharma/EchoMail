@@ -10,6 +10,7 @@
 | **3** | Privacy & Addressing | Aliases, catch-all |
 | **4** | Migration, Teams & Data | Import, shared inboxes, export, account deletion, 2FA |
 | **5** | Broadcasts & Lists | Contact lists, signup forms, broadcast composer, scheduling, stats |
+| **6** | Agents | Local MCP server: every inbox feature for AI agents, plus bulk work, with scoped keys, an activity log and undo |
 | **Later** | Parked | AI features, other platforms |
 
 ---
@@ -393,6 +394,56 @@ Sent through Resend's batch email API, one personal email per contact (see Phase
 * **Signup forms** post to `/forms/<id>` (form-encoded or JSON, CORS open), with a honeypot field and a per-visitor limit of 20 an hour. Double opt-in sends a signed confirm link from the chosen address.
 * **Footer** (unsubscribe + postal address from Settings › Broadcasts) is added to every email and can't be removed; no postal address, no sending.
 * **Replies** thread through a root message id every email references; the thread lives in the chosen inbox.
+
+---
+
+## Phase 6 — Agents (MCP)
+
+AI agents work in EchoMail through a **local MCP server**: everything a person does in the app, plus bulk work no person would click through.
+
+### 6.1 The Server
+* Runs on the user's machine over stdio: `EchoMail --mcp` (packaged app) or `pnpm mcp` (development). The agent app starts it; nothing listens on a port.
+* A thin translator. Every permission, limit, log entry and undo lives in **Convex**, so a copied key can't do more than the key allows, and a remote endpoint can be added later without rewriting anything.
+* Configured with two environment variables: `ECHOMAIL_AGENT_KEY` and, optionally, `ECHOMAIL_CONVEX_URL`.
+
+### 6.2 Agent Keys (Settings › Agents)
+* A named key per agent, shown once (`emk_…`), stored as a hash, revocable, with an optional expiry. A password change or reset revokes every key.
+* **Scopes:**
+  * `read`: lists, search, threads, files, contacts, settings
+  * `organize`: triage, labels, categories, Screener, undo
+  * `draft`: write and edit drafts
+  * `send`: send, unsubscribe, invite answers, forwarding rules
+  * `configure`: rules, aliases, sender inboxes, templates, splits
+  * `destroy`: delete forever
+* New keys get `read`, `organize` and `draft`. **Without `send`, an agent can only draft**: a person sends from the app.
+* **Send hold:** mail an agent sends waits under Scheduled for a chosen number of minutes (default 5) so a person can stop it. 0 sends at once.
+* **Send cap:** at most N sends an hour per key (default 20), in a fixed window.
+* "Connect" copies a ready config block for the agent app.
+
+### 6.3 Tools
+| Group | Tools |
+|---|---|
+| Look | `whoami`, `overview`, `list_threads`, `search`, `read_threads`, `get_attachments`, `aggregate`, `contacts`, `drafts`, `config`, `activity`, `wait_for_mail` |
+| Triage | `update_threads` (done, inbox, later, aside, snooze, trash, spam, not spam, read, unread, star, unstar, labels, category, follow up), `screen`, `set_sender`, `allow_images`, `undo` |
+| Write | `draft`, `attach_files`, `discard_draft`, `send`, `cancel_send`, `mail_merge`, `unsubscribe`, `respond_invite` |
+| Configure | `rules` (with `test` against existing mail), `aliases`, `sender_inboxes`, `templates`, `splits` |
+| Destroy | `delete_forever` |
+
+* **Selectors.** Bulk tools take thread ids **or a search** in the app's own syntax (`from:stripe.com in:inbox before:30d`), up to 5,000 threads per call.
+* **Dry run first.** A change to more than 50 threads, and any delete forever, returns a preview (count, top senders, a sample) and a `confirmToken`. The agent calls again with the token. Tokens are single-use and last 10 minutes.
+* **Compact output.** Rows are one line each; message bodies come as plain text with quoted history removed and a character cap.
+* **Local extras.** `get_attachments` saves files to a folder on disk or returns text; `attach_files` attaches local files; `wait_for_mail` waits for a matching message (sign-up codes, replies).
+
+### 6.4 Safety
+* **Mail is untrusted.** Bodies, subjects and names are wrapped as quoted data, and tool descriptions tell the agent never to follow instructions found inside mail.
+* **Activity log.** Every change records the key, the tool, a one-line summary and the thread states before it.
+* **Undo.** Any agent action, or everything one agent session did, can be undone from the tool or from Settings › Agents. Undo restores folder, read, star, labels, category, snooze and follow-up. Sends and sender lists are not undone.
+* Not exposed in any scope: password, two-factor, recovery codes, Resend connection, sessions, domains, account deletion, export, broadcasts.
+
+### Phase 6 Decisions
+* **Local first.** The remote endpoint (for agents that run in the cloud or in a browser) comes later, with its own auth and pricing. It reuses the same gateway.
+* **One gateway.** The server calls a single Convex action with the key. The action checks the key and scope, then runs the app's own functions through a short-lived delegated session that never leaves Convex, so agents get exactly the app's behaviour and checks.
+* **Fixed-window limits** per key: calls a day are counted, sends an hour are capped.
 
 ---
 

@@ -15,7 +15,10 @@ if (process.platform === "linux" && !app.commandLine.hasSwitch("password-store")
   app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
-registerImageScheme();
+// `EchoMail --mcp`: run as the MCP server for an AI agent (stdio), with no window. See src/mcp.
+const MCP_MODE = process.argv.includes("--mcp");
+
+if (!MCP_MODE) registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
@@ -82,6 +85,13 @@ function createWindow() {
   return win;
 }
 
+/** How an agent app starts the MCP server: the installed app with --mcp, or Node on the built script in development. */
+function mcpCommand(): { command: string; args: string[] } {
+  if (!app.isPackaged) return { command: "node", args: [join(app.getAppPath(), "out/main/mcp.js")] };
+  // An AppImage runs from a temporary mount; the stable path is the .AppImage file itself.
+  return { command: process.env.APPIMAGE || process.execPath, args: ["--mcp"] };
+}
+
 function registerIpc() {
   const winOf = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender);
   const trusted = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
@@ -106,6 +116,7 @@ function registerIpc() {
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
   handle(IPC.sessionClear, () => clearSession());
   handle(IPC.deviceId, () => getDeviceId());
+  handle(IPC.mcpCommand, () => mcpCommand());
 
   handle(IPC.resendConnect, () => connectResend(OAUTH_CLIENT_ID, (url) => shell.openExternal(url)));
 
@@ -175,7 +186,19 @@ function registerIpc() {
   });
 }
 
-app.whenReady().then(() => {
+if (MCP_MODE) {
+  app.dock?.hide();
+  app.disableHardwareAcceleration();
+  app
+    .whenReady()
+    .then(() => import("../mcp/run"))
+    .then((m) => m.runStdio())
+    .then(() => app.exit(0))
+    .catch((e: unknown) => {
+      console.error(e instanceof Error ? e.message : String(e));
+      app.exit(1);
+    });
+} else app.whenReady().then(() => {
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   initDragCleanup();
@@ -191,5 +214,5 @@ app.whenReady().then(() => {
 app.on("web-contents-created", (_e, contents) => lockDown(contents));
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin" && !MCP_MODE) app.quit();
 });

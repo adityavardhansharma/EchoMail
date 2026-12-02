@@ -15,6 +15,7 @@ export function installDevBridge() {
       clear: async () => sessionStorage.removeItem(KEY),
       deviceId: async () => null,
     },
+    mcpCommand: async () => ({ command: "node", args: ["<path to EchoMail>/out/main/mcp.js"] }),
     resend: { connect: async () => ({ ok: false, error: "Browser preview can't open the Resend sign-in. Paste an API key instead." }) },
     openExternal: (url) => void window.open(url, "_blank", "noopener"),
     copy: (text) => void navigator.clipboard?.writeText(text),

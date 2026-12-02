@@ -34,6 +34,21 @@ export const folder = v.union(
   v.literal("archive"),
   v.literal("trash"),
 );
+export const agentScope = v.union(v.literal("read"), v.literal("organize"), v.literal("draft"), v.literal("send"), v.literal("configure"), v.literal("destroy"));
+
+/** A thread's triage state before an agent changed it. */
+export const threadSnapshot = v.object({
+  threadId: v.id("threads"),
+  folder: v.string(),
+  unread: v.boolean(),
+  starred: v.boolean(),
+  labels: v.optional(v.array(v.string())),
+  kind: v.string(),
+  snoozedUntil: v.optional(v.number()),
+  hiddenFromInbox: v.optional(v.boolean()),
+  followUpAt: v.optional(v.number()),
+});
+
 export const viewMode = v.union(v.literal("classic"), v.literal("tabs"), v.literal("streams"), v.literal("split"), v.literal("sections"));
 
 export const unsubscribeInfo = v.object({ http: v.optional(v.string()), mailto: v.optional(v.string()), oneClick: v.boolean() });
@@ -108,6 +123,7 @@ export default defineSchema({
     createdAt: v.number(),
     lastSeenAt: v.number(),
     expiresAt: v.number(),
+    agentKeyId: v.optional(v.id("agentKeys")), // a short-lived session the agent gateway opened for one call
   })
     .index("by_token", ["tokenHash"])
     .index("by_user", ["userId"]),
@@ -668,4 +684,52 @@ export default defineSchema({
     .index("by_resend", ["resendId"])
     .index("by_contact", ["contactId", "at"])
     .index("by_user", ["userId"]),
+
+  /** Phase 6: a key an AI agent uses through the local MCP server. Only its hash is stored. */
+  agentKeys: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    keyHash: v.string(), // sha256 of the `emk_…` key, shown once
+    prefix: v.string(), // first characters, so the user can tell keys apart
+    scopes: v.array(agentScope),
+    sendHoldMinutes: v.number(), // sends wait under Scheduled this long; 0 = at once
+    sendsPerHour: v.number(),
+    createdAt: v.number(),
+    expiresAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+    lastUsedAt: v.optional(v.number()),
+    // Fixed-window usage counters.
+    usageDay: v.optional(v.number()), // days since epoch
+    callsToday: v.optional(v.number()),
+    sendWindowStart: v.optional(v.number()),
+    sendsInWindow: v.optional(v.number()),
+  })
+    .index("by_hash", ["keyHash"])
+    .index("by_user", ["userId", "createdAt"]),
+
+  /** What an agent changed, with the thread states before it, so it can be undone. */
+  agentActions: defineTable({
+    userId: v.id("users"),
+    keyId: v.id("agentKeys"),
+    keyName: v.string(),
+    runId: v.optional(v.string()), // one MCP server process
+    tool: v.string(),
+    summary: v.string(),
+    count: v.number(),
+    before: v.optional(v.array(threadSnapshot)),
+    undoable: v.boolean(),
+    undoneAt: v.optional(v.number()),
+    at: v.number(),
+  })
+    .index("by_user", ["userId", "at"])
+    .index("by_key", ["keyId", "at"])
+    .index("by_run", ["keyId", "runId", "at"]),
+
+  /** Dry-run tokens: a big or destructive change is confirmed with the token its preview returned. */
+  agentConfirms: defineTable({
+    keyId: v.id("agentKeys"),
+    tokenHash: v.string(),
+    fingerprint: v.string(), // sha256 of the selector and action it was issued for
+    expiresAt: v.number(),
+  }).index("by_token", ["tokenHash"]),
 });

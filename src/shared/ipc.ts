@@ -45,6 +45,8 @@ export interface EchoBridge {
     clear(): Promise<void>;
     deviceId(): Promise<string | null>;
   };
+  /** How an AI agent app should start EchoMail's MCP server on this machine. */
+  mcpCommand(): Promise<{ command: string; args: string[] }>;
   resend: {
     /** Opens Resend's consent screen in the system browser and waits for the loopback redirect. */
     connect(): Promise<OAuthResult>;
@@ -89,6 +91,7 @@ export const IPC = {
   sessionSet: "session:set",
   sessionClear: "session:clear",
   deviceId: "session:device-id",
+  mcpCommand: "mcp:command",
   resendConnect: "resend:connect",
   openExternal: "open-external",
   copy: "clipboard:copy",

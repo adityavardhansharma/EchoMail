@@ -167,7 +167,14 @@ export function guessKind(o: { from: Addr; subject: string; headers?: Record<str
   const local = o.from.address.split("@")[0];
   if (header(h, "list-unsubscribe") || header(h, "list-id")) return "newsletter";
   if (/receipt|invoice|order|booking|confirmation|statement|payment|ticket/i.test(o.subject)) return "record";
-  if (/^(no-?reply|do-?not-?reply|notifications?|alerts?|updates?|mailer-daemon|bounce|info|news)/i.test(local)) return "update";
+  if (
+    /^(no-?reply|do-?not-?reply|notifications?|alerts?|updates?|mailer-daemon|bounce|info|news)/i.test(local) ||
+    /^(events?|announcements?|digest|marketing|promotions?|promo|community|automated|billing|security|system|postmaster)(?:[._+-]|$)/i.test(local) ||
+    /^(bulk|list|junk)$/i.test((header(h, "precedence") ?? "").trim()) ||
+    /^auto-/i.test((header(h, "auto-submitted") ?? "").trim())
+  ) {
+    return "update";
+  }
   return "person";
 }
 
