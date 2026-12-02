@@ -239,10 +239,10 @@ run("Phase 2 productivity on a live deployment", () => {
     const t = await receive({ from: "news@letters.test", subject: "Issue 9", headers: { "list-unsubscribe": `<mailto:unsub-${sfx}@letters.test?subject=stop>`, "list-id": "Letters <weekly.letters.test>" } });
     expect(t.kind).toBe("newsletter");
     const m = (await thread(t.id))!.messages[0];
-    expect(m.unsubscribe).toEqual({ mailto: `mailto:unsub-${sfx}@letters.test?subject=stop`, oneClick: false });
+    expect(m.unsubscribe).toEqual({ mailto: `unsub-${sfx}@letters.test`, oneClick: false }); // the query is dropped on purpose (header/body injection)
     const before = fake.sent.length;
-    expect(await client.action(api.mailActions.unsubscribe, { sessionToken: token, messageId: m.id })).toEqual({ ok: true, how: "email" });
-    expect(fake.sent[before]).toMatchObject({ to: [`unsub-${sfx}@letters.test`], subject: "stop" });
+    expect(await client.action(api.mailActions.unsubscribe, { sessionToken: token, messageId: m.id })).toEqual({ ok: true, how: "email", to: `unsub-${sfx}@letters.test` });
+    expect(fake.sent[before]).toMatchObject({ to: [`unsub-${sfx}@letters.test`], subject: "unsubscribe", text: "unsubscribe" });
     expect((await thread(t.id))!.messages[0].unsubscribedAt).toEqual(expect.any(Number));
   });
 
@@ -255,7 +255,7 @@ run("Phase 2 productivity on a live deployment", () => {
     const m = (await thread(t.id))!.messages[0];
     expect(m.invite).toMatchObject({ method: "REQUEST", summary: "Design review", organizer: "maya@northwind.studio", start: Date.UTC(2026, 11, 3, 15) });
     const before = fake.sent.length;
-    expect(await client.action(api.mailActions.respondInvite, { sessionToken: token, messageId: m.id, answer: "ACCEPTED" })).toEqual({ ok: true });
+    expect(await client.action(api.mailActions.respondInvite, { sessionToken: token, messageId: m.id, answer: "ACCEPTED" })).toMatchObject({ ok: true, organizer: expect.any(String) });
     const out = fake.sent[before] as { to: string[]; subject: string; attachments: { content: string; content_type: string }[] };
     expect(out.to).toEqual(["maya@northwind.studio"]);
     expect(out.subject).toBe("Accepted: Design review");

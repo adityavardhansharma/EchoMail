@@ -62,7 +62,7 @@ export const unsubscribe = action({
   handler: async (
     ctx,
     a,
-  ): Promise<{ ok: true; how: "one-click" | "email" } | { ok: true; how: "open"; url: string } | { ok: true; how: "confirm"; to: string } | Fail> => {
+  ): Promise<{ ok: true; how: "one-click" } | { ok: true; how: "email"; to: string } | { ok: true; how: "open"; url: string } | { ok: true; how: "confirm"; to: string } | Fail> => {
     const who = await caller(ctx, a.sessionToken);
     if ("error" in who) return { ok: false, error: who.error };
     const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
@@ -116,7 +116,7 @@ export const unsubscribe = action({
           `echomail-unsub-${a.messageId}`,
         );
         await ctx.runMutation(internal.fileData.markUnsubscribed, { messageId: a.messageId });
-        return { ok: true, how: "email" };
+        return { ok: true, how: "email", to: to.address };
       }
       if (u.http) return { ok: true, how: "open", url: u.http };
       return { ok: false, error: "Add an address you can send from to unsubscribe by email." };
@@ -134,7 +134,7 @@ export const respondInvite = action({
     answer: v.union(v.literal("ACCEPTED"), v.literal("TENTATIVE"), v.literal("DECLINED")),
     confirmed: v.optional(v.boolean()),
   },
-  handler: async (ctx, a): Promise<{ ok: true } | { ok: false; needsConfirm: true; organizer: string; error: string } | Fail> => {
+  handler: async (ctx, a): Promise<{ ok: true; organizer: string; summary: string } | { ok: false; needsConfirm: true; organizer: string; error: string } | Fail> => {
     const who = await caller(ctx, a.sessionToken);
     if ("error" in who) return { ok: false, error: who.error };
     const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId, userId: who.userId });
@@ -167,7 +167,7 @@ export const respondInvite = action({
         `echomail-rsvp-${a.messageId}-${a.answer}`,
       );
       await ctx.runMutation(internal.fileData.setInviteResponse, { messageId: a.messageId, response: a.answer });
-      return { ok: true };
+      return { ok: true, organizer, summary: safeSummary };
     } catch (e) {
       return { ok: false, error: explainResendError(e) };
     }
