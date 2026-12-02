@@ -6,3 +6,5 @@ dist/
 *.log
 .DS_Store
 design/
+SECURITY-FIXES.md
+SECURITY-FOLLOWUPS.md
