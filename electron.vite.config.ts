@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import type { Plugin } from "vite";
+import { loadEnv, type Plugin } from "vite";
 
 /**
  * Production-only CSP (dev needs Vite's inline preamble). Convex and our private storage are the only network peers.
@@ -39,9 +39,16 @@ function contentSecurityPolicy(): Plugin {
   };
 }
 
-export default defineConfig({
+/** The Convex deployment the app talks to, baked into the MCP server as its default. */
+function convexUrl(mode: string): string {
+  return process.env.RENDERER_VITE_CONVEX_URL ?? loadEnv(mode, resolve("."), ["RENDERER_VITE_", "VITE_"]).RENDERER_VITE_CONVEX_URL ?? loadEnv(mode, resolve("."), "VITE_").VITE_CONVEX_URL ?? "";
+}
+
+export default defineConfig(({ mode }) => ({
   main: {
-    build: { rollupOptions: { input: { index: resolve("src/main/index.ts") } } },
+    define: { __ECHOMAIL_CONVEX_URL__: JSON.stringify(convexUrl(mode)) },
+    // index: the app. mcp: the MCP server for AI agents, runnable with plain Node (`pnpm mcp`).
+    build: { rollupOptions: { input: { index: resolve("src/main/index.ts"), mcp: resolve("src/mcp/cli.ts") } } },
   },
   preload: {
     build: {
@@ -60,4 +67,4 @@ export default defineConfig({
     plugins: [react(), tailwindcss(), contentSecurityPolicy()],
     build: { rollupOptions: { input: { index: resolve("src/renderer/index.html") } } },
   },
-});
+}));

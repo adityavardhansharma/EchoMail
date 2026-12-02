@@ -15,7 +15,8 @@
     "convex:dev": "convex dev",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p convex/tsconfig.json --noEmit",
     "test": "vitest run",
-    "register-oauth-client": "node scripts/register-oauth-client.mjs"
+    "register-oauth-client": "node scripts/register-oauth-client.mjs",
+    "mcp": "electron-vite build && node out/main/mcp.js"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
