@@ -6,9 +6,9 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
-import { randomToken } from "./lib/crypto";
+import { randomToken, sha256Hex } from "./lib/crypto";
 import { addressesUnlocked, canReceive, canSend } from "./lib/domainState";
-import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, reverseLocal, REVERSE_PREFIX } from "./lib/aliases";
+import { aliasLocalProblem, aliasQuota, checkLeak, labelFromLocal, randomAliasLocal, REVERSE_PREFIX } from "./lib/aliases";
 import { domainOf, parseAddress } from "./lib/mail";
 import { setListEntry } from "./people";
 
@@ -357,11 +357,7 @@ export const route = internalMutation({
   handler: async (ctx, { userId, candidates }): Promise<Route> => {
     const seen = new Set<string>();
     const list = candidates.map((c) => c.toLowerCase()).filter((c) => c.includes("@") && !seen.has(c) && seen.add(c));
-    // Real inboxes first, then aliases, then reverse aliases, then catch-all.
-    for (const c of list) {
-      const a = await ctx.db.query("addresses").withIndex("by_address", (i) => i.eq("address", c)).first();
-      if (a && a.userId === userId) return { type: "address", addressId: a._id, address: a.address };
-    }
+    // Aliases first (saving any blocked match), then real inboxes; a block wins if no real inbox is in the envelope.
     const aliasRoute = async (al: Doc<"aliases">, created: boolean): Promise<Route> => {
       if (al.status !== "on") return { type: "blocked", aliasId: al._id, address: al.address };
       const forwardTo: string[] = [];
@@ -371,10 +367,19 @@ export const route = internalMutation({
       }
       return { type: "alias", aliasId: al._id, address: al.address, toAddressId: al.toAddressId ?? null, toKind: al.toKind ?? null, forwardTo, created };
     };
+    let blocked: Route = null;
     for (const c of list) {
       const al = await ctx.db.query("aliases").withIndex("by_address", (i) => i.eq("address", c)).first();
-      if (al && al.userId === userId) return aliasRoute(al, false);
+      if (al && al.userId === userId) {
+        if (al.status === "on") return aliasRoute(al, false);
+        blocked ??= { type: "blocked", aliasId: al._id, address: al.address };
+      }
     }
+    for (const c of list) {
+      const a = await ctx.db.query("addresses").withIndex("by_address", (i) => i.eq("address", c)).first();
+      if (a && a.userId === userId) return { type: "address", addressId: a._id, address: a.address };
+    }
+    if (blocked) return blocked;
     for (const c of list) {
       if (!c.startsWith(REVERSE_PREFIX)) continue;
       const r = await ctx.db.query("reverseAliases").withIndex("by_address", (i) => i.eq("address", c)).first();
@@ -438,29 +443,31 @@ export const recordCount = internalMutation({
 
 /** The reverse alias for (alias, outside sender), made on first use, plus the alias's one-click disable token. */
 export const reverseFor = internalMutation({
-  args: { aliasId: v.id("aliases"), contact: v.string(), contactName: v.optional(v.string()), messageId: v.optional(v.string()) },
+  args: {
+    aliasId: v.id("aliases"),
+    contact: v.string(),
+    contactName: v.optional(v.string()),
+    messageId: v.optional(v.string()),
+    candidates: v.array(v.string()),
+    disableTokenHash: v.string(),
+  },
   handler: async (ctx, a) => {
     const al = await ctx.db.get(a.aliasId);
     if (!al) throw new Error("No alias.");
-    let disableToken = al.disableToken;
-    if (!disableToken) {
-      disableToken = randomToken();
-      await ctx.db.patch(al._id, { disableToken });
-    }
+    await ctx.db.patch(al._id, { disableTokenHash: a.disableTokenHash, disableToken: undefined });
     const contact = a.contact.toLowerCase();
     const existing = await ctx.db.query("reverseAliases").withIndex("by_alias_contact", (i) => i.eq("aliasId", al._id).eq("contact", contact)).first();
     if (existing) {
       await ctx.db.patch(existing._id, { lastMessageId: a.messageId ?? existing.lastMessageId, contactName: a.contactName ?? existing.contactName });
-      return { address: existing.address, disableToken };
+      return { address: existing.address };
     }
     const domain = al.address.split("@")[1];
-    let x = (Date.now() ^ contact.length * 2246822519) >>> 0;
-    const rand = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-    for (let i = 0; i < 20; i++) {
-      const address = `${reverseLocal(rand)}@${domain}`;
+    for (const local of a.candidates) {
+      if (!local.startsWith(REVERSE_PREFIX)) continue;
+      const address = `${local}@${domain}`;
       if (await addressTaken(ctx, address)) continue;
       await ctx.db.insert("reverseAliases", { userId: al.userId, aliasId: al._id, address, contact, contactName: a.contactName, lastMessageId: a.messageId, createdAt: Date.now() });
-      return { address, disableToken };
+      return { address };
     }
     throw new Error("Couldn't make a reverse alias.");
   },
@@ -469,10 +476,27 @@ export const reverseFor = internalMutation({
 export const disableByToken = internalMutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
-    const al = await ctx.db.query("aliases").withIndex("by_disable_token", (i) => i.eq("disableToken", token)).first();
+    const hash = await sha256Hex(token);
+    const al =
+      (await ctx.db.query("aliases").withIndex("by_disable_hash", (i) => i.eq("disableTokenHash", hash)).first()) ??
+      (await ctx.db.query("aliases").withIndex("by_disable_token", (i) => i.eq("disableToken", token)).first());
     if (!al || al.status === "deleted") return null;
     await ctx.db.patch(al._id, { status: "off" });
     return al.address;
+  },
+});
+
+export const migrateDisableTokens = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let migrated = 0;
+    for (const al of await ctx.db.query("aliases").collect()) {
+      if (al.disableToken && !al.disableTokenHash) {
+        await ctx.db.patch(al._id, { disableTokenHash: await sha256Hex(al.disableToken), disableToken: undefined });
+        migrated++;
+      }
+    }
+    return { migrated };
   },
 });
 

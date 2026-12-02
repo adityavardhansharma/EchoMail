@@ -49,15 +49,26 @@ describe("calendar invites", () => {
     expect(r).toContain("DTSTART:20261203T150000Z");
     expect(r).toContain("SEQUENCE:2");
   });
+
+  it("drops multi-address organizer and escapes CR/LF in UID", () => {
+    const inv = parseInvite("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:abc\r\nORGANIZER:mailto:a@x.com,b@y.com\r\nSUMMARY:Meet\r\nEND:VEVENT\r\nEND:VCALENDAR");
+    expect(inv?.organizer).toBeUndefined();
+    const reply = buildReply({ invite: { method: "REQUEST", uid: "id1\rATTENDEE:mailto:evil@x.com", summary: "Hi" }, attendee: "me@x.com", partstat: "ACCEPTED", now: 0 });
+    expect(reply).toContain("UID:id1 ATTENDEE:mailto:evil@x.com\r\n");
+    expect(reply).not.toMatch(/\r\nATTENDEE:mailto:evil@x\.com\r\n/);
+  });
 });
 
 describe("unsubscribe and lists", () => {
-  it("prefers one-click https, keeps mailto", () => {
+  it("prefers one-click https, keeps bare mailto address without query", () => {
     expect(parseUnsubscribe({ "list-unsubscribe": "<mailto:u@x.io?subject=unsub>, <https://x.io/u/1>", "list-unsubscribe-post": "List-Unsubscribe=One-Click" })).toEqual({
       http: "https://x.io/u/1",
-      mailto: "mailto:u@x.io?subject=unsub",
+      mailto: "u@x.io",
       oneClick: true,
     });
+    expect(parseUnsubscribe({ "list-unsubscribe": "<mailto:a@x.com,b@y.com?subject=hi&body=evil>" })).toBeNull();
+    expect(parseUnsubscribe({ "list-unsubscribe": "<https://127.0.0.1/unsub>" })).toBeNull();
+    expect(parseUnsubscribe({ "list-unsubscribe": "<https://printer.local/unsub>" })).toBeNull();
     expect(parseUnsubscribe({ "list-unsubscribe": "<http://insecure.io/u>" })).toBeNull();
     expect(parseListId({ "list-id": "Fieldnotes <weekly.fieldnotes.news>" })).toBe("weekly.fieldnotes.news");
   });

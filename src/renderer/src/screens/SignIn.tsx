@@ -19,7 +19,8 @@ export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = await signIn({ username, password, device: window.echo.device });
+    const deviceId = (await window.echo.session.deviceId()) ?? undefined;
+    const r = await signIn({ username, password, device: window.echo.device, deviceId });
     setBusy(false);
     if (r.ok) await begin(r.sessionToken);
     else if ("needsCode" in r) setTicket(r.ticket);

@@ -29,17 +29,35 @@ function r2(): R2 | null {
 
 export const usingR2 = (): boolean => r2() !== null;
 
+/** Strict ownership check for client-supplied R2 upload keys (`up/<userId>/<24-char-token>`). */
+export function ownsUploadKey(userId: string, key: string): boolean {
+  const prefix = `up/${userId}/`;
+  if (!key.startsWith(prefix)) return false;
+  const tail = key.slice(prefix.length);
+  return /^[A-Za-z0-9_-]{24}$/.test(tail);
+}
+
 const objectUrl = (r: R2, key: string) => `${r.base}/${key.split("/").map(encodeURIComponent).join("/")}`;
 
 function newKey(userId: string, prefix: string): string {
   return `${prefix}/${userId}/${randomToken(18)}`;
 }
 
-async function presign(r: R2, key: string, method: "GET" | "PUT", query: Record<string, string> = {}): Promise<string> {
+async function presign(
+  r: R2,
+  key: string,
+  method: "GET" | "PUT",
+  query: Record<string, string> = {},
+  headers?: Record<string, string>,
+): Promise<string> {
   const u = new URL(objectUrl(r, key));
   u.searchParams.set("X-Amz-Expires", String(SIGNED_URL_SECONDS));
   for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
-  const signed = await r.client.sign(u.toString(), { method, aws: { signQuery: true } });
+  const signed = await r.client.sign(u.toString(), {
+    method,
+    ...(headers ? { headers } : {}),
+    aws: { signQuery: true, ...(headers ? { allHeaders: true } : {}) },
+  });
   return signed.url;
 }
 
@@ -88,11 +106,28 @@ export async function signedUrl(ctx: ActionCtx, ref: BlobRef, opts: { filename?:
 export type UploadTarget = { kind: "r2"; url: string; key: string } | { kind: "convex"; url: string };
 
 /** Where the app uploads a compose attachment directly, without passing bytes through Convex. */
-export async function uploadTarget(ctx: ActionCtx, userId: string): Promise<UploadTarget> {
+export async function uploadTarget(
+  ctx: ActionCtx,
+  userId: string,
+  opts?: { size?: number; contentType?: string },
+): Promise<UploadTarget> {
   const r = r2();
   if (!r) return { kind: "convex", url: await ctx.storage.generateUploadUrl() };
   const key = newKey(userId, "up");
-  return { kind: "r2", key, url: await presign(r, key, "PUT") };
+  const headers =
+    opts?.size && opts?.contentType
+      ? { "Content-Length": String(opts.size), "Content-Type": opts.contentType }
+      : undefined;
+  return { kind: "r2", key, url: await presign(r, key, "PUT", {}, headers) };
+}
+
+export async function headR2Size(key: string): Promise<number | null> {
+  const r = r2();
+  if (!r) return null;
+  const res = await r.client.fetch(objectUrl(r, key), { method: "HEAD" });
+  if (!res.ok) return null;
+  const len = Number(res.headers.get("content-length") ?? NaN);
+  return Number.isInteger(len) && len >= 0 ? len : null;
 }
 
 export async function deleteBlob(ctx: ActionCtx, ref: BlobRef): Promise<void> {

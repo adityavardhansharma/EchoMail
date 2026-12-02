@@ -1,4 +1,5 @@
 // Just enough iCalendar (RFC 5545) to show an invite card and answer it.
+import { parseAddress } from "./mail";
 
 export type Invite = {
   method: string;
@@ -58,11 +59,12 @@ export function parseInvite(ics: string): Invite | null {
     }
     ev[l.name] ??= { params: l.params, value: l.value };
   }
-  const uid = ev.UID?.value.trim();
+  const uid = ev.UID?.value.trim().slice(0, 255);
   if (!uid) return null;
   const start = ev.DTSTART ? parseIcsDate(ev.DTSTART.value.trim()) : null;
   const end = ev.DTEND ? parseIcsDate(ev.DTEND.value.trim()) : null;
-  const organizer = ev.ORGANIZER?.value.replace(/^mailto:/i, "").trim().toLowerCase();
+  const orgRaw = ev.ORGANIZER?.value.replace(/^mailto:/i, "").trim();
+  const organizer = orgRaw && !/[,;\s]/.test(orgRaw) ? parseAddress(orgRaw)?.address : undefined;
   return {
     method,
     uid,
@@ -83,6 +85,7 @@ export type Partstat = "ACCEPTED" | "TENTATIVE" | "DECLINED";
 /** The METHOD:REPLY calendar object sent back to the organizer. */
 export function buildReply(o: { invite: Invite; attendee: string; name?: string; partstat: Partstat; now?: number }): string {
   const i = o.invite;
+  const line = (s: string) => s.replace(/[\r\n]+/g, " ");
   const dt = (t: number | undefined, allDay?: boolean) => (t === undefined ? null : allDay ? new Date(t).toISOString().slice(0, 10).replace(/-/g, "") : icsStamp(t));
   const rows = [
     "BEGIN:VCALENDAR",
@@ -90,14 +93,14 @@ export function buildReply(o: { invite: Invite; attendee: string; name?: string;
     "VERSION:2.0",
     "METHOD:REPLY",
     "BEGIN:VEVENT",
-    `UID:${i.uid}`,
+    `UID:${line(i.uid).slice(0, 255)}`,
     `DTSTAMP:${icsStamp(o.now ?? Date.now())}`,
     ...(i.start !== undefined ? [`DTSTART${i.allDay ? ";VALUE=DATE" : ""}:${dt(i.start, i.allDay)}`] : []),
     ...(i.end !== undefined ? [`DTEND${i.allDay ? ";VALUE=DATE" : ""}:${dt(i.end, i.allDay)}`] : []),
     `SEQUENCE:${i.sequence ?? 0}`,
-    `SUMMARY:${esc(i.summary)}`,
-    ...(i.organizer ? [`ORGANIZER:mailto:${i.organizer}`] : []),
-    `ATTENDEE;PARTSTAT=${o.partstat}${o.name ? `;CN="${o.name.replace(/"/g, "")}"` : ""}:mailto:${o.attendee}`,
+    `SUMMARY:${esc(line(i.summary))}`,
+    ...(i.organizer ? [`ORGANIZER:mailto:${line(i.organizer)}`] : []),
+    `ATTENDEE;PARTSTAT=${o.partstat}${o.name ? `;CN="${line(o.name).replace(/"/g, "")}"` : ""}:mailto:${line(o.attendee)}`,
     "END:VEVENT",
     "END:VCALENDAR",
   ];

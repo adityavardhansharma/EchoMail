@@ -127,25 +127,75 @@ export function normalizeRecoveryCode(input: string): string {
   return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : s;
 }
 
-async function linkMac(keyB64: string, purpose: string, id: string): Promise<string> {
+async function linkMacLegacy(keyB64: string, purpose: string, id: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", fromB64(keyB64), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`echomail-link:${purpose}:${id}`)));
   return toB64Url(mac.subarray(0, 18));
 }
 
+async function linkKey(masterB64: string): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey("raw", fromB64(masterB64) as Uint8Array<ArrayBuffer>, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode("echomail"), info: enc.encode("link-mac-v2") },
+    base,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
+}
+
+async function linkMacV2(keyB64: string, payload: string): Promise<string> {
+  const key = await linkKey(keyB64);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(payload)));
+  return toB64Url(mac);
+}
+
+const DAY_MS = 86_400_000;
+const CONFIRM_MAX_DAYS = 7;
+
 /**
- * A link token for a public endpoint (list confirm / unsubscribe): `<id>.<v>.<mac>`. Unforgeable without the
- * deployment's key, so nothing random has to be stored, and mutations (which can't make secure randomness) never need to.
+ * A link token for a public endpoint (list confirm / unsubscribe):
+ * - confirm: `<id>.<day>.<v>.2.<mac>` (expires after 7 days)
+ * - others (unsub): `<id>.<v>.2.<mac>` (no expiry)
  */
-export async function signLink(purpose: string, id: string, ring: Keyring = keyringFromEnv()): Promise<string> {
-  return `${id}.${ring.current}.${await linkMac(ring.keys[String(ring.current)], purpose, id)}`;
+export async function signLink(purpose: string, id: string, ring: Keyring = keyringFromEnv(), now = Date.now()): Promise<string> {
+  const key = ring.keys[String(ring.current)];
+  if (purpose === "confirm") {
+    const day = Math.floor(now / DAY_MS);
+    const mac = await linkMacV2(key, `echomail-link:${purpose}:${id}:${day}`);
+    return `${id}.${day}.${ring.current}.2.${mac}`;
+  }
+  const mac = await linkMacV2(key, `echomail-link:${purpose}:${id}`);
+  return `${id}.${ring.current}.2.${mac}`;
 }
 
 /** The id inside a valid link token, or null. */
-export async function verifyLink(purpose: string, token: string, ring: Keyring = keyringFromEnv()): Promise<string | null> {
-  const m = token.match(/^([A-Za-z0-9_-]{1,64})\.(\d{1,4})\.([A-Za-z0-9_-]{24})$/);
-  if (!m) return null;
-  const key = ring.keys[m[2]];
+export async function verifyLink(purpose: string, token: string, ring: Keyring = keyringFromEnv(), now = Date.now()): Promise<string | null> {
+  if (purpose === "confirm") {
+    const m2 = token.match(/^([A-Za-z0-9_-]{1,64})\.(\d{1,8})\.(\d{1,4})\.2\.([A-Za-z0-9_-]{43})$/);
+    if (m2) {
+      const [, id, dayStr, ver, sig] = m2;
+      const key = ring.keys[ver];
+      if (!key) return null;
+      const day = Number(dayStr);
+      const today = Math.floor(now / DAY_MS);
+      if (today - day > CONFIRM_MAX_DAYS || day > today + 1) return null;
+      const expected = await linkMacV2(key, `echomail-link:${purpose}:${id}:${day}`);
+      return timingSafeEqual(expected, sig) ? id : null;
+    }
+  }
+  const m2 = token.match(/^([A-Za-z0-9_-]{1,64})\.(\d{1,4})\.2\.([A-Za-z0-9_-]{43})$/);
+  if (m2 && purpose !== "confirm") {
+    const [, id, ver, sig] = m2;
+    const key = ring.keys[ver];
+    if (!key) return null;
+    const expected = await linkMacV2(key, `echomail-link:${purpose}:${id}`);
+    return timingSafeEqual(expected, sig) ? id : null;
+  }
+  // Legacy v1 format transition support
+  const m1 = token.match(/^([A-Za-z0-9_-]{1,64})\.(\d{1,4})\.([A-Za-z0-9_-]{24})$/);
+  if (!m1) return null;
+  const key = ring.keys[m1[2]];
   if (!key) return null;
-  return timingSafeEqual(await linkMac(key, purpose, m[1]), m[3]) ? m[1] : null;
+  return timingSafeEqual(await linkMacLegacy(key, purpose, m1[1]), m1[3]) ? m1[1] : null;
 }

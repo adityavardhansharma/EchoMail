@@ -5,6 +5,7 @@ import { mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { addr, blobRef } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
+import { ownsUploadKey, usingR2 } from "./lib/storage";
 import { buildSearchText, domainOf, guessKind, htmlToText, normalizeSubject, participantsKey, snippetOf, type Addr } from "./lib/mail";
 import { findThread, mergeParticipants } from "./mail";
 import { touchContacts } from "./people";
@@ -114,7 +115,7 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
   const visible = m.attachments.filter((a) => !a.inline);
   const now = Date.now();
 
-  let t = await findThread(ctx, { userId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
+  let t = await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
   let threadId: Id<"threads">;
   if (t) {
     threadId = t._id;
@@ -206,8 +207,12 @@ export const addBatch = mutation({
     if (!imp || imp.userId !== userId) fail("That import is gone.");
     if (a.messages.length > 200) fail("Too many messages in one batch.");
     for (const m of a.messages) {
-      for (const at of m.attachments) if (at.blob.kind === "r2" && !at.blob.key.startsWith(`up/${userId}/`)) fail("That upload isn't yours.");
-      if (m.bodyBlob?.kind === "r2" && !m.bodyBlob.key.startsWith(`up/${userId}/`)) fail("That upload isn't yours.");
+      for (const at of m.attachments) {
+        if (at.blob.kind === "r2" && !ownsUploadKey(userId, at.blob.key)) fail("That upload isn't yours.");
+        if (at.blob.kind === "convex" && usingR2()) fail("That upload isn't yours.");
+      }
+      if (m.bodyBlob?.kind === "r2" && !ownsUploadKey(userId, m.bodyBlob.key)) fail("That upload isn't yours.");
+      if (m.bodyBlob?.kind === "convex" && usingR2()) fail("That upload isn't yours.");
     }
     const mine = new Map((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).map((x) => [x.address, x._id] as const));
     let imported = 0;

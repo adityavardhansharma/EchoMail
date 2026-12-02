@@ -1,19 +1,25 @@
 // Attachments leaving the app: Save As, and dragging a file out of a message.
 // Only short-lived signed links from our own storage are fetched.
 import { app, dialog, nativeImage, session, type BrowserWindow, type WebContents } from "electron";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { readCapped } from "../../convex/lib/safeFetch";
 
 const MAX_BYTES = 60 * 1024 * 1024;
+const HOSTS = new Set(
+  ((import.meta.env.MAIN_VITE_STORAGE_HOSTS as string | undefined) ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
 
-/** Our storage hosts: Cloudflare R2, Convex (cloud or the local dev backend). */
+/** Our storage hosts: pinned at build time via MAIN_VITE_STORAGE_HOSTS, plus local dev backend when unpackaged. */
 export function isStorageUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
-    const h = u.hostname;
-    if (u.protocol === "https:") return h.endsWith(".r2.cloudflarestorage.com") || h.endsWith(".convex.cloud") || h.endsWith(".convex.site");
-    return u.protocol === "http:" && (h === "127.0.0.1" || h === "localhost");
+    if (u.protocol === "https:") return HOSTS.has(u.hostname);
+    return !app.isPackaged && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
   } catch {
     return false;
   }
@@ -27,11 +33,13 @@ export function safeFilename(name: string): string {
 
 export async function fetchBytes(url: string): Promise<Buffer> {
   if (!isStorageUrl(url)) throw new Error("Not a storage link.");
-  const res = await session.fromPartition("echomail-files").fetch(url, { credentials: "omit" } as RequestInit);
+  const res = await session.fromPartition("echomail-files").fetch(url, {
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  } as RequestInit);
   if (!res.ok) throw new Error(`Download failed (${res.status}).`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_BYTES) throw new Error("File too large.");
-  return buf;
+  return Buffer.from(await readCapped(res, MAX_BYTES));
 }
 
 export async function saveAs(win: BrowserWindow | null, url: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string }> {
@@ -47,16 +55,45 @@ export async function saveAs(win: BrowserWindow | null, url: string, filename: s
   }
 }
 
-const prepared = new Map<string, string>();
+const prepared = new Map<string, { path: string; at: number }>();
+const usedDragDirs: Array<{ dir: string; at: number }> = [];
+const DRAG_ROOT = () => join(app.getPath("temp"), "echomail-drag");
 
-/** Downloads ahead of a drag (startDrag needs a real file at dragstart). Returns a token. */
+function sweep(maxAgeMs = 10 * 60_000) {
+  const now = Date.now();
+  for (const [t, p] of prepared) {
+    if (now - p.at > maxAgeMs) {
+      rmSync(dirname(p.path), { recursive: true, force: true });
+      prepared.delete(t);
+    }
+  }
+  while (usedDragDirs.length && now - usedDragDirs[0].at > maxAgeMs) {
+    const old = usedDragDirs.shift()!;
+    rmSync(old.dir, { recursive: true, force: true });
+  }
+}
+
+export function initDragCleanup(): void {
+  rmSync(DRAG_ROOT(), { recursive: true, force: true });
+  app.on("will-quit", () => rmSync(DRAG_ROOT(), { recursive: true, force: true }));
+}
+
+/** Downloads ahead of a drag (startDrag needs a real file at dragstart). Returns a single-use token. */
 export async function prepareDrag(url: string, filename: string): Promise<string> {
-  const dir = join(app.getPath("temp"), "echomail-drag", randomBytes(8).toString("hex"));
+  sweep();
+  while (prepared.size >= 50) {
+    const oldest = prepared.keys().next().value;
+    if (!oldest) break;
+    const entry = prepared.get(oldest)!;
+    rmSync(dirname(entry.path), { recursive: true, force: true });
+    prepared.delete(oldest);
+  }
+  const dir = join(DRAG_ROOT(), randomBytes(8).toString("hex"));
   mkdirSync(dir, { recursive: true });
   const path = join(dir, safeFilename(filename));
   writeFileSync(path, await fetchBytes(url));
   const token = randomBytes(12).toString("hex");
-  prepared.set(token, path);
+  prepared.set(token, { path, at: Date.now() });
   return token;
 }
 
@@ -71,6 +108,9 @@ function icon() {
 }
 
 export function startDrag(contents: WebContents, token: string): void {
-  const file = prepared.get(token);
-  if (file) contents.startDrag({ file, icon: icon() });
+  const entry = prepared.get(token);
+  if (!entry) return;
+  prepared.delete(token);
+  usedDragDirs.push({ dir: dirname(entry.path), at: Date.now() });
+  contents.startDrag({ file: entry.path, icon: icon() });
 }

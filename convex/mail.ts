@@ -585,14 +585,14 @@ const messageIn = {
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
 export async function findThread(
   ctx: MutationCtx,
-  m: { userId: Id<"users">; references: string[]; inReplyTo?: string; subjectKey: string; date: number; from: Addr; to: Addr[]; cc: Addr[] },
+  m: { userId: Id<"users">; addressId?: Id<"addresses"> | null; references: string[]; inReplyTo?: string; subjectKey: string; date: number; from: Addr; to: Addr[]; cc: Addr[] },
 ): Promise<Doc<"threads"> | null> {
   const ids = [...(m.inReplyTo ? [m.inReplyTo] : []), ...[...m.references].reverse()];
   for (const id of ids) {
-    const hit = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", id)).first();
-    if (hit) {
+    const hits = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", id)).collect();
+    for (const hit of hits) {
       const t = await ctx.db.get(hit.threadId);
-      if (t) return t;
+      if (t && (t.addressId ?? null) === (m.addressId ?? null)) return t;
     }
   }
   if (!m.subjectKey) return null;
@@ -602,7 +602,7 @@ export async function findThread(
     .withIndex("by_subject", (i) => i.eq("userId", m.userId).eq("subjectKey", m.subjectKey).gte("lastMessageAt", m.date - SUBJECT_FALLBACK_MS))
     .order("desc")
     .take(10);
-  return recent.find((t) => t.participantsKey === key) ?? null;
+  return recent.find((t) => t.participantsKey === key && (t.addressId ?? null) === (m.addressId ?? null)) ?? null;
 }
 
 export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {

@@ -183,7 +183,7 @@ export function Compose({
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
   const save = useMutation(api.drafts.save);
   const discard = useMutation(api.drafts.discard);
-  const attach = useMutation(api.drafts.attach);
+  const attach = useAction(api.files.attachUpload);
   const detach = useMutation(api.drafts.detach);
   const uploadTarget = useAction(api.files.uploadTarget);
   const send = useAction(api.sendActions.send);
@@ -289,9 +289,9 @@ export function Compose({
       for (const file of files) {
         setUploads((u) => [...u, file.name]);
         try {
-          const t = await uploadTarget({ sessionToken: token });
-          if (!t.ok) throw new Error(t.error);
           const type = file.type || "application/octet-stream";
+          const t = await uploadTarget({ sessionToken: token, size: file.size, contentType: type });
+          if (!t.ok) throw new Error(t.error);
           let blob: { kind: "r2"; key: string } | { kind: "convex"; storageId: Id<"_storage"> };
           if (t.target.kind === "r2") {
             const res = await fetch(t.target.url, { method: "PUT", body: file, headers: { "Content-Type": type } });

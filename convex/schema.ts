@@ -164,13 +164,20 @@ export default defineSchema({
     expiresAt: v.number(),
   }).index("by_claim", ["claimHash"]),
 
-  /** Failed sign-in / reset attempts, for backoff and lockout. Keyed by "signin:<user>" or "reset:<user>". */
+  /** Failed sign-in / reset attempts, for backoff and lockout. */
   attempts: defineTable({
     key: v.string(),
     failures: v.number(),
     lockedUntil: v.number(),
     lastAt: v.number(),
   }).index("by_key", ["key"]),
+
+  /** Devices that have signed in before, so unknown-device lockouts don't block the owner. */
+  knownDevices: defineTable({
+    userId: v.id("users"),
+    deviceHash: v.string(),
+    lastSeenAt: v.number(),
+  }).index("by_user_device", ["userId", "deviceHash"]),
 
   /** Raw verified webhook events. Phase 1 turns email.received into messages. */
   webhookEvents: defineTable({
@@ -472,12 +479,14 @@ export default defineSchema({
     lastAt: v.optional(v.number()),
     trusted: v.array(v.string()), // sender organizations this alias was made for
     leak: v.optional(v.object({ domains: v.array(v.string()), messages: v.number(), senders: v.array(v.string()), since: v.number() })),
-    disableToken: v.optional(v.string()), // capability token for one-click disable in forwarded emails
+    disableToken: v.optional(v.string()), // legacy plaintext token (migrated to disableTokenHash)
+    disableTokenHash: v.optional(v.string()), // sha256Hex of one-click disable token in forwarded emails
     createdAt: v.number(),
   })
     .index("by_user", ["userId", "createdAt"])
     .index("by_address", ["address"])
-    .index("by_disable_token", ["disableToken"]),
+    .index("by_disable_token", ["disableToken"])
+    .index("by_disable_hash", ["disableTokenHash"]),
 
   /** Outside mailboxes aliases may forward to; each must confirm by link first. */
   forwardDestinations: defineTable({

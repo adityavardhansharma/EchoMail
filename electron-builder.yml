@@ -9,7 +9,18 @@ files:
 asar: true
 publish: null
 
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  loadBrowserProcessSpecificV8Snapshot: false
+  grantFileProtocolExtraPrivileges: false
+
 mac:
+  hardenedRuntime: true
   category: public.app-category.productivity
   target:
     - target: dmg

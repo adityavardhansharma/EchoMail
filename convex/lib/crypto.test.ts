@@ -77,4 +77,17 @@ describe("tokens and recovery codes", () => {
     for (let i = 0; i < 50; i++) expect(newRecoveryCode()).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
     expect(normalizeRecoveryCode(" k7qp 2m9x ")).toBe("K7QP-2M9X");
   });
+
+  it("derives v2 link tokens and expires confirm tokens after 7 days", async () => {
+    const { signLink, verifyLink } = await import("./crypto");
+    const ring = { current: 1, keys: { "1": Buffer.alloc(32, 7).toString("base64") } };
+    const day0 = Date.UTC(2026, 0, 1);
+    const confirmTok = await signLink("confirm", "contact123", ring, day0);
+    expect(await verifyLink("confirm", confirmTok, ring, day0 + 3 * 86_400_000)).toBe("contact123");
+    expect(await verifyLink("confirm", confirmTok, ring, day0 + 8 * 86_400_000)).toBeNull();
+    expect(await verifyLink("unsub", confirmTok, ring, day0)).toBeNull();
+
+    const unsubTok = await signLink("unsub", "contact123", ring, day0);
+    expect(await verifyLink("unsub", unsubTok, ring, day0 + 365 * 86_400_000)).toBe("contact123");
+  });
 });

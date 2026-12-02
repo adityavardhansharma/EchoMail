@@ -249,6 +249,18 @@ run("Phases 4 and 5 on a live deployment", () => {
     expect(dee).toMatchObject({ tags: ["website"], fields: { plan: "pro" }, source: "form" });
     expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "pending" }))!.total).toBe(0);
     expect((await fetch(`${SITE}/forms/nope`, { method: "POST", body: "email=a@b.test", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(400);
+
+    // Forged leftmost X-Forwarded-For values cannot bypass the per-visitor rate limit.
+    let hit429 = false;
+    for (let i = 0; i < 25; i++) {
+      const r = await fetch(`${SITE}/forms/${form.publicId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.0.0.${i + 1}` },
+        body: JSON.stringify({ email: `xff-${i}@client.test` }),
+      });
+      if (r.status === 429) { hit429 = true; break; }
+    }
+    expect(hit429).toBe(true);
   });
 
   it("sends a broadcast with personal fields, unsubscribe headers and a postal footer", async () => {

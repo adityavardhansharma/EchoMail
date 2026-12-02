@@ -57,6 +57,16 @@ describe("heuristics", () => {
     expect(looksLikeTracker({ src: "https://a.io/wf/open?x=1" })).toBe(true);
     expect(looksLikeTracker({ src: "https://a.io/logo.png", width: "120" })).toBe(false);
   });
+
+  it("blocks CSS background-image trackers and decodes CSS escapes", () => {
+    const r1 = prepareMessageHtml(`<table><tr><td style="background:url(https://track.x.com/o.gif);width:1px"></td></tr></table>`, { ...base, allowRemote: true });
+    expect(r1.trackers).toBe(1);
+    expect(r1.doc).not.toContain("echoimg://");
+
+    const r2 = prepareMessageHtml(`<div style="background:u\\72l(https://x.com/a.png)">x</div>`, base);
+    expect(r2.doc).not.toContain("https://x.com/a.png");
+    expect(r2.heldImages).toBe(1);
+  });
   it("compares shown and real hosts", () => {
     expect(linkMismatch("paypal.com", "https://paypal.com.evil.io/")).toBe("paypal.com.evil.io");
     expect(linkMismatch("Click here", "https://x.io")).toBeNull();
