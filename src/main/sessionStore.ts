@@ -4,13 +4,30 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const file = () => join(app.getPath("userData"), "session.bin");
+declare const __ECHOMAIL_CONVEX_URL__: string;
+
+/** A file-name-safe tag for the Convex deployment this build talks to, e.g. `silent-echidna-641.convex.cloud`. */
+export function deploymentTag(url: string): string {
+  try {
+    return new URL(url).host.replace(/[^A-Za-z0-9.-]/g, "_") || "default";
+  } catch {
+    return "default";
+  }
+}
+
+const deployment = () => deploymentTag(typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "");
+// Tokens are per deployment: a dev or test build sharing this userData folder must never see (and, when its
+// server rejects it, delete) the token the release app signed in with.
+const file = () => join(app.getPath("userData"), `session-${deployment()}.bin`);
+/** Where builds up to 0.3.0 kept the token, whatever their deployment. */
+const legacyFile = () => join(app.getPath("userData"), "session.bin");
 const deviceFile = () => join(app.getPath("userData"), "device.bin");
 
 export function getSession(): string | null {
   try {
-    if (!existsSync(file()) || !safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(readFileSync(file()));
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const f = existsSync(file()) ? file() : existsSync(legacyFile()) ? legacyFile() : null;
+    return f ? safeStorage.decryptString(readFileSync(f)) : null;
   } catch {
     return null;
   }
@@ -20,9 +37,14 @@ export function getSession(): string | null {
 export function setSession(token: string): boolean {
   if (!safeStorage.isEncryptionAvailable()) return false;
   writeFileSync(file(), safeStorage.encryptString(token), { mode: 0o600 });
+  rmSync(legacyFile(), { force: true });
   return true;
 }
 
+/**
+ * Forgets this deployment's token. The legacy file is left alone: it may belong to another deployment, and it is
+ * only ever replaced by a successful sign-in (setSession).
+ */
 export function clearSession(): void {
   rmSync(file(), { force: true });
 }
