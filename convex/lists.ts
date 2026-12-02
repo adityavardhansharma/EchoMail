@@ -321,7 +321,8 @@ export const submit = internalMutation({
     const f = await ctx.db.query("signupForms").withIndex("by_public", (i) => i.eq("publicId", a.publicId)).unique();
     if (!f) return { ok: false, error: "This signup form no longer exists.", status: 404 };
     const now = Date.now();
-    if (!(await hitLimit(ctx, `form:${f.publicId}:${a.visitor}`, SIGNUPS_PER_HOUR, 3_600_000))) {
+    // Without a trusted client IP every visitor is "unknown"; the per-form limit below still caps them all.
+    if (a.visitor !== "unknown" && !(await hitLimit(ctx, `form:${f.publicId}:${a.visitor}`, SIGNUPS_PER_HOUR, 3_600_000))) {
       return { ok: false, error: "Too many signups from here. Try again later.", status: 429 };
     }
     if (!(await hitLimit(ctx, `form:${f.publicId}:all`, FORM_SIGNUPS_PER_HOUR, 3_600_000))) {

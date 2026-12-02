@@ -250,15 +250,30 @@ run("Phases 4 and 5 on a live deployment", () => {
     expect((await client.query(api.lists.contacts, { sessionToken: t, listId, status: "pending" }))!.total).toBe(0);
     expect((await fetch(`${SITE}/forms/nope`, { method: "POST", body: "email=a@b.test", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(400);
 
-    // Forged leftmost X-Forwarded-For values cannot bypass the per-visitor rate limit.
-    let hit429 = false;
-    for (let i = 0; i < 25; i++) {
+    // Without CLIENT_IP_HEADER, client-supplied forwarding headers are ignored (the per-form limit still applies).
+    for (let i = 0; i < 21; i++) {
       const r = await fetch(`${SITE}/forms/${form.publicId}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.0.0.${i + 1}` },
-        body: JSON.stringify({ email: `xff-${i}@client.test` }),
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77", "X-Forwarded-For": "198.51.100.77" },
+        body: JSON.stringify({ email: `nohdr-${i}@client.test` }),
       });
-      if (r.status === 429) { hit429 = true; break; }
+      expect(r.status).toBe(200);
+    }
+
+    // With CLIENT_IP_HEADER=x-forwarded-for, forged leftmost values cannot bypass the rightmost proxy-appended IP limit.
+    convex(["env", "set", "CLIENT_IP_HEADER", "x-forwarded-for"]);
+    let hit429 = false;
+    try {
+      for (let i = 0; i < 25; i++) {
+        const r = await fetch(`${SITE}/forms/${form.publicId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.0.0.${i + 1}, 198.51.100.9` },
+          body: JSON.stringify({ email: `xff-${i}@client.test` }),
+        });
+        if (r.status === 429) { hit429 = true; break; }
+      }
+    } finally {
+      try { convex(["env", "remove", "CLIENT_IP_HEADER"]); } catch { /* ignore if unset */ }
     }
     expect(hit429).toBe(true);
   });

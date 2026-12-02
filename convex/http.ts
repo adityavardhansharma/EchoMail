@@ -173,14 +173,26 @@ http.route({
     if (String(data.website ?? "").trim()) return reply(true, 200, "Thanks for subscribing.");
     const fields: Record<string, string> = {};
     for (const [k, val] of Object.entries(data)) if (!["email", "name", "website"].includes(k) && typeof val === "string") fields[k.slice(0, 40)] = val.slice(0, 500);
-    const xff = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const ip = req.headers.get("cf-connecting-ip") ?? xff[xff.length - 1] ?? "unknown";
-    const visitor = await sha256Hex(ip);
+    const ip = clientIp(req);
+    const visitor = ip ? await sha256Hex(ip) : "unknown";
     const r = await ctx.runMutation(internal.lists.submit, { publicId, email: String(data.email ?? ""), name: data.name ? String(data.name).slice(0, 120) : undefined, fields, visitor: visitor.slice(0, 24) });
     if (!r.ok) return reply(false, r.status, r.error);
     return reply(true, 200, r.confirm ? "Check your inbox and confirm your subscription." : "You're subscribed.", r.successUrl);
   }),
 });
+
+/**
+ * The visitor's IP, only from a header the operator has verified their platform sets (CLIENT_IP_HEADER, e.g.
+ * cf-connecting-ip behind Cloudflare). Clients can write any forwarding header themselves, so without that setting
+ * none is trusted and callers fall back to limits that don't depend on the IP.
+ */
+function clientIp(req: Request): string | null {
+  const name = process.env.CLIENT_IP_HEADER?.trim().toLowerCase();
+  if (!name) return null;
+  // A proxy appends the address it saw, so with x-forwarded-for only the last hop is the platform's.
+  const parts = (req.headers.get(name) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return parts[parts.length - 1]?.slice(0, 64) || null;
+}
 
 /** Double opt-in link. */
 http.route({
