@@ -296,7 +296,7 @@ export const search = query({
 
 // ---------- triage ----------
 
-async function setThreadFields(ctx: MutationCtx, t: Doc<"threads">, patch: Partial<Pick<Doc<"threads">, "folder" | "unread" | "starred" | "snoozedUntil" | "hiddenFromInbox">>) {
+export async function setThreadFields(ctx: MutationCtx, t: Doc<"threads">, patch: Partial<Pick<Doc<"threads">, "folder" | "unread" | "starred" | "snoozedUntil" | "hiddenFromInbox">>) {
   const now = Date.now();
   const threadPatch: Partial<Doc<"threads">> = { ...patch };
   if (patch.folder === "trash" && t.folder !== "trash") threadPatch.trashedAt = now;
