@@ -52,6 +52,11 @@ export const setPassword = internalMutation({
     // A password change signs out every device.
     const all = await ctx.db.query("sessions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
     for (const s of all) await ctx.db.delete(s._id);
+    // …and revokes every agent key.
+    const now = Date.now();
+    for (const k of await ctx.db.query("agentKeys").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) {
+      if (!k.revokedAt) await ctx.db.patch(k._id, { revokedAt: now });
+    }
   },
 });
 
