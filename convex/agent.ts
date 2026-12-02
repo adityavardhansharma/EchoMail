@@ -599,4 +599,325 @@ const OPS: Record<string, Op> = {
     },
   },
 
+  // ----- triage -----
+  update_threads: {
+    scopes: ["organize"],
+    run: async (c, a) => {
+      const sel = selectorOf(a.selector);
+      const list = Array.isArray(a.actions) ? a.actions : a.action !== undefined ? [a.action] : bad("Give `action`, or `actions` (a list applied in order).");
+      if (!list.length || list.length > 6) bad("actions takes 1 to 6 actions.");
+      const actions = list.map(triageActionOf);
+      const did = actions.map(describe).join(", then ");
+      const max = Math.min(SELECT_MAX, sel.limit ?? SELECT_MAX);
+      const { rows } = await collect(c, sel, max);
+      if (!rows.length) return { affected: 0, note: "Nothing matched." };
+      const preview = await gate(c, "update_threads", { sel, actions }, rows, str(a, "confirmToken", 100));
+      if (preview) return preview;
+      const threadIds = rows.map((r) => r.id as Id<"threads">);
+      const before = await snapshotsOf(c, threadIds);
+      for (const action of actions) await applyTriage(c, action, threadIds);
+      const actionIds = await c.log({ tool: "update_threads", summary: `${threadIds.length} thread${threadIds.length === 1 ? "" : "s"} ${did}`, count: threadIds.length, before });
+      return {
+        affected: threadIds.length,
+        did,
+        actionIds,
+        undo: "Call undo with these actionIds to put them back.",
+        ...(actions.some((x) => x.type === "spam" || x.type === "not_spam" || (x.type === "category" && x.forSender))
+          ? { alsoChanged: "Sender allow/block lists were updated too; undo doesn't reverse those (use set_sender)." }
+          : {}),
+      };
+    },
+  },
+
+  screen: {
+    scopes: ["organize"],
+    run: async (c, a) => {
+      const threadIds = ids<"threads">(a, "threadIds", 200) ?? bad("threadIds is required (threads waiting in the Screener).");
+      const approve = bool(a, "approve") ?? bad("approve is required (true lets the sender in, false blocks them).");
+      const kind = str(a, "kind", 20) as (typeof KINDS)[number] | undefined;
+      if (kind && !(KINDS as readonly string[]).includes(kind)) bad(`kind must be one of ${KINDS.join(", ")}.`);
+      const sessionToken = await c.token();
+      const before = await snapshotsOf(c, threadIds);
+      const results = [];
+      for (const threadId of threadIds) {
+        try {
+          results.push({ threadId, ...(await c.ctx.runMutation(api.mail.screen, { sessionToken, threadId, approve, kind })) });
+        } catch (e) {
+          results.push({ threadId, error: errorText(e) });
+        }
+      }
+      const moved = results.reduce((n, r) => n + ("moved" in r ? r.moved : 0), 0);
+      await c.log({ tool: "screen", summary: `${approve ? "approved" : "blocked"} ${results.filter((r) => "sender" in r).length} sender(s), ${moved} thread(s) moved`, count: moved, before });
+      return { results };
+    },
+  },
+
+  set_sender: {
+    scopes: ["organize"],
+    run: async (c, a) => {
+      const address = need(a, "address", 254);
+      const list = need(a, "list", 10) as "allow" | "block" | "none";
+      if (!["allow", "block", "none"].includes(list)) bad("list must be allow, block or none.");
+      await c.ctx.runMutation(api.people.setSender, { sessionToken: await c.token(), address, list });
+      await c.log({ tool: "set_sender", summary: `${address} → ${list}`, count: 1 });
+      return { ok: true };
+    },
+  },
+
+  allow_images: {
+    scopes: ["organize"],
+    run: async (c, a) => {
+      const sender = need(a, "sender", 254);
+      await c.ctx.runMutation(api.mail.allowImages, { sessionToken: await c.token(), sender });
+      return { ok: true };
+    },
+  },
+
+  undo: {
+    scopes: ["organize"],
+    run: async (c, a) => {
+      const actionIds = ids<"agentActions">(a, "actionIds", 100);
+      const runId = bool(a, "wholeRun") ? c.runId : str(a, "runId", 100);
+      let actions = 0;
+      let threads = 0;
+      if (actionIds?.length) {
+        for (const actionId of actionIds) {
+          const r = await c.ctx.runMutation(internal.agentData.undo, { userId: c.key.userId, keyId: c.key.keyId, actionId });
+          actions += r.actions;
+          threads += r.threads;
+        }
+      } else if (runId) {
+        const r = await c.ctx.runMutation(internal.agentData.undo, { userId: c.key.userId, keyId: c.key.keyId, runId });
+        actions += r.actions;
+        threads += r.threads;
+      } else bad("Give actionIds, or wholeRun: true to undo everything this session did.");
+      return { undoneActions: actions, restoredThreads: threads };
+    },
+  },
+
+  // ----- write -----
+  draft: {
+    scopes: ["draft"],
+    run: async (c, a) => {
+      const sessionToken = await c.token();
+      let draftId = str(a, "draftId", 64) as Id<"drafts"> | undefined;
+      const mode = (str(a, "mode", 10) ?? "new") as "new" | "reply" | "replyAll" | "forward";
+      if (!["new", "reply", "replyAll", "forward"].includes(mode)) bad("mode must be new, reply, replyAll or forward.");
+      let created = false;
+      if (!draftId) {
+        let messageId = str(a, "messageId", 64) as Id<"messages"> | undefined;
+        const threadId = str(a, "threadId", 64) as Id<"threads"> | undefined;
+        if (mode !== "new" && !messageId) {
+          if (!threadId) bad(`${mode} needs messageId or threadId.`);
+          const t = await c.ctx.runQuery(api.mail.thread, { sessionToken, threadId: threadId! });
+          if (!t) bad("That thread is gone.");
+          const pick = mode === "forward" ? t!.messages[t!.messages.length - 1] : ([...t!.messages].reverse().find((m) => m.direction === "in") ?? t!.messages[t!.messages.length - 1]);
+          messageId = pick?.id;
+        }
+        draftId = await c.ctx.runMutation(api.drafts.start, { sessionToken, mode, messageId });
+        created = true;
+      }
+      const current = await draftView(c, draftId);
+      if (!current) bad("That draft is gone.");
+
+      // Template: by name, filled with the first recipient's variables plus any given.
+      let subject = str(a, "subject", 998);
+      let body = str(a, "body", 400_000);
+      const templateName = str(a, "template", 200);
+      if (templateName) {
+        const all = await c.ctx.runQuery(api.templates.list, { sessionToken });
+        const tpl = all.find((t) => t.name.toLowerCase() === templateName.toLowerCase());
+        if (!tpl) bad(`No template named "${templateName}". config { what: "templates" } lists them.`);
+        const to0 = parseAddressList(str(a, "to") ?? current!.to)[0];
+        const vars = { name: to0?.name, email: to0?.address, firstName: firstNameOf(to0?.name, to0?.address), date: new Date().toDateString(), ...(obj(a.variables) as Record<string, string>) };
+        body = fillTemplate(tpl!.body, vars) + (body ? `\n\n${body}` : "");
+        if (tpl!.subject && subject === undefined) subject = fillTemplate(tpl!.subject, vars);
+      }
+      // A reply keeps the quoted original under the agent's text unless told otherwise.
+      if (body !== undefined && created && mode !== "new" && bool(a, "keepQuote") !== false) body = `${body.replace(/\s+$/, "")}${current!.body}`;
+      else if (body !== undefined && created && mode === "new" && current!.body.trim() && bool(a, "keepSignature") !== false) body = `${body.replace(/\s+$/, "")}${current!.body}`;
+
+      const patch = {
+        ...(await senderIds(c, str(a, "from", 254))),
+        ...(str(a, "to") !== undefined ? { to: str(a, "to") } : {}),
+        ...(str(a, "cc") !== undefined ? { cc: str(a, "cc") } : {}),
+        ...(str(a, "bcc") !== undefined ? { bcc: str(a, "bcc") } : {}),
+        ...(subject !== undefined ? { subject } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(num(a, "followUpDays") !== undefined ? { followUpDays: num(a, "followUpDays") } : {}),
+      };
+      if (Object.keys(patch).length) await c.ctx.runMutation(api.drafts.save, { sessionToken, draftId, ...patch });
+      const d = await draftView(c, draftId);
+      await c.log({ tool: "draft", summary: `${created ? "wrote" : "edited"} a draft${d?.subject ? ` “${d.subject.slice(0, 80)}”` : ""}${d?.to ? ` to ${d.to.slice(0, 120)}` : ""}`, count: 1 });
+      return { draft: d, note: c.key.scopes.includes("send") ? "Call send with this draftId to send it." : "This key can't send. The draft is waiting under Drafts in EchoMail for a person to send." };
+    },
+  },
+
+  upload_target: {
+    scopes: ["draft"],
+    run: async (c, a) => unwrap(await c.ctx.runAction(api.files.uploadTarget, { sessionToken: await c.token(), size: num(a, "size"), contentType: str(a, "contentType", 200) })),
+  },
+
+  attach_upload: {
+    scopes: ["draft"],
+    run: async (c, a) => {
+      const blob = obj(a.blob);
+      const ref = blob.kind === "r2" ? { kind: "r2" as const, key: need(blob, "key", 300) } : { kind: "convex" as const, storageId: need(blob, "storageId", 64) as Id<"_storage"> };
+      const id = await c.ctx.runAction(api.files.attachUpload, {
+        sessionToken: await c.token(),
+        draftId: need(a, "draftId", 64) as Id<"drafts">,
+        blob: ref,
+        filename: need(a, "filename", 255),
+        size: num(a, "size") ?? bad("size is required."),
+        contentType: str(a, "contentType", 200) ?? "application/octet-stream",
+      });
+      return { attachmentId: id };
+    },
+  },
+
+  detach: {
+    scopes: ["draft"],
+    run: async (c, a) => {
+      await c.ctx.runMutation(api.drafts.detach, { sessionToken: await c.token(), attachmentId: need(a, "attachmentId", 64) as Id<"attachments"> });
+      return { ok: true };
+    },
+  },
+
+  discard_draft: {
+    scopes: ["draft"],
+    run: async (c, a) => {
+      await c.ctx.runMutation(api.drafts.discard, { sessionToken: await c.token(), draftId: need(a, "draftId", 64) as Id<"drafts"> });
+      await c.log({ tool: "discard_draft", summary: "discarded a draft", count: 1 });
+      return { ok: true };
+    },
+  },
+
+  cancel_send: {
+    scopes: ["draft"],
+    run: async (c, a) => {
+      const r = await c.ctx.runMutation(api.drafts.cancelSend, { sessionToken: await c.token(), draftId: need(a, "draftId", 64) as Id<"drafts"> });
+      return unwrap(r);
+    },
+  },
+
+  send: {
+    scopes: ["send"],
+    run: async (c, a) => {
+      const draftId = need(a, "draftId", 64) as Id<"drafts">;
+      const d = await draftView(c, draftId);
+      const r = await sendDraft(c, draftId, num(a, "at"));
+      await c.log({ tool: "send", summary: `${r.status === "sent" ? "sent" : `scheduled for ${new Date(r.sendAt!).toISOString()}`} “${(d?.subject ?? "").slice(0, 80)}” to ${(d?.to ?? "").slice(0, 120)}`, count: 1 });
+      return r;
+    },
+  },
+
+  mail_merge: {
+    scopes: ["draft", "send"],
+    run: async (c, a) => {
+      const raw = a.recipients;
+      if (!Array.isArray(raw) || !raw.length) bad("recipients is required: [{ to, variables? }].");
+      if ((raw as unknown[]).length > MERGE_MAX) bad(`At most ${MERGE_MAX} recipients per call.`);
+      const recipients = (raw as unknown[]).map((x) => {
+        const r = obj(x);
+        const to = need(r, "to", 320);
+        if (parseAddressList(to).length !== 1) bad(`"${to}" must be exactly one address.`);
+        return { to, variables: obj(r.variables) as Record<string, string> };
+      });
+      const sessionToken = await c.token();
+      let subjectT = str(a, "subject", 998);
+      let bodyT = str(a, "body", 100_000);
+      const templateName = str(a, "template", 200);
+      if (templateName) {
+        const tpl = (await c.ctx.runQuery(api.templates.list, { sessionToken })).find((t) => t.name.toLowerCase() === templateName.toLowerCase());
+        if (!tpl) bad(`No template named "${templateName}".`);
+        bodyT ??= tpl!.body;
+        subjectT ??= tpl!.subject ?? undefined;
+      }
+      if (!bodyT || !subjectT) bad("Give subject and body (or a template that has both).");
+      const render = (r: (typeof recipients)[number]) => {
+        const p = parseAddressList(r.to)[0];
+        const vars = { name: p?.name, email: p?.address, firstName: firstNameOf(p?.name, p?.address), date: new Date().toDateString(), ...r.variables };
+        return { to: r.to, subject: fillTemplate(subjectT!, vars), body: fillTemplate(bodyT!, vars) };
+      };
+      const fingerprint = { subjectT, bodyT, recipients, from: str(a, "from") };
+      const confirmToken = str(a, "confirmToken", 100);
+      const fp = await sha256Hex(JSON.stringify(["mail_merge", fingerprint]));
+      if (!confirmToken || !(await c.ctx.runMutation(internal.agentData.takeConfirm, { keyId: c.key.keyId, tokenHash: await sha256Hex(confirmToken), fingerprint: fp }))) {
+        if (confirmToken) bad("That confirmToken is expired, used, or for different content. Call again without it for a fresh preview.");
+        const token = randomToken(18);
+        await c.ctx.runMutation(internal.agentData.issueConfirm, { keyId: c.key.keyId, tokenHash: await sha256Hex(token), fingerprint: fp });
+        return {
+          dryRun: true,
+          recipients: recipients.length,
+          preview: recipients.slice(0, 3).map(render),
+          sendHoldMinutes: c.key.sendHoldMinutes,
+          sendsPerHour: c.key.sendsPerHour,
+          confirmToken: token,
+          next: "Nothing was sent. Check the preview, then call mail_merge again with the same arguments plus confirmToken.",
+        };
+      }
+      const budget = await c.ctx.runMutation(internal.agentData.useKey, { keyId: c.key.keyId, sends: recipients.length });
+      if (!budget.ok) bad(budget.error);
+      const from = await senderIds(c, str(a, "from", 254));
+      const results = [];
+      for (const r of recipients) {
+        const m = render(r);
+        try {
+          const draftId = await c.ctx.runMutation(api.drafts.start, { sessionToken, mode: "new" });
+          const existing = await draftView(c, draftId);
+          await c.ctx.runMutation(api.drafts.save, { sessionToken, draftId, ...from, to: m.to, subject: m.subject, body: `${m.body.replace(/\s+$/, "")}${existing?.body ?? ""}` });
+          results.push({ to: m.to, draftId, ...(await sendDraft(c, draftId, num(a, "at"), false)) });
+        } catch (e) {
+          results.push({ to: m.to, error: errorText(e) });
+        }
+      }
+      const ok = results.filter((r) => !("error" in r)).length;
+      await c.log({ tool: "mail_merge", summary: `mail merge “${subjectT!.slice(0, 80)}”: ${ok} of ${recipients.length} queued`, count: ok });
+      return { sent: ok, failed: recipients.length - ok, results };
+    },
+  },
+
+  unsubscribe: {
+    scopes: ["send"],
+    run: async (c, a) => {
+      const messageIds = ids<"messages">(a, "messageIds", 100) ?? bad("messageIds is required (from read_threads: messages with unsubscribe available).");
+      const confirmed = bool(a, "confirmed");
+      const budget = await c.ctx.runMutation(internal.agentData.useKey, { keyId: c.key.keyId, sends: messageIds.length });
+      if (!budget.ok) bad(budget.error);
+      const sessionToken = await c.token();
+      const results = [];
+      for (const messageId of messageIds) {
+        try {
+          const r = await c.ctx.runAction(api.mailActions.unsubscribe, { sessionToken, messageId, confirmed });
+          if (!r.ok) results.push({ messageId, error: r.error });
+          else if (r.how === "open") results.push({ messageId, how: "open", url: r.url, note: "This list only unsubscribes on its web page. Tell the person or open it." });
+          else if (r.how === "confirm") results.push({ messageId, how: "needs_confirm", to: r.to, note: "The unsubscribe address is on a different domain. Call again with confirmed: true if that's expected." });
+          else if (r.how === "email") results.push({ messageId, how: "email", sentTo: r.to, note: "Sent an unsubscribe email from your address. These aren't kept in Sent." });
+          else results.push({ messageId, how: "one-click", note: "The list accepted the one-click unsubscribe." });
+        } catch (e) {
+          results.push({ messageId, error: errorText(e) });
+        }
+      }
+      const done = results.filter((r) => "how" in r && (r.how === "one-click" || r.how === "email")).length;
+      await c.log({ tool: "unsubscribe", summary: `unsubscribed from ${done} list(s)`, count: done });
+      return { results };
+    },
+  },
+
+  respond_invite: {
+    scopes: ["send"],
+    run: async (c, a) => {
+      const messageId = need(a, "messageId", 64) as Id<"messages">;
+      const answer = need(a, "answer", 10).toUpperCase() as "ACCEPTED" | "TENTATIVE" | "DECLINED";
+      if (!["ACCEPTED", "TENTATIVE", "DECLINED"].includes(answer)) bad("answer must be accepted, tentative or declined.");
+      const budget = await c.ctx.runMutation(internal.agentData.useKey, { keyId: c.key.keyId, sends: 1 });
+      if (!budget.ok) bad(budget.error);
+      const r = await c.ctx.runAction(api.mailActions.respondInvite, { sessionToken: await c.token(), messageId, answer, confirmed: bool(a, "confirmed") });
+      if (!r.ok && "needsConfirm" in r) return { needsConfirm: true, organizer: r.organizer, note: "The organizer is on a different domain than the sender. Call again with confirmed: true if that's expected." };
+      const done = unwrap(r);
+      await c.log({ tool: "respond_invite", summary: `answered an invitation: ${answer.toLowerCase()}`, count: 1 });
+      return { ok: true, answer: answer.toLowerCase(), event: done.summary, sentTo: done.organizer, note: "Your answer was emailed to the organizer with a calendar reply attached. RSVPs aren't kept in Sent." };
+    },
+  },
+
 };
