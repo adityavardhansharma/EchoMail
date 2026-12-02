@@ -17,7 +17,10 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   loadBrowserProcessSpecificV8Snapshot: false
-  grantFileProtocolExtraPrivileges: false
+  # Must stay true: the renderer is loaded via loadFile() from file:// inside
+  # app.asar, and with this fuse off Chromium can't read it (ERR_FILE_NOT_FOUND,
+  # black window). Turning it off needs a custom app:// protocol first.
+  grantFileProtocolExtraPrivileges: true
 
 mac:
   hardenedRuntime: true
