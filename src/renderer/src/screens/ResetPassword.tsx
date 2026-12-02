@@ -6,6 +6,7 @@ import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, ErrorNote, Field } from "../ui/kit";
 import { AuthFrame } from "./AuthFrame";
 import { SecondFactor } from "./SecondFactor";
+import { serverProblem } from "../lib/serverError";
 
 export function ResetPassword({ back }: { back: () => void }) {
   const withResend = useAction(api.account.resetWithResend);
@@ -22,7 +23,12 @@ export function ResetPassword({ back }: { back: () => void }) {
   const ready = username.trim().length > 0 && password.length > 0;
 
   async function onGrant(grant: Grant) {
-    const r = await withResend({ username, grant, newPassword: password, device: window.echo.device });
+    let r: Awaited<ReturnType<typeof withResend>>;
+    try {
+      r = await withResend({ username, grant, newPassword: password, device: window.echo.device });
+    } catch (err) {
+      return serverProblem(err);
+    }
     if (!r.ok && "needsCode" in r) {
       setTicket(r.ticket);
       return null;
@@ -36,8 +42,15 @@ export function ResetPassword({ back }: { back: () => void }) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = await withCode({ username, code, newPassword: password, device: window.echo.device });
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof withCode>>;
+    try {
+      r = await withCode({ username, code, newPassword: password, device: window.echo.device });
+    } catch (err) {
+      setError(serverProblem(err));
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (r.ok) await begin(r.sessionToken);
     else setError(r.error);
   }

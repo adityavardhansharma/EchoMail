@@ -5,6 +5,7 @@ import { useSession } from "../lib/session";
 import { Button, ErrorNote, Field } from "../ui/kit";
 import { AuthFrame } from "./AuthFrame";
 import { SecondFactor } from "./SecondFactor";
+import { serverProblem } from "../lib/serverError";
 
 export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
   const signIn = useAction(api.account.signIn);
@@ -19,9 +20,16 @@ export function SignIn({ go }: { go: (v: "create" | "reset") => void }) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const deviceId = (await window.echo.session.deviceId()) ?? undefined;
-    const r = await signIn({ username, password, device: window.echo.device, deviceId });
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof signIn>>;
+    try {
+      const deviceId = (await window.echo.session.deviceId()) ?? undefined;
+      r = await signIn({ username, password, device: window.echo.device, deviceId });
+    } catch (err) {
+      setError(serverProblem(err));
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (r.ok) await begin(r.sessionToken);
     else if ("needsCode" in r) setTicket(r.ticket);
     else setError(r.error);

@@ -4,6 +4,7 @@ import { api } from "../../../../convex/_generated/api";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, ErrorNote, Field } from "../ui/kit";
 import { AuthFrame, Steps } from "./AuthFrame";
+import { serverProblem } from "../lib/serverError";
 
 const STEPS = ["Connect Resend", "Username", "Recovery codes"];
 
@@ -19,7 +20,12 @@ export function CreateAccount({ back, created }: { back: () => void; created: (s
   const [error, setError] = useState<string | null>(null);
 
   async function onGrant(grant: Grant) {
-    const r = await connect({ grant });
+    let r: Awaited<ReturnType<typeof connect>>;
+    try {
+      r = await connect({ grant });
+    } catch (err) {
+      return serverProblem(err);
+    }
     if (!r.ok) return r.error;
     setClaim({ token: r.claimToken, kind: r.kind });
     return null;
@@ -31,8 +37,15 @@ export function CreateAccount({ back, created }: { back: () => void; created: (s
     if (password !== confirm) return setError("The two passwords don't match.");
     setBusy(true);
     setError(null);
-    const r = await create({ claimToken: claim.token, username, password, device: window.echo.device });
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof create>>;
+    try {
+      r = await create({ claimToken: claim.token, username, password, device: window.echo.device });
+    } catch (err) {
+      setError(serverProblem(err));
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (!r.ok) {
       setError(r.error);
       if (r.error.startsWith("Your Resend connection timed out")) setClaim(null);

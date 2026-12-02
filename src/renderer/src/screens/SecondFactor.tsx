@@ -3,6 +3,7 @@ import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { useSession } from "../lib/session";
 import { Button, ErrorNote, Field } from "../ui/kit";
+import { serverProblem } from "../lib/serverError";
 
 /** The code step after a right password (or a Resend reset) on an account with two-factor sign-in. */
 export function SecondFactor({ ticket, onCancel }: { ticket: string; onCancel: () => void }) {
@@ -19,8 +20,15 @@ export function SecondFactor({ ticket, onCancel }: { ticket: string; onCancel: (
         e.preventDefault();
         setBusy(true);
         setError(null);
-        const r = await complete({ ticket, code });
-        setBusy(false);
+        let r: Awaited<ReturnType<typeof complete>>;
+        try {
+          r = await complete({ ticket, code });
+        } catch (err) {
+          setError(serverProblem(err));
+          return;
+        } finally {
+          setBusy(false);
+        }
         if (r.ok) await begin(r.sessionToken);
         else setError(r.error);
       }}
