@@ -183,3 +183,175 @@ async function snapshotsOf(c: Call, threadIds: Id<"threads">[]): Promise<Snapsho
   return out;
 }
 
+// ---------- triage ----------
+
+type TriageAction =
+  | { type: "done" | "inbox" | "later" | "aside" | "trash" | "spam" | "not_spam" | "read" | "unread" | "star" | "unstar" }
+  | { type: "snooze"; until: number }
+  | { type: "labels"; add?: string[]; remove?: string[] }
+  | { type: "category"; kind: "person" | "newsletter" | "record" | "update"; forSender?: boolean }
+  | { type: "follow_up"; days: number };
+
+const KINDS = ["person", "newsletter", "record", "update"] as const;
+
+function triageActionOf(x: unknown): TriageAction {
+  const a = obj(x);
+  const type = need(a, "type", 20);
+  switch (type) {
+    case "done":
+    case "inbox":
+    case "later":
+    case "aside":
+    case "trash":
+    case "spam":
+    case "not_spam":
+    case "read":
+    case "unread":
+    case "star":
+    case "unstar":
+      return { type };
+    case "snooze": {
+      const until = num(a, "until") ?? bad("snooze needs `until` (epoch milliseconds).");
+      return { type, until };
+    }
+    case "labels": {
+      const add = strs(a, "add", 20);
+      const remove = strs(a, "remove", 20);
+      if (!add?.length && !remove?.length) bad("labels needs `add` and/or `remove`.");
+      return { type, add, remove };
+    }
+    case "category": {
+      const kind = need(a, "kind", 20);
+      if (!(KINDS as readonly string[]).includes(kind)) bad(`kind must be one of ${KINDS.join(", ")}.`);
+      return { type, kind: kind as (typeof KINDS)[number], forSender: bool(a, "forSender") };
+    }
+    case "follow_up":
+      return { type, days: num(a, "days") ?? bad("follow_up needs `days` (0 clears it).") };
+    default:
+      return bad(`Unknown action "${type}". Use done, inbox, later, aside, snooze, trash, spam, not_spam, read, unread, star, unstar, labels, category or follow_up.`);
+  }
+}
+
+function describe(t: TriageAction): string {
+  switch (t.type) {
+    case "done":
+      return "marked done";
+    case "inbox":
+      return "moved to the inbox";
+    case "later":
+      return "moved to Reply later";
+    case "aside":
+      return "set aside";
+    case "trash":
+      return "moved to the trash";
+    case "spam":
+      return "marked as spam";
+    case "not_spam":
+      return "marked not spam";
+    case "read":
+      return "marked read";
+    case "unread":
+      return "marked unread";
+    case "star":
+      return "starred";
+    case "unstar":
+      return "unstarred";
+    case "snooze":
+      return `snoozed until ${new Date(t.until).toISOString()}`;
+    case "labels":
+      return `labels ${[...(t.add ?? []).map((l) => `+${l}`), ...(t.remove ?? []).map((l) => `-${l}`)].join(" ")}`;
+    case "category":
+      return `moved to ${t.kind}${t.forSender ? " (and their future mail)" : ""}`;
+    case "follow_up":
+      return t.days ? `follow-up in ${t.days} days` : "follow-up cleared";
+  }
+}
+
+async function applyTriage(c: Call, t: TriageAction, threadIds: Id<"threads">[]) {
+  const sessionToken = await c.token();
+  const m = c.ctx;
+  for (let i = 0; i < threadIds.length; i += CHUNK) {
+    const chunk = threadIds.slice(i, i + CHUNK);
+    switch (t.type) {
+      case "done":
+        await m.runMutation(api.mail.move, { sessionToken, threadIds: chunk, folder: "archive" });
+        break;
+      case "inbox":
+      case "later":
+      case "aside":
+      case "trash":
+        await m.runMutation(api.mail.move, { sessionToken, threadIds: chunk, folder: t.type });
+        break;
+      case "spam":
+      case "not_spam":
+        await m.runMutation(api.mail.markSpam, { sessionToken, threadIds: chunk, spam: t.type === "spam" });
+        break;
+      case "read":
+      case "unread":
+        await m.runMutation(api.mail.setUnread, { sessionToken, threadIds: chunk, unread: t.type === "unread" });
+        break;
+      case "star":
+      case "unstar":
+        await m.runMutation(api.mail.star, { sessionToken, threadIds: chunk, starred: t.type === "star" });
+        break;
+      case "snooze":
+        await m.runMutation(api.mail.snooze, { sessionToken, threadIds: chunk, until: t.until });
+        break;
+      case "labels":
+        await m.runMutation(api.mail.setLabels, { sessionToken, threadIds: chunk, add: t.add, remove: t.remove });
+        break;
+      case "category":
+        await m.runMutation(api.mail.setKind, { sessionToken, threadIds: chunk, kind: t.kind, forSender: t.forSender });
+        break;
+      case "follow_up":
+        await m.runMutation(internal.agentData.setFollowUp, { userId: c.key.userId, threadIds: chunk, days: t.days });
+        break;
+    }
+  }
+}
+
+// ---------- drafts & sending ----------
+
+async function senderIds(c: Call, from: string | undefined) {
+  if (!from) return {};
+  const sessionToken = await c.token();
+  const want = from.trim().toLowerCase();
+  const addrs = await c.ctx.runQuery(api.domains.addresses, { sessionToken });
+  const a = addrs.find((x) => x.address.toLowerCase() === want);
+  if (a) return { fromAddressId: a.id as Id<"addresses">, fromAliasId: null };
+  const aliases = await c.ctx.runQuery(api.aliases.sendable, { sessionToken });
+  const al = aliases.find((x) => x.address.toLowerCase() === want);
+  if (al) return { fromAliasId: al.id as Id<"aliases"> };
+  return bad(`${from} isn't one of your addresses or aliases. Call whoami to see what you can send from.`);
+}
+
+async function draftView(c: Call, draftId: Id<"drafts">) {
+  return c.ctx.runQuery(api.drafts.get, { sessionToken: await c.token(), draftId });
+}
+
+function recipientCount(d: { to: string; cc: string; bcc: string }) {
+  return parseAddressList(d.to).length + parseAddressList(d.cc).length + parseAddressList(d.bcc).length;
+}
+
+/** Sends under the key's policy: held under Scheduled for its hold minutes, or now when the hold is 0. */
+async function sendDraft(c: Call, draftId: Id<"drafts">, at: number | undefined, countSends = true) {
+  requireScope(c.key, "send");
+  const sessionToken = await c.token();
+  const d = await draftView(c, draftId);
+  if (!d) bad("That draft is gone.");
+  const n = Math.max(1, recipientCount(d!));
+  if (countSends) {
+    const r = await c.ctx.runMutation(internal.agentData.useKey, { keyId: c.key.keyId, sends: n });
+    if (!r.ok) bad(r.error);
+  }
+  const now = Date.now();
+  const holdUntil = c.key.sendHoldMinutes > 0 ? now + c.key.sendHoldMinutes * 60_000 : 0;
+  const when = Math.max(at ?? 0, holdUntil);
+  if (when) {
+    const q = await c.ctx.runMutation(api.drafts.queueSend, { sessionToken, draftId, at: Math.max(when, now + 60_000) });
+    return { status: "scheduled" as const, sendAt: q.sendAt, note: "It waits under Scheduled in EchoMail; cancel_send stops it." };
+  }
+  const r = unwrap(await c.ctx.runAction(api.sendActions.send, { sessionToken, draftId }));
+  return { status: "sent" as const, threadId: r.threadId };
+}
+
