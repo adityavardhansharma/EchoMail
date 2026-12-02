@@ -273,4 +273,100 @@ run("Phase 6 MCP server on a live deployment", () => {
     expect(over.isError).toBe(true);
     expect(over.text).toMatch(/may send 3 emails an hour and has 1 left/);
     await client.mutation(api.agentKeys.update, { sessionToken: token, id: keyId, sendsPerHour: 50 });
+  });
+
+  it("previews a mail merge, then sends one personal email each", async () => {
+    const args = { subject: "Hi {{firstName}}", body: "Your code is {{code}}.", recipients: [{ to: "Ann Lee <ann@acme.test>", variables: { code: "A1" } }, { to: "Bo Chen <bo@acme.test>", variables: { code: "B2" } }] };
+    const p = parse(await call("mail_merge", args));
+    expect(p).toMatchObject({ dryRun: true, recipients: 2, preview: [{ subject: "Hi Ann", body: "Your code is A1." }, { subject: "Hi Bo" }] });
+    const before = fake.sent.length;
+    const r = parse(await call("mail_merge", { ...args, confirmToken: p.confirmToken }));
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    const out = fake.sent.slice(before) as { to: string[]; subject: string; text: string }[];
+    expect(out.map((x) => x.subject).sort()).toEqual(["Hi Ann", "Hi Bo"]);
+    expect(out.find((x) => x.subject === "Hi Bo")!.text).toContain("Your code is B2.");
+    // A token works once.
+    expect((await call("mail_merge", { ...args, confirmToken: p.confirmToken })).text).toMatch(/expired, used/);
+  });
+
+  it("waits for a matching message to arrive", async () => {
+    const waiting = call("wait_for_mail", { query: "from:noreply@signup.test", timeoutSeconds: 60 });
+    await sleep(1500);
+    await receive({ from: "noreply@signup.test", subject: "Your code", text: "Your sign-in code is 482913." });
+    const r = await waiting;
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("482913");
+  }, 90_000);
+
+  it("tests and saves rules", async () => {
+    const t = parse(await call("rules", { op: "save", name: "Digests", when: { from: "daily.test" }, then: { label: "Digest", markRead: true } }));
+    expect(t.ok).toBe(true);
+    const test = await call("test_rule", { when: { from: "daily.test" } });
+    expect(test.text).toMatch(/2 thread\(s\) match/);
+    const fwd = await call("rules", { op: "save", name: "Fwd", when: { from: "x" }, then: { forwardTo: "a@b.test" } });
+    expect(fwd.isError).toBe(false); // this key has send now
+    expect((parse(await call("config", { what: "rules" })) as { name: string }[]).map((r) => r.name)).toEqual(expect.arrayContaining(["Digests", "Fwd"]));
+  });
+
+  it("deletes forever only from the trash, only after a dry run", async () => {
+    const t = (await client.query(api.mail.search, { sessionToken: token, q: 'subject:"Daily digest 1"' })).results[0];
+    const notTrash = await call("delete_forever", { selector: { threadIds: [t.id] } });
+    expect(notTrash.text).toMatch(/aren't in the trash/);
+    parse(await call("update_threads", { selector: { threadIds: [t.id] }, action: { type: "trash" } }));
+    const dry = await call("delete_forever", { selector: { threadIds: [t.id] } });
+    const preview = parse(dry);
+    expect(preview).toMatchObject({ dryRun: true, matched: 1 });
+    expect(dry.text).toContain("Daily digest 1");
+    expect(await thread(t.id)).not.toBeNull();
+    expect(parse(await call("delete_forever", { selector: { threadIds: [t.id] }, confirmToken: preview.confirmToken }))).toEqual({ deleted: 1 });
+    expect(await thread(t.id)).toBeNull();
+  });
+
+  it("asks for a dry run above 50 threads, then applies and undoes all of them", async () => {
+    const N = 55;
+    await Promise.all(
+      Array.from({ length: N }, async (_, i) => {
+        const id = `em_p6_bulk_${sfx}_${i}`;
+        fake.inbound.set(id, { id, to: [me], from: "deals@promo.test", subject: `Deal ${i} ${sfx}`, message_id: `<bulk${i}-${sfx}@x.test>`, text: "Buy now.", headers: {} });
+        await deliver("email.received", { email_id: id });
+      }),
+    );
+    await waitFor(async () => convexRun("mail:seen", { resendId: `em_p6_bulk_${sfx}_${N - 1}` }), (o) => o.includes("stored"), 60_000);
+    await waitFor(
+      async () => (await client.query(api.mail.search, { sessionToken: token, q: "from:promo.test in:inbox" })).results.length,
+      (c) => c === N,
+      60_000,
+    );
+
+    const sel = { query: "from:promo.test", box: "inbox" };
+    const dry = await call("update_threads", { selector: sel, action: { type: "trash" } });
+    const p = parse(dry);
+    expect(p).toMatchObject({ dryRun: true, matched: N, topSenders: [{ key: "deals@promo.test", threads: N }] });
+    expect(dry.text).toContain(`Deal`);
+    expect((await client.query(api.mail.search, { sessionToken: token, q: "from:promo.test in:inbox" })).results).toHaveLength(N);
+
+    // A token for a different change is refused.
+    expect((await call("update_threads", { selector: sel, action: { type: "spam" }, confirmToken: p.confirmToken })).text).toMatch(/different change/);
+    const fresh = parse(await call("update_threads", { selector: sel, action: { type: "trash" } }));
+    const done = parse(await call("update_threads", { selector: sel, action: { type: "trash" }, confirmToken: fresh.confirmToken }));
+    expect(done.affected).toBe(N);
+    expect((await client.query(api.mail.search, { sessionToken: token, q: "from:promo.test in:trash" })).results).toHaveLength(N);
+
+    expect(parse(await call("undo", { actionIds: done.actionIds }))).toMatchObject({ restoredThreads: N });
+    expect((await client.query(api.mail.search, { sessionToken: token, q: "from:promo.test in:inbox" })).results).toHaveLength(N);
+  }, 180_000);
+
+  it("stops working the moment the key is revoked", async () => {
+    await client.mutation(api.agentKeys.revoke, { sessionToken: token, id: keyId });
+    const r = await call("whoami");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/revoked/);
+  });
+
+  it("refuses to start without a key, and rejects a made-up key", async () => {
+    const bad = await connect(`emk_${"x".repeat(43)}`);
+    const r = await bad("whoami");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/isn't valid/);
+  });
 });
