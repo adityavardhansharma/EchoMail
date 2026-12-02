@@ -920,4 +920,221 @@ const OPS: Record<string, Op> = {
     },
   },
 
+  // ----- configure -----
+  rules: {
+    scopes: ["configure"],
+    run: async (c, a) => {
+      const op = need(a, "op", 10);
+      const sessionToken = await c.token();
+      if (op === "remove") {
+        await c.ctx.runMutation(api.rules.remove, { sessionToken, id: need(a, "id", 64) as Id<"rules"> });
+        await c.log({ tool: "rules", summary: "removed a rule", count: 1 });
+        return { ok: true };
+      }
+      if (op !== "save") bad("op must be save or remove. (Use config to list rules and test_rule to try one.)");
+      const when = obj(a.when);
+      const then = obj(a.then);
+      const forwardTo = str(then, "forwardTo", 254);
+      if (forwardTo) requireScope(c.key, "send");
+      const moveTo = str(then, "moveTo", 10) as "archive" | "aside" | "later" | "trash" | "spam" | undefined;
+      const kind = str(then, "kind", 20) as (typeof KINDS)[number] | undefined;
+      const id = await c.ctx.runMutation(api.rules.save, {
+        sessionToken,
+        id: str(a, "id", 64) as Id<"rules"> | undefined,
+        name: need(a, "name", 120),
+        enabled: bool(a, "enabled") ?? true,
+        when: { from: str(when, "from", 200), to: str(when, "to", 200), subject: str(when, "subject", 200), hasAttachment: bool(when, "hasAttachment"), list: str(when, "list", 200) },
+        then: { label: str(then, "label", 40), moveTo, markRead: bool(then, "markRead"), star: bool(then, "star"), kind, forwardTo },
+      });
+      await c.log({ tool: "rules", summary: `saved rule “${need(a, "name", 120)}”`, count: 1 });
+      return { ok: true, id, note: "Rules run on new mail. To apply it to existing mail, use test_rule to find threads and update_threads to change them." };
+    },
+  },
+
+  aliases: {
+    scopes: ["configure"],
+    run: async (c, a) => {
+      const op = need(a, "op", 10);
+      const sessionToken = await c.token();
+      const forwardTo = ids<"forwardDestinations">(a, "forwardTo", 10);
+      if (forwardTo?.length) requireScope(c.key, "send");
+      const toKind = str(a, "toKind", 20) as (typeof KINDS)[number] | undefined;
+      if (op === "create") {
+        const domainId = str(a, "domainId", 64) as Id<"domains"> | undefined;
+        const r = await c.ctx.runMutation(api.aliases.create, {
+          sessionToken,
+          domainId,
+          local: str(a, "local", 64),
+          label: need(a, "label", 120),
+          note: str(a, "note", 500),
+          toKind,
+          forwardTo,
+        });
+        await c.log({ tool: "aliases", summary: `created alias for “${need(a, "label", 120)}”`, count: 1 });
+        return r;
+      }
+      const id = need(a, "id", 64) as Id<"aliases">;
+      if (op === "update") {
+        await c.ctx.runMutation(api.aliases.update, { sessionToken, id, label: str(a, "label", 120), note: str(a, "note", 500), on: bool(a, "on"), toKind, forwardTo });
+        await c.log({ tool: "aliases", summary: `updated an alias${bool(a, "on") === false ? " (turned off)" : ""}`, count: 1 });
+        return { ok: true };
+      }
+      if (op === "remove") {
+        await c.ctx.runMutation(api.aliases.remove, { sessionToken, id });
+        await c.log({ tool: "aliases", summary: "deleted an alias", count: 1 });
+        return { ok: true };
+      }
+      return bad("op must be create, update or remove.");
+    },
+  },
+
+  sender_inboxes: {
+    scopes: ["configure"],
+    run: async (c, a) => {
+      const op = need(a, "op", 10);
+      const sessionToken = await c.token();
+      const matchRaw = a.match;
+      const match = Array.isArray(matchRaw)
+        ? matchRaw.map((m) => {
+            const o = obj(m);
+            const value = need(o, "value", 254).toLowerCase();
+            return { kind: (value.includes("@") ? "address" : "domain") as "address" | "domain", value };
+          })
+        : undefined;
+      if (op === "create") {
+        if (!match?.length) bad("match is required: [{ value: 'ann@x.com' }] or [{ value: 'x.com' }].");
+        const id = await c.ctx.runMutation(api.senderInboxes.create, {
+          sessionToken,
+          name: need(a, "name", 80),
+          match: match!,
+          keepInInbox: bool(a, "keepInInbox") ?? false,
+          includeReplies: bool(a, "includeReplies") ?? true,
+        });
+        await c.log({ tool: "sender_inboxes", summary: `created sender inbox “${need(a, "name", 80)}”`, count: 1 });
+        return { ok: true, id };
+      }
+      const id = need(a, "id", 64) as Id<"senderInboxes">;
+      if (op === "update") {
+        await c.ctx.runMutation(api.senderInboxes.update, { sessionToken, id, name: str(a, "name", 80), match, keepInInbox: bool(a, "keepInInbox"), includeReplies: bool(a, "includeReplies") });
+        return { ok: true };
+      }
+      if (op === "remove") {
+        await c.ctx.runMutation(api.senderInboxes.remove, { sessionToken, id });
+        await c.log({ tool: "sender_inboxes", summary: "removed a sender inbox", count: 1 });
+        return { ok: true };
+      }
+      return bad("op must be create, update or remove.");
+    },
+  },
+
+  templates: {
+    scopes: ["configure"],
+    run: async (c, a) => {
+      const op = need(a, "op", 10);
+      const sessionToken = await c.token();
+      if (op === "remove") {
+        await c.ctx.runMutation(api.templates.remove, { sessionToken, id: need(a, "id", 64) as Id<"templates"> });
+        return { ok: true };
+      }
+      if (op !== "save") bad("op must be save or remove.");
+      const kind = (str(a, "kind", 10) ?? "template") as "template" | "snippet";
+      const id = await c.ctx.runMutation(api.templates.save, { sessionToken, id: str(a, "id", 64) as Id<"templates"> | undefined, kind, name: need(a, "name", 120), subject: str(a, "subject", 998), body: need(a, "body", 100_000) });
+      await c.log({ tool: "templates", summary: `saved ${kind} “${need(a, "name", 120)}”`, count: 1 });
+      return { ok: true, id };
+    },
+  },
+
+  splits: {
+    scopes: ["configure"],
+    run: async (c, a) => {
+      const op = need(a, "op", 10);
+      const sessionToken = await c.token();
+      if (op === "create") return { ok: true, id: await c.ctx.runMutation(api.splits.create, { sessionToken, name: need(a, "name", 60), query: need(a, "query", 500) }) };
+      if (op === "remove") {
+        await c.ctx.runMutation(api.splits.remove, { sessionToken, id: need(a, "id", 64) as Id<"splits"> });
+        return { ok: true };
+      }
+      return bad("op must be create or remove.");
+    },
+  },
+
+  // ----- destroy -----
+  delete_forever: {
+    scopes: ["destroy"],
+    run: async (c, a) => {
+      const sel = selectorOf(a.selector);
+      const { rows } = await collect(c, { ...sel, box: sel.threadIds ? sel.box : "trash" }, Math.min(SELECT_MAX, sel.limit ?? SELECT_MAX));
+      const inTrash = rows.filter((r) => r.folder === "trash");
+      if (inTrash.length < rows.length) bad(`${rows.length - inTrash.length} of these threads aren't in the trash. Move them there first (update_threads with type "trash").`);
+      if (!inTrash.length) return { deleted: 0, note: "Nothing matched in the trash." };
+      const preview = await gate(c, "delete_forever", sel, inTrash, str(a, "confirmToken", 100), true);
+      if (preview) return { ...preview, warning: "Delete forever can't be undone." };
+      const sessionToken = await c.token();
+      let deleted = 0;
+      for (let i = 0; i < inTrash.length; i += 50) deleted += await c.ctx.runMutation(api.mail.deleteForever, { sessionToken, threadIds: inTrash.slice(i, i + 50).map((r) => r.id as Id<"threads">) });
+      await c.log({ tool: "delete_forever", summary: `deleted ${deleted} thread(s) forever`, count: deleted });
+      return { deleted };
+    },
+  },
 };
+
+export const OP_NAMES = Object.keys(OPS);
+
+/** The one function the MCP server calls. Never throws: answers `{ ok, data }` or `{ ok: false, error }`. */
+export const call = action({
+  args: { agentKey: v.string(), op: v.string(), args: v.optional(v.any()), runId: v.optional(v.string()) },
+  handler: async (ctx, a): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> => {
+    if (!/^emk_[A-Za-z0-9_-]{20,100}$/.test(a.agentKey)) return { ok: false, error: "That doesn't look like an EchoMail agent key (emk_…)." };
+    const resolved = await ctx.runQuery(internal.agentData.resolveKey, { keyHash: await sha256Hex(a.agentKey) });
+    if (!resolved.ok) return { ok: false, error: resolved.error };
+    const { ok: _ok, ...key } = resolved;
+    const op = OPS[a.op];
+    if (!op) return { ok: false, error: `Unknown op "${a.op}".` };
+    const used = await ctx.runMutation(internal.agentData.useKey, { keyId: key.keyId });
+    if (!used.ok) return { ok: false, error: used.error };
+
+    let session: { id: Id<"sessions">; token: string } | null = null;
+    const runId = a.runId?.slice(0, 100);
+    const c: Call = {
+      ctx,
+      key,
+      runId,
+      token: async () => {
+        if (!session) {
+          const token = randomToken(32);
+          const id = await ctx.runMutation(internal.agentData.openSession, { userId: key.userId, keyId: key.keyId, keyName: key.name, tokenHash: await sha256Hex(token) });
+          session = { id, token };
+        }
+        return session.token;
+      },
+      log: async (o) => {
+        const parts = o.before && o.before.length > LOG_CHUNK ? Math.ceil(o.before.length / LOG_CHUNK) : 1;
+        const out: Id<"agentActions">[] = [];
+        for (let i = 0; i < parts; i++) {
+          out.push(
+            await ctx.runMutation(internal.agentData.logAction, {
+              userId: key.userId,
+              keyId: key.keyId,
+              keyName: key.name,
+              runId,
+              tool: o.tool,
+              summary: parts > 1 ? `${o.summary} (part ${i + 1} of ${parts})` : o.summary,
+              count: parts > 1 ? Math.min(LOG_CHUNK, o.count - i * LOG_CHUNK) : o.count,
+              before: o.before?.slice(i * LOG_CHUNK, (i + 1) * LOG_CHUNK),
+            }),
+          );
+        }
+        return out;
+      },
+    };
+    try {
+      requireScope(key, ...op.scopes);
+      return { ok: true, data: await op.run(c, obj(a.args)) };
+    } catch (e) {
+      return { ok: false, error: errorText(e) };
+    } finally {
+      const s = session as { id: Id<"sessions">; token: string } | null;
+      if (s) await ctx.runMutation(internal.agentData.closeSession, { sessionId: s.id });
+    }
+  },
+});
