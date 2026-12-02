@@ -1,0 +1,28 @@
+# EchoMail
+
+Electron desktop mail client (electron-vite + React renderer) on a Convex backend (`convex/`), Resend for mail, R2 for storage. Packaged with electron-builder; released by `.github/workflows/release.yml`.
+
+## Shipping to `main`: keep the backend in step
+
+The app and the Convex backend ship separately. **Released apps talk to the production deployment (`silent-echidna-641`), which is not updated by merging or by the release workflow.** If the client calls a function or argument production doesn't have, it fails (this is how 0.3.0 sign-in broke: the app sent `deviceId` to a 0.2.0-era backend).
+
+Every time a feature lands on `main`:
+
+1. **Deploy Convex to production** when anything under `convex/` changed since the last deploy:
+   ```bash
+   pnpm exec convex deploy -y
+   ```
+   It prints `[Production] ... silent-echidna-641` and ends with `Deployed Convex functions`. Schema validation runs first; if it fails, nothing changed — fix the data/schema before going on.
+2. **Check new backend env vars**: diff `process.env.*` used in `convex/` against the last deployed version and set any required ones on production (Convex dashboard or `pnpm exec convex env set --prod`).
+3. **Verify** a function that only exists in the new code responds on production (e.g. `curl -X POST https://silent-echidna-641.convex.cloud/api/query -H 'Content-Type: application/json' -d '{"path":"<module>:<fn>","args":{...},"format":"json"}'` returns `"status":"success"`, not `Server Error`).
+4. **Then** cut a release: bump `version` in `package.json` (`chore(release): x.y.z`), push, and run the workflow (`gh workflow run release.yml -f version=x.y.z -f draft=false -f prerelease=true`). Releases so far are pre-releases.
+5. If GitHub Actions vars changed (`RENDERER_VITE_CONVEX_URL`, `MAIN_VITE_RESEND_OAUTH_CLIENT_ID`, `MAIN_VITE_STORAGE_HOSTS`), update them before the release run.
+
+Backend changes must stay backward compatible with the previous released app until users update (add optional args, don't remove or rename public functions in the same release).
+
+## Gotchas
+
+- `.env.local` points at the **dev** deployment (`shocking-cobra-976`). A local `pnpm build` + `electron-builder` package talks to dev, not production. Session tokens are stored per deployment (`session-<host>.bin` in userData), so a local build can't sign the installed app out, but don't use a local package to judge production behaviour; set `RENDERER_VITE_CONVEX_URL` to production for that.
+- Electron fuses live in `electron-builder.yml`. `grantFileProtocolExtraPrivileges` must stay `true` while the renderer is loaded with `loadFile()` from `app.asar` — turning it off gives a black window (`ERR_FILE_NOT_FOUND`).
+- macOS signing: the workflow builds unsigned unless the `CSC_LINK` secret is set (empty secrets are dropped; an empty `CSC_LINK` breaks electron-builder).
+- Run `pnpm typecheck` and `pnpm exec vitest run src convex` before pushing. Integration tests (`tests/`) run against the local anonymous Convex backend, not `.env.local`'s cloud deployment.
