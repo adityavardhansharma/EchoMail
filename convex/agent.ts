@@ -355,3 +355,248 @@ async function sendDraft(c: Call, draftId: Id<"drafts">, at: number | undefined,
   return { status: "sent" as const, threadId: r.threadId };
 }
 
+// ---------- ops ----------
+
+type Op = { scopes: AgentScope[]; run: (c: Call, a: Args) => Promise<unknown> };
+
+const BOXES = ["inbox", "later", "aside", "snoozed", "screener", "spam", "archive", "trash", "starred", "sent", "all"];
+
+const OPS: Record<string, Op> = {
+  // ----- look -----
+  whoami: {
+    scopes: [],
+    run: async (c) => {
+      const sessionToken = await c.token();
+      const [addresses, aliases, settings] = await Promise.all([
+        c.ctx.runQuery(api.domains.addresses, { sessionToken }),
+        c.ctx.runQuery(api.aliases.sendable, { sessionToken }),
+        c.ctx.runQuery(api.settings.get, { sessionToken }),
+      ]);
+      return {
+        user: c.key.username,
+        key: { name: c.key.name, scopes: c.key.scopes, sendHoldMinutes: c.key.sendHoldMinutes, sendsPerHour: c.key.sendsPerHour, expiresAt: c.key.expiresAt },
+        sendFrom: [
+          ...addresses.map((a) => ({ address: a.address, name: a.displayName, canSend: a.canSend, kind: "address" })),
+          ...aliases.map((a) => ({ address: a.address, name: a.label, canSend: a.canSend, kind: "alias" })),
+        ],
+        screener: settings?.screener ?? null,
+        sending: c.key.scopes.includes("send")
+          ? c.key.sendHoldMinutes > 0
+            ? `send holds each email under Scheduled for ${c.key.sendHoldMinutes} min (cancel_send stops it), then it goes out. At most ${c.key.sendsPerHour} recipients an hour.`
+            : `send delivers immediately and can't be recalled. At most ${c.key.sendsPerHour} recipients an hour.`
+          : "This key can't send: write drafts and the person sends them from EchoMail.",
+      };
+    },
+  },
+
+  overview: {
+    scopes: ["read"],
+    run: async (c) => {
+      const sessionToken = await c.token();
+      const [counts, usage, drafts] = await Promise.all([
+        c.ctx.runQuery(api.mail.counts, { sessionToken }),
+        c.ctx.runQuery(api.usage.status, { sessionToken }),
+        c.ctx.runQuery(api.drafts.list, { sessionToken }),
+      ]);
+      const soon = await collect(c, { box: "snoozed" }, 200);
+      const day = Date.now() + 86_400_000;
+      return {
+        counts: counts ? { ...counts, labels: await c.ctx.runQuery(internal.agentData.labels, { userId: c.key.userId }) } : counts,
+        snoozedBackWithin24h: soon.rows.filter((r) => r.snoozedUntil && r.snoozedUntil < day).length,
+        scheduled: drafts.filter((d) => d.sendAt).map((d) => ({ draftId: d.id, to: d.to, subject: d.subject, sendAt: d.sendAt })),
+        resendQuotaWarning: usage,
+      };
+    },
+  },
+
+  list_threads: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const box = str(a, "box", 20) ?? "inbox";
+      if (!BOXES.includes(box)) bad(`box must be one of ${BOXES.join(", ")}.`);
+      const label = str(a, "label", 40);
+      const kinds = strs(a, "kinds", 4);
+      const limit = Math.max(1, Math.min(100, num(a, "limit") ?? 30));
+      const query = label ? `label:"${label}"` : undefined;
+      const res = await collect(c, { box, query }, limit * (kinds?.length ? 4 : 1), str(a, "cursor", 2000));
+      const rows = kinds?.length ? res.rows.filter((r) => kinds.includes(r.kind)).slice(0, limit) : res.rows;
+      return { threads: rows, cursor: res.cursor, more: !res.isDone };
+    },
+  },
+
+  search: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const query = need(a, "query", 1000);
+      const box = str(a, "box", 20);
+      const limit = Math.max(1, Math.min(200, num(a, "limit") ?? 30));
+      const res = await collect(c, { query, box }, limit, str(a, "cursor", 2000));
+      return { threads: res.rows, cursor: res.cursor, more: !res.isDone, scanned: res.scanned };
+    },
+  },
+
+  read_threads: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const threadIds = ids<"threads">(a, "threadIds", READ_MAX) ?? bad("threadIds is required.");
+      const maxChars = Math.max(200, Math.min(100_000, num(a, "maxChars") ?? 6000));
+      const stripQuotes = bool(a, "stripQuotes") ?? true;
+      const lastN = num(a, "lastMessages");
+      const sessionToken = await c.token();
+      const out = [];
+      for (const threadId of threadIds) {
+        const t = await c.ctx.runQuery(api.mail.thread, { sessionToken, threadId });
+        if (!t) {
+          out.push({ id: threadId, error: "not found" });
+          continue;
+        }
+        const msgs = lastN ? t.messages.slice(-Math.max(1, lastN)) : t.messages;
+        const messages = [];
+        for (const m of msgs) {
+          let html = m.html;
+          if (!m.text && !html && m.bodyInStorage) {
+            const r = await c.ctx.runAction(api.files.loadBody, { sessionToken, messageId: m.id });
+            if (r.ok) html = r.html;
+          }
+          const body = bodyText({ text: m.text, html }, { stripQuotes, maxChars });
+          messages.push({
+            id: m.id,
+            direction: m.direction,
+            from: m.from,
+            to: m.to,
+            cc: m.cc,
+            replyTo: m.replyTo,
+            date: m.date,
+            subject: m.subject,
+            body: body.text,
+            truncated: body.truncated,
+            auth: m.auth,
+            spam: m.spam,
+            attachments: m.attachments.filter((x) => !x.inline).map((x) => ({ id: x.id, filename: x.filename, contentType: x.contentType, size: x.size })),
+            unsubscribe: m.unsubscribe ? { available: true, done: !!m.unsubscribedAt } : null,
+            invite: m.invite,
+            sentBy: m.sentBy,
+          });
+        }
+        const { messages: _all, alias, ...row } = t;
+        out.push({ ...row, alias: alias ? { address: alias.address, label: alias.label, on: alias.on } : null, messages, omittedMessages: t.messages.length - msgs.length });
+      }
+      if (bool(a, "markRead")) {
+        requireScope(c.key, "organize");
+        await c.ctx.runMutation(api.mail.setUnread, { sessionToken, threadIds, unread: false });
+      }
+      return { threads: out };
+    },
+  },
+
+  get_attachments: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const attachmentIds = ids<"attachments">(a, "attachmentIds", 50) ?? bad("attachmentIds is required.");
+      const sessionToken = await c.token();
+      const meta = await c.ctx.runQuery(internal.fileData.ownedAttachments, { userId: c.key.userId, ids: attachmentIds });
+      const r = unwrap(await c.ctx.runAction(api.files.signedUrls, { sessionToken, attachmentIds, download: true }));
+      return { files: meta.map((m) => ({ id: m.id, filename: m.filename, url: r.urls[m.id] ?? null })), expiresAt: r.expiresAt };
+    },
+  },
+
+  aggregate: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const sel = selectorOf(a.selector);
+      const by = str(a, "by", 20) ?? "sender";
+      const top = Math.max(1, Math.min(200, num(a, "top") ?? 25));
+      const res = await collect(c, sel, Math.min(SELECT_MAX, sel.limit ?? SELECT_MAX));
+      const keyOf: Record<string, (r: AgentRow) => string | string[]> = {
+        sender: (r) => r.from || "(unknown)",
+        domain: (r) => (r.from ? domainOf(r.from) : "(unknown)"),
+        kind: (r) => r.kind,
+        folder: (r) => r.folder,
+        label: (r) => (r.labels.length ? r.labels : ["(none)"]),
+        month: (r) => new Date(r.at).toISOString().slice(0, 7),
+      };
+      if (!keyOf[by]) bad(`by must be one of ${Object.keys(keyOf).join(", ")}.`);
+      return { by, threads: res.rows.length, capped: res.rows.length >= SELECT_MAX, groups: topCounts(res.rows, keyOf[by], top) };
+    },
+  },
+
+  contacts: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const sessionToken = await c.token();
+      const address = str(a, "address", 254);
+      if (address) return c.ctx.runQuery(api.people.contact, { sessionToken, address });
+      const sort = str(a, "sort", 10) as "recent" | "most" | "name" | undefined;
+      const r = await c.ctx.runQuery(api.people.contacts, { sessionToken, q: str(a, "q", 200), sort });
+      const limit = Math.max(1, Math.min(500, num(a, "limit") ?? 50));
+      return r ? { total: r.total, contacts: r.rows.slice(0, limit) } : null;
+    },
+  },
+
+  drafts: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const draftId = str(a, "draftId", 64) as Id<"drafts"> | undefined;
+      if (draftId) return draftView(c, draftId);
+      return { drafts: await c.ctx.runQuery(api.drafts.list, { sessionToken: await c.token() }) };
+    },
+  },
+
+  config: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const what = need(a, "what", 30);
+      const sessionToken = await c.token();
+      switch (what) {
+        case "rules":
+          return c.ctx.runQuery(api.rules.list, { sessionToken });
+        case "aliases":
+          return c.ctx.runQuery(api.aliases.list, { sessionToken });
+        case "outside_mailboxes":
+          return c.ctx.runQuery(api.aliases.destinations, { sessionToken });
+        case "sender_inboxes":
+          return c.ctx.runQuery(api.senderInboxes.list, { sessionToken });
+        case "templates":
+          return c.ctx.runQuery(api.templates.list, { sessionToken });
+        case "splits":
+          return c.ctx.runQuery(api.splits.list, { sessionToken });
+        case "settings":
+          return c.ctx.runQuery(api.settings.get, { sessionToken });
+        case "sender_lists":
+          return c.ctx.runQuery(api.people.lists, { sessionToken });
+        case "labels":
+          return { labels: await c.ctx.runQuery(internal.agentData.labels, { userId: c.key.userId }), note: "Labels exist by being on threads; add one with update_threads (labels) or a rule." };
+        case "addresses":
+          return c.ctx.runQuery(api.domains.addresses, { sessionToken });
+        default:
+          return bad("what must be one of rules, aliases, outside_mailboxes, sender_inboxes, templates, splits, settings, sender_lists, labels, addresses.");
+      }
+    },
+  },
+
+  activity: {
+    scopes: ["read"],
+    run: async (c, a) => ({ actions: await c.ctx.runQuery(internal.agentData.activity, { userId: c.key.userId, keyId: c.key.keyId, limit: num(a, "limit") }) }),
+  },
+
+  messages_since: {
+    scopes: ["read"],
+    run: async (c, a) => ({
+      now: Date.now(),
+      messages: await c.ctx.runQuery(internal.agentData.inboundSince, { userId: c.key.userId, since: num(a, "since") ?? Date.now() - 60_000, query: str(a, "query", 1000) }),
+    }),
+  },
+
+  test_rule: {
+    scopes: ["read"],
+    run: async (c, a) => {
+      const when = obj(a.when);
+      return c.ctx.runQuery(internal.agentData.testRule, {
+        userId: c.key.userId,
+        when: { from: str(when, "from", 200), to: str(when, "to", 200), subject: str(when, "subject", 200), hasAttachment: bool(when, "hasAttachment"), list: str(when, "list", 200) },
+        scan: num(a, "scan"),
+      });
+    },
+  },
+
+};
