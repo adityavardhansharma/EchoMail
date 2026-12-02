@@ -93,7 +93,20 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm exec electron-builder --${{ matrix.platform }} --publish never
+        shell: bash
+        run: |
+          # Secrets that are not configured arrive as empty strings. electron-builder
+          # treats an empty CSC_LINK as a path (resolving to the project dir) and
+          # fails with "<dir> not a file", so drop empty signing vars and fall back
+          # to an unsigned build when no certificate is configured.
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          if [ -z "${CSC_LINK:-}" ]; then
+            echo "No code-signing certificate configured; building unsigned."
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          pnpm exec electron-builder --${{ matrix.platform }} --publish never
 
       - name: Upload installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
