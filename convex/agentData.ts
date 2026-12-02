@@ -386,3 +386,87 @@ export const activity = internalQuery({
   },
 });
 
+// ---------- things the app has no single function for ----------
+
+/** Follow-up on threads I'm waiting on: back in the inbox with "No reply yet" if nobody answers in `days`. 0 clears it. */
+export const setFollowUp = internalMutation({
+  args: { userId: v.id("users"), threadIds: v.array(v.id("threads")), days: v.number() },
+  handler: async (ctx, a) => {
+    const days = Math.max(0, Math.min(60, Math.round(a.days)));
+    let n = 0;
+    for (const id of a.threadIds) {
+      const t = await ctx.db.get(id);
+      if (!t || t.userId !== a.userId) continue;
+      await ctx.db.patch(t._id, { followUpAt: days ? Date.now() + days * DAY : undefined, noReply: undefined });
+      n++;
+    }
+    return n;
+  },
+});
+
+/** Which recent messages a rule would catch, without saving it. */
+export const testRule = internalQuery({
+  args: { userId: v.id("users"), when: ruleCondition, scan: v.optional(v.number()) },
+  handler: async (ctx, a) => {
+    const scan = Math.max(50, Math.min(3000, a.scan ?? 1000));
+    const msgs = await ctx.db.query("messages").withIndex("by_user_date", (i) => i.eq("userId", a.userId)).order("desc").take(scan);
+    const hits = new Map<string, number>();
+    for (const m of msgs) {
+      if (m.direction !== "in") continue;
+      if (!ruleMatches(a.when, { ...m, hasAttachments: m.hasAttachments })) continue;
+      hits.set(m.threadId, (hits.get(m.threadId) ?? 0) + 1);
+    }
+    const rows: AgentRow[] = [];
+    for (const id of [...hits.keys()].slice(0, 200)) {
+      const t = await ctx.db.get(id as Id<"threads">);
+      if (t) rows.push(agentRow(t));
+    }
+    return { scanned: msgs.length, threads: hits.size, sample: rows };
+  },
+});
+
+/** Inbound messages newer than `since`, optionally narrowed by a search; for wait_for_mail. */
+export const inboundSince = internalQuery({
+  args: { userId: v.id("users"), since: v.number(), query: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    const p = parseSearch(a.query ?? "");
+    if (!p.in) p.in = "all";
+    const words = p.text.toLowerCase().split(/\s+/).filter(Boolean);
+    const msgs = await ctx.db
+      .query("messages")
+      .withIndex("by_user_date", (i) => i.eq("userId", a.userId).gt("date", a.since))
+      .order("desc")
+      .take(100);
+    const out = [];
+    for (const m of msgs) {
+      if (m.direction !== "in") continue;
+      if (!matchesOperators(p, { ...m, recipientAddress: m.recipientAddress })) continue;
+      if (words.length) {
+        const hay = (m.searchText ?? `${m.subject} ${m.text ?? ""}`).toLowerCase();
+        if (!words.every((w) => hay.includes(w))) continue;
+      }
+      out.push({ messageId: m._id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, recipient: m.recipientAddress ?? null });
+    }
+    return out;
+  },
+});
+
+/** Every label in use, with thread counts, across all folders (the sidebar only shows inbox labels). */
+export const labels = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, a) => {
+    const counts = new Map<string, { label: string; threads: number; inInbox: number }>();
+    let scanned = 0;
+    for await (const t of ctx.db.query("threads").withIndex("by_folder", (i) => i.eq("userId", a.userId))) {
+      if (++scanned > 20_000) break;
+      for (const l of t.labels ?? []) {
+        const k = l.toLowerCase();
+        const c = counts.get(k) ?? { label: l, threads: 0, inInbox: 0 };
+        c.threads++;
+        if (t.folder === "inbox") c.inInbox++;
+        counts.set(k, c);
+      }
+    }
+    return [...counts.values()].sort((x, y) => x.label.localeCompare(y.label));
+  },
+});
