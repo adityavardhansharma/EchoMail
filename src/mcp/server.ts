@@ -404,5 +404,233 @@ export function createServer(gw: Gateway): McpServer {
     async (a) => text(json(await gw.call("draft", a))),
   );
 
+  tool(
+    "attach_files",
+    {
+      title: "Attach local files",
+      description: "Attaches files from this computer to a draft (absolute paths or ~/…). Hidden files and folders are refused; 30 MB per email.",
+      inputSchema: { draftId: z.string(), paths: z.array(z.string()).min(1).max(20) },
+      annotations: WRITE,
+    },
+    async (a) => {
+      const out: string[] = [];
+      for (const p of a.paths) {
+        try {
+          const f = readForAttach(p);
+          const t = await gw.call<{ target: { kind: "r2"; url: string; key: string } | { kind: "convex"; url: string } }>("upload_target", { size: f.bytes.length, contentType: f.contentType });
+          let blob: { kind: "r2"; key: string } | { kind: "convex"; storageId: string };
+          if (t.target.kind === "r2") {
+            const res = await fetch(t.target.url, { method: "PUT", body: new Uint8Array(f.bytes), headers: { "Content-Type": f.contentType } });
+            if (!res.ok) throw new Error(`upload failed (${res.status})`);
+            blob = { kind: "r2", key: t.target.key };
+          } else {
+            const res = await fetch(t.target.url, { method: "POST", body: new Uint8Array(f.bytes), headers: { "Content-Type": f.contentType } });
+            if (!res.ok) throw new Error(`upload failed (${res.status})`);
+            blob = { kind: "convex", storageId: ((await res.json()) as { storageId: string }).storageId };
+          }
+          const r = await gw.call<{ attachmentId: string }>("attach_upload", { draftId: a.draftId, blob, filename: f.name, size: f.bytes.length, contentType: f.contentType });
+          out.push(`${f.path}: attached (${r.attachmentId})`);
+        } catch (e) {
+          out.push(`${p}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      return text(out.join("\n"));
+    },
+  );
+
+  tool("discard_draft", { title: "Discard draft", description: "Deletes a draft and its attachments.", inputSchema: { draftId: z.string() }, annotations: { ...WRITE, destructiveHint: true } }, async (a) =>
+    text(json(await gw.call("discard_draft", a))),
+  );
+
+  tool(
+    "send",
+    {
+      title: "Send a draft",
+      description:
+        "Sends a draft. Needs the send permission. The sent copy appears under sent; a reply stays in its thread's box. Follows this key's send hold: the mail waits under Scheduled in EchoMail for the hold minutes (cancel_send stops it) unless the hold is 0. `at` schedules for later. Counts toward the key's sends-per-hour limit (one per recipient).",
+      inputSchema: { draftId: z.string(), at: z.union([z.string(), z.number()]).optional() },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    async (a) => text(json(await gw.call("send", { draftId: a.draftId, ...(a.at !== undefined ? { at: parseWhen(a.at) } : {}) }))),
+  );
+
+  tool("cancel_send", { title: "Cancel a send", description: "Stops a scheduled or held send and turns it back into a draft.", inputSchema: { draftId: z.string() }, annotations: WRITE }, async (a) =>
+    text(json(await gw.call("cancel_send", a))),
+  );
+
+  tool(
+    "mail_merge",
+    {
+      title: "Mail merge",
+      description:
+        "Sends one personal email per recipient from a subject and body (or a template) with {{variables}} ({{firstName}}, {{name}}, {{email}}, {{date}} and your own). First call returns a preview and confirmToken; call again with it to send. Up to 200 recipients; counts toward the sends-per-hour limit.",
+      inputSchema: {
+        recipients: z.array(z.object({ to: z.string(), variables: z.record(z.string(), z.string()).optional() })).min(1).max(200),
+        subject: z.string().optional(),
+        body: z.string().optional(),
+        template: z.string().optional(),
+        from: z.string().optional(),
+        at: z.union([z.string(), z.number()]).optional(),
+        confirmToken: z.string().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    async (a) => text(json(await gw.call("mail_merge", { ...a, ...(a.at !== undefined ? { at: parseWhen(a.at) } : {}) }))),
+  );
+
+  tool(
+    "unsubscribe",
+    {
+      title: "Unsubscribe",
+      description:
+        "Unsubscribes from mailing lists using the messages' unsubscribe headers (one-click or a short email). One message per list is enough. messageIds come from read_threads (it says when unsubscribe is available). Some lists only offer a web page; those come back as links.",
+      inputSchema: {
+        messageIds: z.array(z.string()).min(1).max(100),
+        confirmed: z.boolean().optional().describe("Only needed when a result says needs_confirm: the unsubscribe email would go to a different domain than the sender's. Pass true once the person agrees."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async (a) => text(json(await gw.call("unsubscribe", a))),
+  );
+
+  tool(
+    "respond_invite",
+    {
+      title: "Answer an invitation",
+      description: "Accepts, tentatively accepts or declines a calendar invitation (messageId from read_threads). Emails the answer to the organizer with a calendar reply.",
+      inputSchema: {
+        messageId: z.string(),
+        answer: z.enum(["accepted", "tentative", "declined"]),
+        confirmed: z.boolean().optional().describe("Only needed when a result says needsConfirm: the organizer is on a different domain than the sender. Pass true once the person agrees."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async (a) => text(json(await gw.call("respond_invite", a))),
+  );
+
+  // ---------- configure ----------
+
+  tool(
+    "rules",
+    {
+      title: "Save or remove a rule",
+      description:
+        "Rules run on new mail only; apply the same change to existing mail with update_threads. Conditions are case-insensitive \"contains\" matches, all must hold: from (name or address, e.g. 'shopmart.com'), to, subject, hasAttachment, list ('any' or part of the List-Id). save: name, when { from, to, subject, hasAttachment, list }, then { label, moveTo (archive|aside|later|trash|spam), markRead, star, kind, forwardTo }. forwardTo needs the send permission. remove: id. Try a rule first with test_rule.",
+      inputSchema: {
+        op: z.enum(["save", "remove"]),
+        id: z.string().optional(),
+        name: z.string().optional(),
+        enabled: z.boolean().optional(),
+        when: z.object({ from: z.string().optional(), to: z.string().optional(), subject: z.string().optional(), hasAttachment: z.boolean().optional(), list: z.string().optional() }).optional(),
+        then: z
+          .object({
+            label: z.string().optional(),
+            moveTo: z.enum(["archive", "aside", "later", "trash", "spam"]).optional(),
+            markRead: z.boolean().optional(),
+            star: z.boolean().optional(),
+            kind: z.enum(["person", "newsletter", "record", "update"]).optional(),
+            forwardTo: z.string().optional(),
+          })
+          .optional(),
+      },
+      annotations: WRITE,
+    },
+    async (a) => text(json(await gw.call("rules", a))),
+  );
+
+  tool(
+    "test_rule",
+    {
+      title: "Test a rule",
+      description: "Shows which recent received mail a rule's conditions would catch, without saving anything. Pair with update_threads to apply it to existing mail.",
+      inputSchema: {
+        when: z.object({ from: z.string().optional(), to: z.string().optional(), subject: z.string().optional(), hasAttachment: z.boolean().optional(), list: z.string().optional() }),
+        scan: z.number().int().min(50).max(3000).optional().describe("How many recent messages to check. Default 1000."),
+      },
+      annotations: READ,
+    },
+    async (a) => {
+      const r = await gw.call<{ scanned: number; threads: number; sample: Row[] }>("test_rule", a);
+      return text(rowsBlock(r.sample, `${r.threads} thread(s) match among the last ${r.scanned} messages`));
+    },
+  );
+
+  tool(
+    "aliases",
+    {
+      title: "Manage aliases",
+      description:
+        "create: label (what it's for), optional local name (random if omitted), domainId, note, toKind (category for its mail), forwardTo (outside mailbox ids; needs send). update: id with label, note, on (false turns it off), toKind, forwardTo. remove: id.",
+      inputSchema: {
+        op: z.enum(["create", "update", "remove"]),
+        id: z.string().optional(),
+        label: z.string().optional(),
+        local: z.string().optional(),
+        domainId: z.string().optional(),
+        note: z.string().optional(),
+        on: z.boolean().optional(),
+        toKind: z.enum(["person", "newsletter", "record", "update"]).optional(),
+        forwardTo: z.array(z.string()).optional(),
+      },
+      annotations: WRITE,
+    },
+    async (a) => text(json(await gw.call("aliases", a))),
+  );
+
+  tool(
+    "sender_inboxes",
+    {
+      title: "Manage sender inboxes",
+      description: "A sender inbox collects mail from exact addresses or whole domains. create: name, match [{ value: 'ann@x.com' | 'x.com' }], keepInInbox, includeReplies. update: id + fields. remove: id.",
+      inputSchema: {
+        op: z.enum(["create", "update", "remove"]),
+        id: z.string().optional(),
+        name: z.string().optional(),
+        match: z.array(z.object({ value: z.string() })).optional(),
+        keepInInbox: z.boolean().optional(),
+        includeReplies: z.boolean().optional(),
+      },
+      annotations: WRITE,
+    },
+    async (a) => text(json(await gw.call("sender_inboxes", a))),
+  );
+
+  tool(
+    "templates",
+    {
+      title: "Manage templates",
+      description: "save: name, body, optional subject, kind (template|snippet), id to update. remove: id. Bodies can use {{firstName}}, {{name}}, {{email}}, {{date}}.",
+      inputSchema: { op: z.enum(["save", "remove"]), id: z.string().optional(), kind: z.enum(["template", "snippet"]).optional(), name: z.string().optional(), subject: z.string().optional(), body: z.string().optional() },
+      annotations: WRITE,
+    },
+    async (a) => text(json(await gw.call("templates", a))),
+  );
+
+  tool(
+    "splits",
+    { title: "Manage splits", description: "Splits are saved searches shown as tabs in Split view. create: name, query. remove: id.", inputSchema: { op: z.enum(["create", "remove"]), id: z.string().optional(), name: z.string().optional(), query: z.string().optional() }, annotations: WRITE },
+    async (a) => text(json(await gw.call("splits", a))),
+  );
+
+  // ---------- destroy ----------
+
+  tool(
+    "delete_forever",
+    {
+      title: "Delete forever",
+      description: "Permanently deletes threads that are already in the trash. Always returns a dry run with confirmToken first. Can't be undone. Needs the destroy permission.",
+      inputSchema: { selector, confirmToken: z.string().optional() },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) => {
+      const r = await gw.call<Record<string, unknown> & { dryRun?: boolean; sample?: Row[] }>("delete_forever", a);
+      if (r.dryRun) {
+        const { sample, ...rest } = r;
+        return text(`${json(rest)}\n${rowsBlock(sample ?? [], "sample:")}`);
+      }
+      return text(json(r));
+    },
+  );
+
   return server;
 }
