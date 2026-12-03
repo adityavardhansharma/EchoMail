@@ -1,6 +1,7 @@
 // Mail HTML → a self-contained document for a sandboxed iframe (no scripts, no same-origin).
 // Remote images are held unless asked for, and then go through the image proxy. Trackers are dropped and counted.
 import createDOMPurify, { type WindowLike } from "dompurify";
+import { darkenTree, hasOwnDarkMode, lightness } from "./darken";
 
 export type Prepared = {
   doc: string;
@@ -11,6 +12,11 @@ export type Prepared = {
   heightHint: number;
   /** True when the mail sets no backgrounds of its own, so it was drawn in the app's colors instead of on white. */
   adaptive: boolean;
+  /**
+   * How designed mail was put on a dark app: "own" = the mail's own prefers-color-scheme: dark styles,
+   * "auto" = its colors were remapped. Null when it's drawn as sent (light app, undesigned mail, or `darken: false`).
+   */
+  darkened: "own" | "auto" | null;
 };
 
 /** The app's colors, used to draw mail that has no design of its own so it reads like the rest of the app. */
@@ -25,6 +31,8 @@ export type PrepareOptions = {
   inline: Record<string, string>;
   /** Draw undesigned mail (no backgrounds, no fixed-width layout) in these colors. Without it, mail is drawn on white. */
   palette?: Palette;
+  /** With a dark palette, put designed mail on dark too (default). False shows it on the light page it was made for. */
+  darken?: boolean;
   /** For tests: a DOM window (jsdom). */
   window?: Window;
 };
@@ -131,7 +139,10 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
     ALLOW_DATA_ATTR: false,
   }) as unknown as HTMLElement;
 
-  const adaptive = !!opts.palette && !isDesigned(body);
+  const designed = isDesigned(body);
+  const adaptive = !!opts.palette && !designed;
+  const p = opts.palette;
+  const darkened: Prepared["darkened"] = p?.dark && designed && opts.darken !== false ? (Array.from(body.querySelectorAll("style")).some((st) => hasOwnDarkMode(st.textContent ?? "")) ? "own" : "auto") : null;
   const counts = { held: 0, trackers: 0 };
   let mismatchedLinks = 0;
   const doc = body.ownerDocument;
@@ -212,6 +223,7 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   }
   const imgSrc = ["data:", ...(opts.allowRemote ? [opts.proxy ? opts.proxy.split(":")[0] + ":" : "https: http:"] : []), ...inlineOrigins].join(" ");
   const csp = `default-src 'none'; img-src ${imgSrc}; style-src 'unsafe-inline'; font-src data:`;
+  if (darkened === "auto" && p) darkenTree(body, { bgL: lightness(p.bg) ?? 0.08, inkL: lightness(p.ink) ?? 0.93 });
   const wrap = doc.createElement("div");
   wrap.appendChild(body);
   const text = (body.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -225,9 +237,14 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   const heightHint = adaptive
     ? Math.round(8 + (Math.ceil(text.length / 90) + breaks + Math.min(blocks, 400) * 0.6) * 23 + shown * 220 + held * 28)
     : Math.round(140 + Math.ceil(text.length / 80) * 22 + Math.min(blocks, 400) * 16 + headings * 30 + shown * 220 + held * 28);
-  const p = opts.palette;
   const style =
-    adaptive && p
+    darkened && p
+      ? `html{color-scheme:${darkened === "own" ? "light dark" : "dark"};background:${p.bg}}body{margin:20px 24px;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:${p.ink};background:${p.bg};overflow-wrap:anywhere}
+img{max-width:100%;height:auto}img[data-held]{display:inline-block;min-width:24px;min-height:16px;background:repeating-linear-gradient(45deg,${p.line} 0 4px,transparent 4px 8px);border-radius:4px}
+a{color:${p.ink}}a[data-mismatch]{outline:1.5px dashed ${p.faint};outline-offset:2px;border-radius:2px}blockquote{margin:0 0 0 .8ex;border-left:2px solid ${p.line};padding-left:1ex;color:${p.soft}}
+table{max-width:100%}pre{white-space:pre-wrap}
+::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:${p.line};border-radius:8px;border:3px solid transparent;background-clip:content-box}`
+      : adaptive && p
       ? `html{color-scheme:${p.dark ? "dark" : "light"};background:${p.bg}}body{margin:0;padding:1px 0;font:14px/23px system-ui,-apple-system,"Segoe UI",sans-serif;color:${p.ink};background:${p.bg};overflow-wrap:anywhere}
 body *{color:inherit!important;font-family:inherit!important}
 p{margin:0 0 .9em}p:last-child{margin-bottom:0}
@@ -243,5 +260,5 @@ table{max-width:100%}pre{white-space:pre-wrap}`;
   const docHtml = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>
 ${style}
 </style></head><body>${body.innerHTML}</body></html>`;
-  return { doc: docHtml, trackers: counts.trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint, adaptive };
+  return { doc: docHtml, trackers: counts.trackers, heldImages: counts.held, mismatchedLinks, textLength: text.length, heightHint, adaptive, darkened };
 }

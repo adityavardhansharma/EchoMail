@@ -72,7 +72,7 @@ function PlainText({ text }: { text: string }) {
   );
 }
 
-export type BodyStats = { trackers: number; heldImages: number; mismatchedLinks: number };
+export type BodyStats = { trackers: number; heldImages: number; mismatchedLinks: number; darkened: "own" | "auto" | null };
 
 /**
  * The frame's real content height. The frame is same-origin but runs no scripts (sandbox has no allow-scripts),
@@ -124,6 +124,7 @@ export function MessageBody({
   bodyInStorage,
   attachments,
   allowRemote,
+  showOriginal = false,
   onStats,
 }: {
   messageId: Id<"messages">;
@@ -132,6 +133,8 @@ export function MessageBody({
   bodyInStorage: boolean;
   attachments: Att[];
   allowRemote: boolean;
+  /** Draw designed mail on its light page even when the app is dark. */
+  showOriginal?: boolean;
   onStats: (s: BodyStats) => void;
 }) {
   const { token } = useMail();
@@ -150,15 +153,15 @@ export function MessageBody({
   const { urls, loading } = useInlineUrls(attachments, !!source);
   const palette = usePalette();
   const prepared = useMemo(
-    () => (source && !loading ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls, palette }) : null),
-    [source, loading, allowRemote, urls, palette],
+    () => (source && !loading ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls, palette, darken: !showOriginal }) : null),
+    [source, loading, allowRemote, urls, palette, showOriginal],
   );
 
   const frame = useFrameHeight(prepared?.doc ?? null);
 
   useEffect(() => {
-    if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks });
-    else onStats({ trackers: 0, heldImages: 0, mismatchedLinks: 0 });
+    if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks, darkened: prepared.darkened });
+    else onStats({ trackers: 0, heldImages: 0, mismatchedLinks: 0, darkened: null });
   }, [prepared, onStats]);
 
   if (!source) {
@@ -168,8 +171,9 @@ export function MessageBody({
   if (!prepared) return <div className="mb d3">Loading…</div>;
   // Until the frame has laid out, size it from its structure; then it takes its content's full height (no inner scroll).
   const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
+  const look = prepared.adaptive ? "flush" : prepared.darkened ? "page dark" : "page";
   return (
-    <div className={`mb ${prepared.adaptive ? "flush" : "page"}`}>
+    <div className={`mb ${look}`}>
       <iframe
         ref={frame.ref}
         title="Message"
