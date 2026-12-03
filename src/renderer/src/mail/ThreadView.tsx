@@ -190,7 +190,8 @@ export function MessageCard({
   const unsubscribe = useAction(api.mailActions.unsubscribe);
   const [unsubbing, setUnsubbing] = useState(false);
   const [loadImages, setLoadImages] = useState(false);
-  const [stats, setStats] = useState<BodyStats>({ trackers: 0, heldImages: 0, mismatchedLinks: 0 });
+  const [stats, setStats] = useState<BodyStats>({ trackers: 0, heldImages: 0, mismatchedLinks: 0, darkened: null });
+  const [showOriginal, setShowOriginal] = useState(false);
   const allowRemote = kind !== "spam" && (m.imagesAllowed || loadImages);
 
   // "I" loads images for the open message.
@@ -211,6 +212,15 @@ export function MessageCard({
         </span>
         <AuthWarning m={m} />
         <span className="flex-1" />
+        {(stats.darkened === "auto" || showOriginal) && (
+          <Button
+            className="s ghost"
+            title={showOriginal ? "Draw this message in dark colors" : "This message was recolored for dark mode. Show it as sent"}
+            onClick={() => setShowOriginal((v) => !v)}
+          >
+            {showOriginal ? "Dark" : "Original"}
+          </Button>
+        )}
         <span className="mono d3 whitespace-nowrap">{longTime(m.date)}</span>
         {replyHere && (
           <Button className="s ghost" title="Reply to this message" onClick={() => onReply("reply", m.id)}>
@@ -287,6 +297,7 @@ export function MessageCard({
         bodyInStorage={m.bodyInStorage}
         attachments={m.attachments}
         allowRemote={allowRemote}
+        showOriginal={showOriginal}
         onStats={setStats}
       />
       {files.length > 0 && (

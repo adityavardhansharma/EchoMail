@@ -90,10 +90,33 @@ describe("heuristics", () => {
     });
     it("keeps designed mail on the light page it was made for", () => {
       for (const html of [`<table width="600"><tr><td>Sale</td></tr></table>`, `<table><tr><td bgcolor="#f4f4f4">x</td></tr></table>`, `<div style="background-color:#fff">x</div>`, `<p class="x">x</p><style>.x{background:#eee}</style>`]) {
-        const r = prepareMessageHtml(html, { ...base, palette });
+        const r = prepareMessageHtml(html, { ...base, palette, darken: false });
         expect(r.adaptive, html).toBe(false);
         expect(r.doc).toContain("background:#fff");
       }
+    });
+    it("recolors designed mail for a dark app, unless asked for the original", () => {
+      const html = `<table width="600" bgcolor="#ffffff"><tr><td style="color:#111;background-color:#f4f4f4">Code</td></tr></table>`;
+      const r = prepareMessageHtml(html, { ...base, palette });
+      expect(r.darkened).toBe("auto");
+      expect(r.doc).not.toContain('bgcolor="#ffffff"');
+      expect(r.doc).not.toContain("color:#111;");
+      expect(r.doc).toContain("color-scheme:dark");
+      const o = prepareMessageHtml(html, { ...base, palette, darken: false });
+      expect(o.darkened).toBeNull();
+      expect(o.doc).toContain('bgcolor="#ffffff"');
+      expect(o.doc).toContain("background:#fff");
+    });
+    it("lets mail with its own dark styles use them", () => {
+      const r = prepareMessageHtml(`<style>.c{background:#fff}@media (prefers-color-scheme: dark){.c{background:#000}}</style><div class="c">x</div>`, { ...base, palette });
+      expect(r.darkened).toBe("own");
+      expect(r.doc).toContain("color-scheme:light dark");
+      expect(r.doc).toContain(".c{background:#fff}");
+    });
+    it("keeps designed mail light when the app is light", () => {
+      const r = prepareMessageHtml(`<table width="600"><tr><td>x</td></tr></table>`, { ...base, palette: { ...palette, dark: false } });
+      expect(r.darkened).toBeNull();
+      expect(r.doc).toContain("background:#fff");
     });
     it("ignores transparent backgrounds, and stays light without a palette", () => {
       expect(prepareMessageHtml(`<div style="background:transparent">x</div>`, { ...base, palette }).adaptive).toBe(true);

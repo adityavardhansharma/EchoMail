@@ -238,6 +238,8 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 .mb iframe { display: block; width: 100%; border: 0; background: transparent; }
 /* Designed mail keeps the light page it was made for, set in like a printed sheet. */
 .mb.page iframe { border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 1px 2px var(--shade); }
+/* On a dark app it is either drawn with its own dark styles or color-remapped, so the sheet matches the app. */
+.mb.page.dark iframe { background: var(--sheet); }
 .strip { display: flex; align-items: center; gap: 10px; margin: 12px 0 0 34px; min-height: 32px; padding-right: 4px; border-radius: 8px; background: var(--raised); overflow: hidden; max-width: 720px; }
 .strip i { width: 32px; align-self: stretch; border-right: 1px solid var(--line); background-image: radial-gradient(var(--edge) 1px, transparent 1.2px); background-size: 7px 7px; }
 .reply-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 0 34px; }
