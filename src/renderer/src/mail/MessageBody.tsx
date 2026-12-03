@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -75,6 +75,45 @@ function PlainText({ text }: { text: string }) {
 export type BodyStats = { trackers: number; heldImages: number; mismatchedLinks: number };
 
 /**
+ * The frame's real content height. The frame is same-origin but runs no scripts (sandbox has no allow-scripts),
+ * so the app can read its layout; it re-measures as images load or the pane is resized.
+ */
+function useFrameHeight(doc: string | null) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    setHeight(null);
+    const frame = ref.current;
+    if (!frame || !doc) return;
+    let obs: ResizeObserver | undefined;
+    const measure = () => {
+      const d = frame.contentDocument;
+      if (!d?.documentElement) return;
+      // Measure the content, not the frame: shrink-wrap the root so a tall frame doesn't report its own height.
+      const h = Math.ceil(Math.max(d.body?.scrollHeight ?? 0, d.documentElement.getBoundingClientRect().height));
+      if (h > 0) setHeight(h);
+    };
+    const attach = () => {
+      const d = frame.contentDocument;
+      if (!d?.documentElement) return;
+      measure();
+      obs?.disconnect();
+      obs = new ResizeObserver(measure);
+      obs.observe(d.documentElement);
+      if (d.body) obs.observe(d.body);
+      for (const img of Array.from(d.images)) if (!img.complete) img.addEventListener("load", measure, { once: true });
+    };
+    frame.addEventListener("load", attach);
+    attach();
+    return () => {
+      frame.removeEventListener("load", attach);
+      obs?.disconnect();
+    };
+  }, [doc]);
+  return { ref, height };
+}
+
+/**
  * Renders a message: HTML in a sandboxed iframe (no scripts, no same-origin, its own CSP),
  * plain text natively. Reports trackers / held images upward for the strip above the body.
  */
@@ -115,6 +154,8 @@ export function MessageBody({
     [source, loading, allowRemote, urls, palette],
   );
 
+  const frame = useFrameHeight(prepared?.doc ?? null);
+
   useEffect(() => {
     if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks });
     else onStats({ trackers: 0, heldImages: 0, mismatchedLinks: 0 });
@@ -125,16 +166,18 @@ export function MessageBody({
     return <PlainText text={text ?? ""} />;
   }
   if (!prepared) return <div className="mb d3">Loading…</div>;
-  // Without same-origin access the frame can't be measured, so size it from its structure and let it scroll beyond that.
+  // Until the frame has laid out, size it from its structure; then it takes its content's full height (no inner scroll).
   const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
   return (
     <div className={`mb ${prepared.adaptive ? "flush" : "page"}`}>
       <iframe
+        ref={frame.ref}
         title="Message"
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
+        // Same-origin only so the app can measure it; with no allow-scripts nothing in the mail can run.
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={prepared.doc}
-        style={{ height: estimate }}
+        style={{ height: frame.height ?? estimate }}
       />
     </div>
   );
