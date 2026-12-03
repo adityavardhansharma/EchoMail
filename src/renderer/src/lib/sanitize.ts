@@ -121,6 +121,8 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   const purify = createDOMPurify(win as unknown as WindowLike);
   const body = purify.sanitize(html, {
     WHOLE_DOCUMENT: false,
+    // Keep <style> blocks from the mail's <head> (where templates put their dark-mode and responsive CSS); without this they're dropped.
+    FORCE_BODY: true,
     RETURN_DOM: true,
     ADD_TAGS: ["style", "center", "font"],
     ADD_ATTR: ["target", "bgcolor", "background", "align", "valign", "color", "face", "size", "cellpadding", "cellspacing", "border", "width", "height"],

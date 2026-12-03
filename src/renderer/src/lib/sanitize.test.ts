@@ -44,6 +44,11 @@ describe("mail HTML", () => {
     expect(r.doc).toContain('target="_blank"');
   });
 
+  it("keeps the stylesheet from the mail's head", () => {
+    const r = prepareMessageHtml(`<html><head><style>.c{color:red}</style></head><body><div class="c">x</div></body></html>`, base);
+    expect(r.doc).toContain(".c{color:red}");
+  });
+
   it("strips remote CSS imports and urls in style blocks", () => {
     const r = prepareMessageHtml(`<style>@import url(https://x.io/a.css); .a{background:url(https://x.io/t.png)}</style><p class="a">x</p>`, base);
     expect(r.doc).not.toContain("x.io");
