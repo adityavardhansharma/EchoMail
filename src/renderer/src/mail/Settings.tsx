@@ -3,7 +3,8 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { ago } from "../lib/format";
+import { ago, shortTime } from "../lib/format";
+import { KEEP_DAYS, KEEP_THREADS, useOffline } from "../lib/offline";
 import { useKeys } from "../lib/keys";
 import { errorText, useMail, type Kind } from "../lib/mail";
 import { useSession } from "../lib/session";
@@ -39,6 +40,32 @@ function Row({ title, note, children }: { title: string; note?: string; children
       </div>
       {children}
     </div>
+  );
+}
+
+/** Per device: recent mail kept on this computer for reading without a connection. Off by default. */
+function OfflineRow() {
+  const o = useOffline();
+  const { say } = useMail();
+  return (
+    <Row
+      title="Offline reading"
+      note={`Keeps your newest ${KEEP_THREADS} threads from the last ${KEEP_DAYS} days on this computer, encrypted with your system keychain, so you can read them without a connection. Only this computer. Turning it off deletes them.`}
+    >
+      <div className="flex flex-col items-end gap-1.5">
+        <Toggle on={o.reading} onChange={(v) => void o.setReading(v).then(() => say(v ? "Offline reading on. Recent mail is kept as you go" : "Offline reading off. Kept mail deleted from this computer"))} />
+        {o.reading && (
+          <span className="mono d3 flex items-center gap-2 whitespace-nowrap">
+            {o.kept ? `${o.kept} threads · ${o.savedAt ? `saved ${shortTime(o.savedAt)}` : "saving…"}` : "nothing kept yet"}
+            {o.kept > 0 && (
+              <button className="btn s ghost" onClick={() => void o.clear().then(() => say("Deleted the mail kept on this computer"))}>
+                Clear
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+    </Row>
   );
 }
 
@@ -96,6 +123,7 @@ function Views() {
       <Row title="Bundles" note="Two or more threads from the same newsletter or service share one inbox row. Clear them together with E; Enter opens the bundle. People are never bundled.">
         <Toggle on={s.bundles !== false} onChange={(v) => void set({ bundles: v })} />
       </Row>
+      <OfflineRow />
       <Row title="Undo send" note={s.undoSeconds ? `Messages wait ${s.undoSeconds} seconds before leaving, so Z can take them back.` : "Off: messages leave right away."}>
         <div className="seg">
           {[0, 5, 10, 20, 30].map((n) => (

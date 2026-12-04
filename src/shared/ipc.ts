@@ -100,6 +100,13 @@ export interface EchoBridge {
     /** Drafts currently open in their own windows. */
     onWindows(cb: (draftIds: string[]) => void): () => void;
   };
+  /** Recent mail kept for reading offline: an encrypted snapshot in the main process. */
+  offline: {
+    read(): Promise<string | null>;
+    /** False when there's no OS keychain to encrypt with: then nothing is kept. */
+    write(json: string): Promise<boolean>;
+    clear(): Promise<void>;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -139,4 +146,7 @@ export const IPC = {
   composeRelay: "compose:relay",
   composeEvent: "compose:event",
   composeWindows: "compose:windows",
+  cacheRead: "offline:read",
+  cacheWrite: "offline:write",
+  cacheClear: "offline:clear",
 } as const;

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useSession } from "../lib/session";
 import { MailProvider, useMail, type Box, type Folder, type ThreadRow } from "../lib/mail";
 import { useKeys } from "../lib/keys";
+import { useCached, useOffline } from "../lib/offline";
 import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
@@ -164,10 +165,13 @@ function Window() {
   const [splitDraft, setSplitDraft] = useState({ name: "", query: "" });
   const searchInput = useRef<HTMLInputElement>(null);
 
-  const settings = useQuery(api.settings.get, { sessionToken: token });
+  const offline = useOffline();
+  const username = useCached("username", me?.username);
+  const convex = useConvex();
+  const settings = useCached("settings", useQuery(api.settings.get, { sessionToken: token }));
   const updateSettings = useMutation(api.settings.update);
-  const counts = useQuery(api.mail.counts, { sessionToken: token });
-  const addressList = useQuery(api.domains.addresses, { sessionToken: token });
+  const counts = useCached("counts", useQuery(api.mail.counts, { sessionToken: token }));
+  const addressList = useCached("addresses", useQuery(api.domains.addresses, { sessionToken: token }));
   const addresses = addressList ?? [];
   const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
   const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
@@ -207,6 +211,12 @@ function Window() {
       ? { sessionToken: token, box: route.box, ...(route.addressId ? { addressId: route.addressId } : {}), ...(spec.kinds ? { kinds: spec.kinds } : {}) }
       : "skip";
   const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: viewMode === "sections" ? 200 : 60 });
+  // The first page of each list is kept for offline reading; while offline (and still loading) it stands in.
+  const cachedList = useCached(
+    `list:${route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : "none"}`,
+    mailArgs !== "skip" && list.status !== "LoadingFirstPage" ? list.results.slice(0, 200) : undefined,
+  );
+  const listRows = list.status === "LoadingFirstPage" && cachedList ? cachedList : list.results;
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   useEffect(() => {
@@ -224,7 +234,7 @@ function Window() {
     if (search) setSearchMs(Math.round(performance.now() - searchStarted.current));
   }, [search]);
 
-  const sections: Section[] = useMemo(() => (viewMode === "sections" ? groupSections(list.results) : []), [viewMode, list.results]);
+  const sections: Section[] = useMemo(() => (viewMode === "sections" ? groupSections(listRows) : []), [viewMode, listRows]);
   // Bundles fold newsletters and services in the inbox lists (not Sections, the Feed, search or sender inboxes).
   const bundling = settings?.bundles !== false && route.view === "mail" && route.box === "inbox" && !spec.query && !spec.feed && viewMode !== "sections";
   const rows: ListRow[] = useMemo(() => {
@@ -232,8 +242,8 @@ function Window() {
     if (route.view === "search" || spec.query) return search?.results ?? [];
     if (route.view !== "mail" || isScreener) return [];
     if (viewMode === "sections") return sections.flatMap((s) => (folded.has(s.key) ? [] : s.rows));
-    return bundling ? bundleRows(list.results, openBundles) : list.results;
-  }, [route.view, senderRows, spec.query, search, isScreener, viewMode, sections, folded, list.results, bundling, openBundles]);
+    return bundling ? bundleRows(listRows, openBundles) : listRows;
+  }, [route.view, senderRows, spec.query, search, isScreener, viewMode, sections, folded, listRows, bundling, openBundles]);
 
   const cur = Math.min(cursor, Math.max(0, rows.length - 1));
   const openRow = rows[cur] ?? null;
@@ -307,6 +317,54 @@ function Window() {
 
   // Pop-out compose: which drafts have their own window, and what they report back.
   useEffect(() => window.echo.compose.onWindows((ids) => setWindowDrafts(new Set(ids))), []);
+  // Offline reading: while online and idle, keep the newest inbox threads ready to read without a connection.
+  const prefetched = useRef(new Set<string>());
+  useEffect(() => {
+    if (!offline.reading || !offline.online || list.status === "LoadingFirstPage" || route.view !== "mail" || route.box !== "inbox") return;
+    const cutoff = Date.now() - 30 * 86_400_000;
+    const todo = list.results.filter((r) => r.lastMessageAt >= cutoff && !prefetched.current.has(r.id) && !offline.hasThread(r.id)).slice(0, 60);
+    if (!todo.length) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      for (const r of todo) {
+        if (!alive) return;
+        prefetched.current.add(r.id);
+        try {
+          const v = await convex.query(api.mail.thread, { sessionToken: token, threadId: r.id });
+          if (v) offline.rememberThread(r.id, v.lastMessageAt, v);
+        } catch {
+          /* next time */
+        }
+      }
+    }, 1500);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [offline, list.status, list.results, route, convex, token]);
+
+  // The outbox: drafts sent while offline go out as soon as the connection is back.
+  const sendNow = useAction(api.sendActions.send);
+  const flushing = useRef(false);
+  useEffect(() => {
+    if (!offline.online || !offline.outbox.length || flushing.current) return;
+    flushing.current = true;
+    void (async () => {
+      let sent = 0;
+      for (const item of offline.outbox) {
+        try {
+          const r = await sendNow({ sessionToken: token, draftId: item.draftId as Id<"drafts"> });
+          if (r.ok) sent++;
+          else say(`“${item.subject || "(no subject)"}” didn't send: ${r.error} It's back in Drafts`);
+        } catch {
+          /* the draft stays in Drafts */
+        }
+        offline.unqueue(item.draftId);
+      }
+      flushing.current = false;
+      if (sent) say(sent === 1 ? "Back online. Sent the message from your outbox" : `Back online. Sent ${sent} messages from your outbox`);
+    })();
+  }, [offline, sendNow, token, say]);
 
   // Ctrl+Shift+A from any app, or New alias in the tray menu.
   useEffect(() => window.echo.onQuickAlias(() => setOverlay("alias")), []);
@@ -636,6 +694,9 @@ function Window() {
       onKind={() => setOverlay("kind")}
       onSearch={searchFor}
       onPrint={() => setOverlay("print")}
+      renameKey={renameKey}
+      onCompose={(id) => setComposeId(id)}
+      onOpenThread={(id) => setFollow(id)}
     />
   ) : null;
 
@@ -654,9 +715,6 @@ function Window() {
         setOpenBundles((b) => new Set(b).add(openBundle.key));
         requestAnimationFrame(() => setCursor((c) => c + 1 + openBundle.ids.indexOf(id)));
       }}
-      renameKey={renameKey}
-      onCompose={(id) => setComposeId(id)}
-      onOpenThread={(id) => setFollow(id)}
     />
   ) : null;
 
@@ -821,7 +879,7 @@ function Window() {
         keys={[[["C"], "compose from it"], [["G", "I"], "all inboxes"]]}
       />
     );
-  else if (route.view === "drafts" && drafts?.length === 0 && !composeId)
+  else if (route.view === "drafts" && drafts?.length === 0 && !offline.outbox.length && !composeId)
     body = <EmptyStage shape="dashed-square" title="No drafts" text="Anything you start and leave is kept here, and so is mail scheduled to send later." keys={[[["C"], "compose"], [["Esc"], "in compose keeps a draft"]]} />;
   else if (route.view === "drafts")
     body = (
@@ -829,10 +887,27 @@ function Window() {
         <div className="pane list">
           <div className="ph">
             <span className="pt">Drafts</span>
-            <span className="mono d3">{drafts ? `${plural(drafts.filter((d) => !d.sendAt).length, "draft")} · ${drafts.filter((d) => d.sendAt).length} scheduled` : ""}</span>
+            <span className="mono d3">{drafts ? `${plural(drafts.filter((d) => !d.sendAt).length, "draft")} · ${drafts.filter((d) => d.sendAt).length} scheduled` : ""}{offline.outbox.length ? ` · ${offline.outbox.length} in the outbox` : ""}</span>
           </div>
           <div className="scroll pt-1.5">
-            {(drafts ?? []).map((d) => (
+            {offline.outbox.map((o) => (
+              <div key={`out-${o.draftId}`} className="r outbox">
+                <i className="g person" style={{ border: "1px dashed var(--ink)", background: "none" }} aria-hidden />
+                <div className="a">
+                  <span className="f">{o.to || "(no recipients)"}</span>
+                  <span className="tg h">waits for a connection</span>
+                  <span className="mono d3 t">{shortTime(o.at)}</span>
+                </div>
+                <div className="b flex items-center gap-2">
+                  <b className="truncate">{o.subject || "(no subject)"}</b>
+                  <span className="flex-1" />
+                  <button className="btn s ghost" onClick={() => (offline.unqueue(o.draftId), say("Taken out of the outbox. It's a draft again"))}>
+                    Keep as draft
+                  </button>
+                </div>
+              </div>
+            ))}
+            {(drafts ?? []).filter((d) => !offline.outbox.some((o) => o.draftId === d.id)).map((d) => (
               <button
                 key={d.id}
                 className={`r ${d.id === composeId ? "sel cur" : ""}`}
@@ -1040,7 +1115,7 @@ function Window() {
         {!focus && (
           <nav className="side" aria-label="Mailboxes">
             <AccountMenu
-              name={me?.username ?? "…"}
+              name={username ?? "…"}
               current={route.view}
               aliases={aliasData?.on ?? 0}
               resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
@@ -1188,6 +1263,15 @@ function Window() {
         </main>
       </div>
       <footer className="echo" role="status" aria-live="polite">
+        {!offline.online && (
+          <span className="echo-mode offline" title={offline.reading ? "Reading what this computer kept. Changes sync when the connection is back." : "Turn on Offline reading in Settings to keep recent mail on this computer."}>
+            Offline
+            <span className="font-normal text-ink-soft">
+              {offline.reading && offline.savedAt ? ` · mail saved ${shortTime(offline.savedAt)}` : offline.reading ? "" : " · offline reading is off"}
+              {offline.outbox.length ? ` · ${offline.outbox.length} in the outbox` : ""}
+            </span>
+          </span>
+        )}
         {echo ? (
           <span className="echo-say" key={echo.at}>
             {echo.text}

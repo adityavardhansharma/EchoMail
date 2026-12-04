@@ -4,6 +4,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { fileSize, fileTag, initials, longTime, plural, who } from "../lib/format";
 import { useMail, type ThreadId } from "../lib/mail";
+import { useOffline } from "../lib/offline";
 import { Button } from "../ui/kit";
 import { MessageBody, type BodyStats } from "./MessageBody";
 import { Glyph } from "./ThreadList";
@@ -17,9 +18,16 @@ type Attachment = Message["attachments"][number];
 const KIND_LABEL: Record<string, string> = { person: "People", newsletter: "Newsletter", record: "Record", update: "Update" };
 const FOLDER_TAG: Record<string, string> = { archive: "Done", trash: "In trash", later: "Reply later", aside: "Set aside", screener: "In the Screener", spam: "Spam" };
 
+/** A thread from the server; while offline, the copy kept for offline reading (when that's on). */
 function useThread(threadId: ThreadId | null) {
   const { token } = useMail();
-  return useQuery(api.mail.thread, threadId ? { sessionToken: token, threadId } : "skip");
+  const { online, rememberThread, recallThread } = useOffline();
+  const live = useQuery(api.mail.thread, threadId ? { sessionToken: token, threadId } : "skip");
+  useEffect(() => {
+    if (live && threadId) rememberThread(threadId, live.lastMessageAt, live);
+  }, [live, threadId, rememberThread]);
+  if (live !== undefined || online || !threadId) return live;
+  return recallThread<NonNullable<typeof live>>(threadId);
 }
 
 function AttachmentChip({ a }: { a: Attachment }) {

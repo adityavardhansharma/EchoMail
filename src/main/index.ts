@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
 import { clearSession, getDeviceId, getSession, setSession } from "./sessionStore";
+import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
@@ -172,7 +173,11 @@ function registerIpc() {
 
   handle(IPC.sessionGet, () => getSession());
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
-  handle(IPC.sessionClear, () => clearSession());
+  // Signing out also forgets the mail kept for offline reading.
+  handle(IPC.sessionClear, () => (clearSession(), clearOfflineCache()));
+  handle(IPC.cacheRead, () => readOfflineCache());
+  handle(IPC.cacheWrite, (_e, json: unknown) => (typeof json === "string" ? writeOfflineCache(json) : false));
+  handle(IPC.cacheClear, () => clearOfflineCache());
   handle(IPC.deviceId, () => getDeviceId());
   handle(IPC.mcpCommand, () => mcpCommand());
 

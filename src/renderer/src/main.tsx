@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { SessionProvider } from "./lib/session";
+import { OfflineProvider } from "./lib/offline";
 import { App } from "./App";
 
 if (import.meta.env.DEV) {
@@ -26,9 +27,11 @@ if (!url) {
   root.render(
     <StrictMode>
       <ConvexProvider client={convex}>
-        <SessionProvider>
-          <App />
-        </SessionProvider>
+        <OfflineProvider>
+          <SessionProvider>
+            <App />
+          </SessionProvider>
+        </OfflineProvider>
       </ConvexProvider>
     </StrictMode>,
   );

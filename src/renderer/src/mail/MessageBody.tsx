@@ -3,6 +3,7 @@ import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { prepareMessageHtml, type Palette } from "../lib/sanitize";
+import { useOffline } from "../lib/offline";
 import { useMail } from "../lib/mail";
 
 type Att = { id: Id<"attachments">; inline: boolean; contentId: string | null; status: string };
@@ -138,6 +139,7 @@ export function MessageBody({
   onStats: (s: BodyStats) => void;
 }) {
   const { token } = useMail();
+  const { online } = useOffline();
   const loadBody = useAction(api.files.loadBody);
   const [stored, setStored] = useState<string | null>(null);
   useEffect(() => {
@@ -165,7 +167,8 @@ export function MessageBody({
   }, [prepared, onStats]);
 
   if (!source) {
-    if (bodyInStorage) return <div className="mb d3">Loading…</div>;
+    // A large body lives in storage; offline, show its text instead of waiting for it.
+    if (bodyInStorage && online) return <div className="mb d3">Loading…</div>;
     return <PlainText text={text ?? ""} />;
   }
   if (!prepared) return <div className="mb d3">Loading…</div>;

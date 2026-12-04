@@ -64,6 +64,11 @@ const bridge: EchoBridge = {
       return () => ipcRenderer.off(IPC.composeWindows, fn);
     },
   },
+  offline: {
+    read: () => ipcRenderer.invoke(IPC.cacheRead) as Promise<string | null>,
+    write: (json) => ipcRenderer.invoke(IPC.cacheWrite, json) as Promise<boolean>,
+    clear: () => ipcRenderer.invoke(IPC.cacheClear) as Promise<void>,
+  },
   onQuickAlias: (cb) => {
     const fn = () => cb();
     ipcRenderer.on(IPC.quickAlias, fn);
