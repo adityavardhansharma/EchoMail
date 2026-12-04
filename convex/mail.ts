@@ -5,7 +5,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { addr, blobRef, folder as folderV, inviteInfo, kind as kindV, unsubscribeInfo } from "./schema";
+import { addr, blobRef, folder as folderV, highlightV, inviteInfo, kind as kindV, unsubscribeInfo } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { domainOf, participantsKey, type Addr } from "./lib/mail";
 import { SPAM_THRESHOLD } from "./lib/inboundSignals";
@@ -57,6 +57,7 @@ export function row(t: Doc<"threads">) {
     labels: t.labels ?? [],
     noReply: !!t.noReply,
     snoozedUntil: t.snoozedUntil ?? null,
+    highlight: t.highlight ?? null,
   };
 }
 export type ThreadRow = ReturnType<typeof row>;
@@ -213,6 +214,7 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
           listId: m.listId ?? null,
           delivery: m.direction === "out" ? (m.delivery ?? null) : null,
           reactions: reactionsOf.get(m._id) ?? [],
+          highlight: m.highlight ?? null,
           imagesAllowed: allowed.has(m.from.address) || allowed.has(`@${domainOf(m.from.address)}`) || m.direction === "out",
           attachments: atts.map((x) => ({
             id: x._id,
@@ -590,6 +592,7 @@ const messageIn = {
   aliasId: v.optional(v.id("aliases")),
   forceKind: v.optional(kindV), // an alias set to deliver into a category (e.g. the Feed)
   reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
+  highlight: v.optional(highlightV),
 };
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
@@ -699,6 +702,7 @@ export const insertInbound = internalMutation({
         ...(act.star ? { starred: true } : {}),
         ...(act.kind ? { kind: act.kind } : {}),
         ...(act.labels.length ? { labels: [...new Set([...(t.labels ?? []), ...act.labels])] } : {}),
+        ...(m.highlight ? { highlight: m.highlight } : {}),
       });
       if (folder !== t.folder) {
         const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t!._id)).collect();
@@ -736,6 +740,7 @@ export const insertInbound = internalMutation({
         ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
         ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
         ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
+        ...(m.highlight ? { highlight: m.highlight } : {}),
       });
       t = await ctx.db.get(threadId);
     }

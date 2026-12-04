@@ -65,6 +65,20 @@ export const inviteInfo = v.object({
   response: v.optional(v.string()), // what I answered: ACCEPTED | TENTATIVE | DECLINED
 });
 
+/** Release C: schema.org data from the mail (flight, stay, parcel, order…), see lib/highlights.ts. */
+export const highlightV = v.object({
+  type: v.string(),
+  title: v.string(),
+  start: v.optional(v.number()),
+  end: v.optional(v.number()),
+  place: v.optional(v.string()),
+  code: v.optional(v.string()),
+  codeLabel: v.optional(v.string()),
+  detail: v.optional(v.string()),
+  url: v.optional(v.string()),
+  provider: v.optional(v.string()),
+});
+
 export const ruleCondition = v.object({
   from: v.optional(v.string()),
   to: v.optional(v.string()),
@@ -281,6 +295,7 @@ export default defineSchema({
     customSubject: v.optional(v.string()),
     // Release B: a message you sent in it bounced; cleared by the next send
     bounced: v.optional(v.boolean()),
+    highlight: v.optional(highlightV), // Release C: the newest highlight in the thread, for the row chip
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -337,6 +352,7 @@ export default defineSchema({
     delivery: v.optional(v.object({ status: v.string(), at: v.number(), reason: v.optional(v.string()), detail: v.optional(v.string()) })),
     // Release B: an emoji reaction (Gmail's format) to another message in the thread; shown on that message, not as mail
     reaction: v.optional(v.object({ emoji: v.string(), targetId: v.id("messages") })),
+    highlight: v.optional(highlightV), // Release C: structured data from an authenticated sender
   })
     .index("by_resend", ["resendId"])
     .index("by_message_id", ["userId", "messageId"])

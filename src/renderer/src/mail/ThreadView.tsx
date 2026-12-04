@@ -9,6 +9,7 @@ import { Button } from "../ui/kit";
 import { MessageBody, type BodyStats } from "./MessageBody";
 import { Glyph } from "./ThreadList";
 import { DeliveryNote, MergedBanner, Reactions, SubjectTitle, useSplit } from "./ThreadTools";
+import { HighlightCard } from "./Highlights";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
 type Thread = NonNullable<ReturnType<typeof useThread>>;
@@ -447,6 +448,10 @@ export function ThreadView({
           )}
           <SubjectTitle threadId={t.id} subject={t.subject} realSubject={t.realSubject} editKey={renameKey} />
           <MergedBanner threadId={t.id} onSeparated={onOpenThread} />
+          {(() => {
+            const h = [...t.messages].reverse().find((m) => m.highlight)?.highlight;
+            return h ? <HighlightCard h={h} /> : null;
+          })()}
           {t.messages.map((m) => {
             const open = m.id === last.id || m.unread || expanded.has(m.id);
             if (!open)

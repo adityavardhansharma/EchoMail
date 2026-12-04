@@ -1,6 +1,7 @@
 "use node";
 // email.received → a stored, threaded message. Runs in the background after the webhook returns 200.
 import { isReactionPart, parseReaction } from "./lib/reactions";
+import { extractHighlight, trustedForHighlights } from "./lib/highlights";
 import { v } from "convex/values";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -159,6 +160,9 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     }
   }
 
+  // Highlights: schema.org data in the raw HTML, only from authenticated senders.
+  const highlight = email.html && trustedForHighlights(email.authentication ?? undefined) ? extractHighlight(email.html) : null;
+
   // Inline data: images become cid: attachments.
   let html = email.html ?? undefined;
   if (html) {
@@ -308,6 +312,7 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     invite: invite ?? undefined,
     spam: spam.score > 0 ? spam : undefined,
     ...(reaction && n.inReplyTo ? { reactionEmoji: reaction } : {}),
+    ...(highlight ? { highlight } : {}),
   });
   if (route.type === "alias") await ctx.runMutation(internal.aliases.recordInbound, { aliasId: route.aliasId, sender: n.from.address, forwarded });
   await finish("stored");

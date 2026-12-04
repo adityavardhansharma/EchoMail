@@ -38,6 +38,7 @@ import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_delivery from "../lib/delivery.js";
 import type * as lib_domainState from "../lib/domainState.js";
 import type * as lib_fileLibrary from "../lib/fileLibrary.js";
+import type * as lib_highlights from "../lib/highlights.js";
 import type * as lib_ics from "../lib/ics.js";
 import type * as lib_inboundSignals from "../lib/inboundSignals.js";
 import type * as lib_lists from "../lib/lists.js";
@@ -113,6 +114,7 @@ declare const fullApi: ApiFromModules<{
   "lib/delivery": typeof lib_delivery;
   "lib/domainState": typeof lib_domainState;
   "lib/fileLibrary": typeof lib_fileLibrary;
+  "lib/highlights": typeof lib_highlights;
   "lib/ics": typeof lib_ics;
   "lib/inboundSignals": typeof lib_inboundSignals;
   "lib/lists": typeof lib_lists;
