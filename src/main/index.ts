@@ -7,6 +7,7 @@ import { clearSession, getDeviceId, getSession, setSession } from "./sessionStor
 import { initDragCleanup, isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
+import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 
 // Hyprland / Sway / minimal Linux desktops aren't recognized by Chromium's OSCrypt,
@@ -59,12 +60,21 @@ function lockDown(contents: WebContents) {
   contents.on("will-attach-webview", (e) => e.preventDefault());
 }
 
-function createWindow() {
+/** The main window. Pop-out compose windows are extra and never count as it. */
+let mainWindow: BrowserWindow | null = null;
+/** Drafts open in their own windows. */
+const composeWindows = new Map<string, BrowserWindow>();
+
+function announceComposeWindows() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.composeWindows, [...composeWindows.keys()]);
+}
+
+function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; hash?: string }) {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 480,
-    minHeight: 480,
+    width: opts.width,
+    height: opts.height,
+    minWidth: opts.minWidth,
+    minHeight: opts.minHeight,
     frame: false,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
     backgroundColor: "#0b0b0c",
@@ -80,9 +90,40 @@ function createWindow() {
   });
   lockDown(win.webContents);
   win.once("ready-to-show", () => win.show());
-  if (isDev) void win.loadURL(process.env.ELECTRON_RENDERER_URL as string);
-  else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+  if (isDev) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL as string}${opts.hash ? `#${opts.hash}` : ""}`);
+  else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"), opts.hash ? { hash: opts.hash } : undefined);
   return win;
+}
+
+function createWindow() {
+  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480 });
+  mainWindow = win;
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  win.webContents.on("did-finish-load", announceComposeWindows);
+  return win;
+}
+
+/** A draft in its own window, placed beside the main one. Opening it again just brings it forward. */
+function popOutCompose(draftId: string) {
+  const open = composeWindows.get(draftId);
+  if (open && !open.isDestroyed()) {
+    if (open.isMinimized()) open.restore();
+    open.focus();
+    return;
+  }
+  const win = appWindow({ width: 760, height: 720, minWidth: 520, minHeight: 460, hash: `compose=${draftId}` });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const b = mainWindow.getBounds();
+    win.setPosition(b.x + Math.max(40, b.width - 800), b.y + 60);
+  }
+  composeWindows.set(draftId, win);
+  win.on("closed", () => {
+    if (composeWindows.get(draftId) === win) composeWindows.delete(draftId);
+    announceComposeWindows();
+  });
+  announceComposeWindows();
 }
 
 /** How an agent app starts the MCP server: the installed app with --mcp, or Node on the built script in development. */
@@ -111,6 +152,22 @@ function registerIpc() {
     if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
   });
   on(IPC.close, (e) => winOf(e)?.close());
+
+  on(IPC.composePopOut, (_e, draftId: unknown) => {
+    if (isDraftId(draftId)) popOutCompose(draftId);
+  });
+  on(IPC.composePopIn, (e, draftId: unknown) => {
+    if (!isDraftId(draftId) || !mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send(IPC.composeEvent, { type: "open", draftId });
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    const w = winOf(e);
+    if (w && w !== mainWindow) w.close();
+  });
+  on(IPC.composeRelay, (e, ev: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || winOf(e) === mainWindow || !validComposeEvent(ev)) return;
+    mainWindow.webContents.send(IPC.composeEvent, ev);
+  });
 
   handle(IPC.sessionGet, () => getSession());
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
@@ -205,9 +262,9 @@ if (MCP_MODE) {
   handleImageScheme();
   registerIpc();
   createWindow();
-  setupQuickAlias(() => BrowserWindow.getAllWindows()[0] ?? null);
+  setupQuickAlias(() => mainWindow);
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow) createWindow();
   });
 });
 

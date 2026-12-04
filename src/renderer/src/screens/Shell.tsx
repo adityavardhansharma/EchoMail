@@ -125,6 +125,8 @@ function Window() {
   const [route, setRoute] = useState<Route>({ view: "mail", box: "inbox" });
   const [cursor, setCursor] = useState(0);
   const [composeId, setComposeId] = useState<Id<"drafts"> | null>(null);
+  // Drafts open in their own windows (pop-out compose).
+  const [windowDrafts, setWindowDrafts] = useState<Set<string>>(new Set());
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [focus, setFocus] = useState(false);
   const [focusDone, setFocusDone] = useState(0);
@@ -281,6 +283,9 @@ function Window() {
     if (!composeId) setReplyThread(null);
   }, [composeId]);
 
+  // Pop-out compose: which drafts have their own window, and what they report back.
+  useEffect(() => window.echo.compose.onWindows((ids) => setWindowDrafts(new Set(ids))), []);
+
   // Ctrl+Shift+A from any app, or New alias in the tray menu.
   useEffect(() => window.echo.onQuickAlias(() => setOverlay("alias")), []);
 
@@ -376,8 +381,32 @@ function Window() {
     [cancelSend, say, token],
   );
 
+  const popOut = useCallback(
+    (id: Id<"drafts">) => {
+      window.echo.compose.popOut(id);
+      setComposeId((c) => (c === id ? null : c));
+      say("Writing in its own window. This one stays free to read and search");
+    },
+    [say],
+  );
+  const composeInWindow = async () => {
+    const id = await attempt(() => startDraft({ sessionToken: token, mode: "new" }));
+    if (id) popOut(id);
+  };
+  useEffect(
+    () =>
+      window.echo.compose.onEvent((e) => {
+        if (e.type === "queued") onQueued({ draftId: e.draftId as Id<"drafts">, sendAt: e.sendAt, kind: e.kind });
+        else if (e.type === "sent") say("Sent");
+        else if (e.type === "open") setComposeId(e.draftId as Id<"drafts">);
+      }),
+    [onQueued, say],
+  );
+
   const commands: Command[] = [
     { group: "Write", label: "Compose", keys: ["C"], run: () => void compose("new") },
+    { group: "Write", label: "Compose in a new window", keys: ["Shift", "C"], run: () => void composeInWindow() },
+    { group: "Write", label: "Pop out this draft", keys: ["Ctrl", "Shift", "O"], run: () => composeId && popOut(composeId), hidden: !composeId },
     { group: "Write", label: "Reply", keys: ["R"], run: () => void compose("reply", last), hidden: !last },
     { group: "Write", label: "Reply all", keys: ["Shift", "R"], run: () => void compose("replyAll", last), hidden: !last },
     { group: "Write", label: "Forward", keys: ["F"], run: () => void compose("forward", last), hidden: !last },
@@ -439,6 +468,7 @@ function Window() {
       "?": () => setOverlay("keys"),
       // On Contacts, C writes to the open contact and / finds a contact; the page handles both.
       c: () => route.view !== "contacts" && void compose("new"),
+      "shift+c": () => void composeInWindow(),
       "/": () => route.view !== "contacts" && go({ view: "search" }),
       "g i": () => go({ view: "mail", box: "inbox" }),
       "g l": () => go({ view: "mail", box: "later" }),
@@ -566,6 +596,7 @@ function Window() {
       draftId={composeId}
       onClose={() => setComposeId(null)}
       onQueued={onQueued}
+      onPopOut={() => popOut(composeId)}
       onSent={(threadId) => {
         setComposeId(null);
         const i = rows.findIndex((r) => r.id === threadId);
@@ -718,12 +749,18 @@ function Window() {
           </div>
           <div className="scroll pt-1.5">
             {(drafts ?? []).map((d) => (
-              <button key={d.id} className={`r ${d.id === composeId ? "sel cur" : ""}`} onClick={() => setComposeId(d.id)}>
+              <button
+                key={d.id}
+                className={`r ${d.id === composeId ? "sel cur" : ""}`}
+                onClick={() => (windowDrafts.has(d.id) ? window.echo.compose.popOut(d.id) : setComposeId(d.id))}
+                title={windowDrafts.has(d.id) ? "Open in its own window. Click to bring it forward" : undefined}
+              >
                 <i className="g person" style={{ border: "1px dashed var(--ink-faint)", background: "none" }} aria-hidden />
                 <div className="a">
                   <span className="f">{d.to || "(no recipients)"}</span>
                   {d.error && <span className="tg h">not sent</span>}
                   {d.sendAt && <span className="tg h">{d.sendKind === "later" ? `sends ${shortTime(d.sendAt)}` : "sending"}</span>}
+                  {windowDrafts.has(d.id) && <span className="tg x">in its own window</span>}
                   <span className="mono d3 t">{shortTime(d.updatedAt)}</span>
                 </div>
                 <div className="b">
@@ -881,7 +918,7 @@ function Window() {
     });
   }, [limit]);
   const hints: [string[], string][] = composeId
-    ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
+    ? [[["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "later"], [["Ctrl", "⇧", "O"], "pop out"], [["Ctrl", ";"], "template"], [["Esc"], "keep as draft"]]
     : focus
       ? [[["↵"], "reply"], [["E"], "done"], [["L"], "later"], [["H"], "snooze"], [["A"], "aside"], [["Esc"], "leave focus"]]
       : isScreener
@@ -921,7 +958,7 @@ function Window() {
               onReconnect={() => setOverlay("reconnect")}
               onSignOut={() => void signOut()}
             />
-            <Button variant="primary" block keys={["C"]} onClick={() => void compose("new")}>
+            <Button variant="primary" block keys={["C"]} title="Shift+click (or Shift+C) to write in its own window" onClick={(e) => void (e.shiftKey ? composeInWindow() : compose("new"))}>
               Compose
             </Button>
             <div className="h-2 flex-none" />

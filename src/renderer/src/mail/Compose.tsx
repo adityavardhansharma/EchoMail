@@ -173,11 +173,17 @@ export function Compose({
   onClose,
   onSent,
   onQueued,
+  onPopOut,
+  onPopIn,
 }: {
   draftId: Id<"drafts">;
   onClose: () => void;
   onSent: (threadId: Id<"threads">) => void;
   onQueued: (q: { draftId: Id<"drafts">; sendAt: number; kind: "undo" | "later" }) => void;
+  /** Main window: move this draft into its own window. */
+  onPopOut?: () => void;
+  /** Pop-out window: put the draft back in the main window. */
+  onPopIn?: () => void;
 }) {
   const { token, say } = useMail();
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
@@ -345,12 +351,20 @@ export function Compose({
     say("Kept as draft");
     onClose();
   }, [flush, onClose, say]);
+  // Save first, so the other window opens on exactly what was typed.
+  const swap = onPopOut ?? onPopIn;
+  const moveWindow = useCallback(async () => {
+    if (!swap) return;
+    await flush();
+    swap();
+  }, [flush, swap]);
 
   useKeys(
     {
       "mod+Enter": () => void doSend(),
       "mod+shift+Enter": () => setPicker("later"),
       "mod+;": () => setPicker("templates"),
+      "mod+shift+o": () => void moveWindow(),
       Escape: () => (picker ? setPicker(null) : void close()),
       "mod+u": () => fileInput.current?.click(),
       "mod+shift+Backspace": async () => {
@@ -361,7 +375,7 @@ export function Compose({
         onClose();
       },
     },
-    { inFields: ["mod+Enter", "mod+shift+Enter", "mod+;", "Escape", "mod+u", "mod+shift+Backspace"], enabled: !picker },
+    { inFields: ["mod+Enter", "mod+shift+Enter", "mod+;", "mod+shift+o", "Escape", "mod+u", "mod+shift+Backspace"], enabled: !picker },
   );
 
   if (draft === null) return <div className="pane empty d3">This draft was sent or discarded.</div>;
@@ -407,6 +421,16 @@ export function Compose({
         <span className="pt">{TITLES[draft.mode]}</span>
         <span className="mono d3">{savedAt ? `draft saved ${ago(savedAt)}` : "draft"}</span>
         <span className="flex-1" />
+        {swap && (
+          <Button
+            className="s ghost"
+            keys={["Ctrl", "⇧", "O"]}
+            title={onPopOut ? "Keep writing in its own window while you read other mail here" : "Put this draft back in the main window"}
+            onClick={() => void moveWindow()}
+          >
+            {onPopOut ? "Pop out" : "Back to main window"}
+          </Button>
+        )}
         <Button className="s ghost" keys={["Esc"]} title="Save this draft and close the editor" onClick={() => void close()}>
           Save draft
         </Button>
@@ -501,14 +525,14 @@ export function Compose({
         <span className="flex-1" />
         <button
           type="button"
-          className="flex items-center gap-2 border-0 bg-transparent p-0 text-[12px] text-ink-soft"
+          className="flex items-center gap-2 border-0 bg-transparent p-0 text-[12px] whitespace-nowrap text-ink-soft"
           title="Bring the thread back if nobody replies"
           onClick={() => set("followUpDays", f.followUpDays ? 0 : 3)}
         >
           <span className={`sw ${f.followUpDays ? "on" : ""}`} />
           {f.followUpDays ? `back in ${f.followUpDays}d if no reply` : "remind if no reply"}
         </button>
-        <span className="mono d3">{`${words} words`}</span>
+        <span className="compose-words mono d3">{`${words} words`}</span>
         <Button
           variant="ghost"
           onClick={async () => {

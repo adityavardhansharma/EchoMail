@@ -31,6 +31,12 @@ export type ExportItemWire = {
   keywords: string[];
 };
 
+/** What a pop-out compose window tells the main window, and what the main window asks it. */
+export type ComposeEvent =
+  | { type: "queued"; draftId: string; sendAt: number; kind: "undo" | "later" }
+  | { type: "sent"; threadId: string }
+  | { type: "open"; draftId: string };
+
 export interface EchoBridge {
   platform: string;
   device: string;
@@ -77,6 +83,18 @@ export interface EchoBridge {
     finishExport(handle: string, cancel: boolean): Promise<{ ok: boolean; path?: string }>;
     showInFolder(path: string): void;
   };
+  /** Pop-out compose: a draft in its own window, kept in sync through the draft itself. */
+  compose: {
+    /** Opens (or focuses) a window for this draft. */
+    popOut(draftId: string): void;
+    /** From a pop-out: put the draft back in the main window and close this one. */
+    popIn(draftId: string): void;
+    /** From a pop-out: tell the main window what happened (sent, queued with undo). */
+    relay(e: ComposeEvent): void;
+    onEvent(cb: (e: ComposeEvent) => void): () => void;
+    /** Drafts currently open in their own windows. */
+    onWindows(cb: (draftIds: string[]) => void): () => void;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -109,4 +127,9 @@ export const IPC = {
   writeExport: "export:write",
   finishExport: "export:finish",
   showInFolder: "export:show",
+  composePopOut: "compose:pop-out",
+  composePopIn: "compose:pop-in",
+  composeRelay: "compose:relay",
+  composeEvent: "compose:event",
+  composeWindows: "compose:windows",
 } as const;
