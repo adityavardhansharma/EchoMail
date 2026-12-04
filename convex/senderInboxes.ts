@@ -104,7 +104,9 @@ export const threads = query({
     if (!s.includeReplies) ts = ts.filter((t) => !t.lastFromAddress || matchesSender(s.match, t.lastFromAddress));
     return ts.map((t) => ({
       id: t._id,
-      subject: t.subject,
+      subject: t.customSubject ?? t.subject,
+      realSubject: t.customSubject ? t.subject : null,
+      bounced: !!t.bounced,
       snippet: t.snippet,
       participants: t.participants,
       kind: t.kind,

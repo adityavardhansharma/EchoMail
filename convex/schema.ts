@@ -277,6 +277,10 @@ export default defineSchema({
     teamStatus: v.optional(v.union(v.literal("open"), v.literal("pending"), v.literal("done"))), // unset = open
     // Phase 5: the broadcast this thread collects replies for
     broadcastId: v.optional(v.id("broadcasts")),
+    // Release B: a subject you gave the thread yourself (display only; replies keep the real one)
+    customSubject: v.optional(v.string()),
+    // Release B: a message you sent in it bounced; cleared by the next send
+    bounced: v.optional(v.boolean()),
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -329,6 +333,10 @@ export default defineSchema({
     starred: v.boolean(),
     sentBy: v.optional(v.id("users")), // Phase 4: a shared-inbox member who wrote it
     importId: v.optional(v.id("imports")), // Phase 4: came from an .mbox / .eml import
+    // Release B: what Resend reported about mail I sent (never opens or clicks)
+    delivery: v.optional(v.object({ status: v.string(), at: v.number(), reason: v.optional(v.string()), detail: v.optional(v.string()) })),
+    // Release B: an emoji reaction (Gmail's format) to another message in the thread; shown on that message, not as mail
+    reaction: v.optional(v.object({ emoji: v.string(), targetId: v.id("messages") })),
   })
     .index("by_resend", ["resendId"])
     .index("by_message_id", ["userId", "messageId"])
@@ -575,6 +583,15 @@ export default defineSchema({
     .index("by_address", ["addressId", "userId"])
     .index("by_user", ["userId"])
     .index("by_owner", ["ownerId"]),
+
+  /** A merge you can take back: the merged-away thread as it was, and which messages came with it. */
+  threadMerges: defineTable({
+    userId: v.id("users"),
+    intoId: v.id("threads"),
+    from: v.any(), // the merged thread's fields, minus _id and _creationTime
+    messageIds: v.array(v.id("messages")),
+    at: v.number(),
+  }).index("by_into", ["intoId", "at"]),
 
   /** Notes only the team sees, under a shared thread. */
   threadNotes: defineTable({

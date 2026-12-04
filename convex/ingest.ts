@@ -1,5 +1,6 @@
 "use node";
 // email.received → a stored, threaded message. Runs in the background after the webhook returns 200.
+import { isReactionPart, parseReaction } from "./lib/reactions";
 import { v } from "convex/values";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -127,6 +128,7 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   // Files: download now (Resend's links expire), keep in storage only when the mail is stored.
   const files: Downloaded[] = [];
   let invite: ReturnType<typeof parseInvite> = null;
+  let reaction: string | null = null;
   if ((email.attachments ?? []).length) {
     const metas = await withResend(ctx, connectionId, (b) => listReceivedAttachments(b, emailId));
     for (const m of metas) {
@@ -142,6 +144,10 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
       try {
         if (!m.download_url) throw new Error("No download link.");
         f.bytes = await download(m.download_url);
+        if (!reaction && isReactionPart(row.contentType, m.content_disposition ?? undefined) && f.bytes.length < 4096) {
+          reaction = parseReaction(new TextDecoder().decode(f.bytes));
+          if (reaction) continue; // the reaction part isn't a file
+        }
         if (!invite && (/text\/calendar/i.test(row.contentType) || /\.ics$/i.test(row.filename)) && f.bytes.length < 512_000) {
           invite = parseInvite(new TextDecoder().decode(f.bytes));
         }
@@ -301,6 +307,7 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     listId: parseListId(email.headers),
     invite: invite ?? undefined,
     spam: spam.score > 0 ? spam : undefined,
+    ...(reaction && n.inReplyTo ? { reactionEmoji: reaction } : {}),
   });
   if (route.type === "alias") await ctx.runMutation(internal.aliases.recordInbound, { aliasId: route.aliasId, sender: n.from.address, forwarded });
   await finish("stored");

@@ -249,6 +249,31 @@ mark { background: var(--edge); color: var(--ink); padding: 0 2px; border-radius
 
 /* reading */
 .rd { padding: 22px 36px 40px; }
+
+/* Thread repair: rename for yourself, merges you can take back, split from a message. */
+.sub.renamable { cursor: text; border-radius: 6px; }
+.sub.renamable:hover { background: color-mix(in srgb, var(--lift) 50%, transparent); }
+.rename { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; }
+.rename input { all: unset; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); border-bottom: 1px dashed var(--ink-faint); padding-bottom: 4px; user-select: text; }
+.renamed { display: flex; align-items: center; gap: 8px; margin: -8px 0 12px; font-size: 12px; color: var(--ink-faint); }
+.merged { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: -4px 0 14px; padding: 8px 10px 8px 12px; border: 1px dashed var(--edge); border-radius: 10px; font-size: 12.5px; color: var(--ink-soft); }
+.merged .mg { width: 10px; height: 10px; flex: none; border: 1.5px solid var(--ink-faint); border-radius: 50%; box-shadow: 4px 0 0 -1.5px var(--sheet), 4px 0 0 0 var(--ink-faint); }
+.merge-list { display: flex; flex-direction: column; max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.merge-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 12.5px; }
+.merge-row:last-child { border-bottom: 0; }
+.merge-row.on { background: var(--lift); }
+.msg .split-btn { opacity: 0; transition: opacity .12s; }
+.msg:hover .split-btn, .msg .split-btn:focus-visible { opacity: 1; }
+
+/* Delivery: a quiet word when it arrived, a plain explanation when it didn't. Never opens. */
+.dlv { font: 450 11px var(--font-mono); color: var(--ink-faint); white-space: nowrap; }
+.dlv::before { content: "✓ "; }
+.bounce { display: flex; align-items: center; gap: 12px; max-width: 720px; margin: 10px 0 4px 34px; padding: 10px 12px; border: 1px dashed var(--ink-faint); border-radius: 10px; background: var(--raised); font-size: 12.5px; line-height: 18px; }
+
+/* Reactions hang off the message they react to. */
+.reactions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 34px; }
+.reaction { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 6px; border: 1px solid var(--line); border-radius: 99px; background: var(--raised); font-size: 11.5px; color: var(--ink-soft); }
+.reaction .emoji { font-size: 14px; line-height: 1; }
 .sub { font: 600 22px/28px var(--font-sans); letter-spacing: -.02em; margin: 10px 0 14px; user-select: text; }
 .msg { border-top: 1px solid var(--line); padding: 14px 0 18px; }
 .mh { display: flex; align-items: center; gap: 10px; min-width: 0; }
