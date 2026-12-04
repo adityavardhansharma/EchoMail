@@ -1,6 +1,6 @@
 // Sandboxed preload: the renderer's only door to the main process.
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, type EchoBridge, type ExportItemWire, type ImportChunk, type ImportSource, type OAuthResult } from "../shared/ipc";
+import { IPC, type ComposeEvent, type EchoBridge, type ExportItemWire, type ImportChunk, type ImportSource, type OAuthResult } from "../shared/ipc";
 
 const bridge: EchoBridge = {
   platform: process.platform,
@@ -48,6 +48,21 @@ const bridge: EchoBridge = {
   print: {
     pdf: (html, name) => ipcRenderer.invoke(IPC.printPdf, html, name) as Promise<{ ok: boolean; path?: string; error?: string }>,
     paper: (html) => ipcRenderer.invoke(IPC.printPaper, html) as Promise<{ ok: boolean; error?: string }>,
+  },
+  compose: {
+    popOut: (draftId) => ipcRenderer.send(IPC.composePopOut, draftId),
+    popIn: (draftId) => ipcRenderer.send(IPC.composePopIn, draftId),
+    relay: (e) => ipcRenderer.send(IPC.composeRelay, e),
+    onEvent: (cb) => {
+      const fn = (_e: unknown, ev: unknown) => cb(ev as ComposeEvent);
+      ipcRenderer.on(IPC.composeEvent, fn);
+      return () => ipcRenderer.off(IPC.composeEvent, fn);
+    },
+    onWindows: (cb) => {
+      const fn = (_e: unknown, ids: unknown) => Array.isArray(ids) && cb(ids.filter((x): x is string => typeof x === "string"));
+      ipcRenderer.on(IPC.composeWindows, fn);
+      return () => ipcRenderer.off(IPC.composeWindows, fn);
+    },
   },
   onQuickAlias: (cb) => {
     const fn = () => cb();

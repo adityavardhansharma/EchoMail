@@ -433,6 +433,11 @@ textarea.plain:focus { border-color: var(--ink-faint); box-shadow: 0 0 0 3px var
   .tbl-aliases td:last-child { width: 52px; text-overflow: clip; }
 }
 
+/* Pop-out compose is a narrow window of its own: keep the action row on one line. */
+@media (max-width: 860px) {
+  .compose-words { display: none; }
+}
+
 @media (max-width: 760px) {
   .side { width: 152px; padding: 4px 6px 8px; }
   .panes { flex-direction: column; }

@@ -33,6 +33,29 @@ export function installDevBridge() {
       pdf: async (html) => (printInTab(html), { ok: true }),
       paper: async (html) => (printInTab(html), { ok: true }),
     },
+    compose: {
+      popOut: (draftId) => void window.open(`${location.origin}/#compose=${draftId}`, `compose-${draftId}`, "popup,width=760,height=720"),
+      popIn: (draftId) => (channel().postMessage({ type: "open", draftId }), window.close()),
+      relay: (e) => channel().postMessage(e),
+      onEvent: (cb) => {
+        const c = channel();
+        const fn = (m: MessageEvent) => m.data?.type !== "window" && cb(m.data);
+        c.addEventListener("message", fn);
+        return () => c.removeEventListener("message", fn);
+      },
+      onWindows: (cb) => {
+        const open = new Set<string>();
+        const c = channel();
+        const fn = (m: MessageEvent) => {
+          if (m.data?.type !== "window") return;
+          if (m.data.open) open.add(m.data.draftId);
+          else open.delete(m.data.draftId);
+          cb([...open]);
+        };
+        c.addEventListener("message", fn);
+        return () => c.removeEventListener("message", fn);
+      },
+    },
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",
     onQuickAlias: () => () => {},
@@ -47,6 +70,21 @@ export function installDevBridge() {
     },
   };
   window.echo = bridge;
+  if (location.hash.startsWith("#compose=")) channel();
+}
+
+let bc: BroadcastChannel | null = null;
+/** Browser preview: pop-out windows talk to the main tab over a BroadcastChannel instead of IPC. */
+function channel(): BroadcastChannel {
+  if (!bc) {
+    bc = new BroadcastChannel("echomail-compose");
+    const m = /^#compose=([a-z0-9]+)$/.exec(location.hash);
+    if (m) {
+      bc.postMessage({ type: "window", draftId: m[1], open: true });
+      addEventListener("beforeunload", () => bc?.postMessage({ type: "window", draftId: m[1], open: false }));
+    }
+  }
+  return bc;
 }
 
 /** Browser preview: the print document in a new tab, with the browser's own print dialog. */
