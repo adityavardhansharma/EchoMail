@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { shortTime, who } from "../lib/format";
 import type { ThreadRow } from "../lib/mail";
+import { HighlightChip } from "./Highlights";
 
 export const ROW_H = 56; // 54px row + 2px margins
 const OVERSCAN = 8;
@@ -51,6 +52,7 @@ export function RowView({
         {r.messageCount > 1 && <span className="mono d3">{r.messageCount}</span>}
         {r.starred && <span className="star" aria-label="Pinned">★</span>}
         {r.noReply && <span className="tg h">no reply yet</span>}
+        {r.highlight && <HighlightChip h={r.highlight} />}
         {r.labels.slice(0, 2).map((l) => (
           <span key={l} className="tg">
             {l}

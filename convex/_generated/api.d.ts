@@ -34,6 +34,7 @@ import type * as lib_auth from "../lib/auth.js";
 import type * as lib_contactName from "../lib/contactName.js";
 import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_domainState from "../lib/domainState.js";
+import type * as lib_highlights from "../lib/highlights.js";
 import type * as lib_ics from "../lib/ics.js";
 import type * as lib_inboundSignals from "../lib/inboundSignals.js";
 import type * as lib_lists from "../lib/lists.js";
@@ -102,6 +103,7 @@ declare const fullApi: ApiFromModules<{
   "lib/contactName": typeof lib_contactName;
   "lib/crypto": typeof lib_crypto;
   "lib/domainState": typeof lib_domainState;
+  "lib/highlights": typeof lib_highlights;
   "lib/ics": typeof lib_ics;
   "lib/inboundSignals": typeof lib_inboundSignals;
   "lib/lists": typeof lib_lists;

@@ -118,6 +118,7 @@ export const threads = query({
       labels: t.labels ?? [],
       noReply: !!t.noReply,
       snoozedUntil: t.snoozedUntil ?? null,
+      highlight: t.highlight ?? null,
     }));
   },
 });

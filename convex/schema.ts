@@ -65,6 +65,20 @@ export const inviteInfo = v.object({
   response: v.optional(v.string()), // what I answered: ACCEPTED | TENTATIVE | DECLINED
 });
 
+/** Release C: schema.org data from the mail (flight, stay, parcel, order…), see lib/highlights.ts. */
+export const highlightV = v.object({
+  type: v.string(),
+  title: v.string(),
+  start: v.optional(v.number()),
+  end: v.optional(v.number()),
+  place: v.optional(v.string()),
+  code: v.optional(v.string()),
+  codeLabel: v.optional(v.string()),
+  detail: v.optional(v.string()),
+  url: v.optional(v.string()),
+  provider: v.optional(v.string()),
+});
+
 export const ruleCondition = v.object({
   from: v.optional(v.string()),
   to: v.optional(v.string()),
@@ -277,6 +291,7 @@ export default defineSchema({
     teamStatus: v.optional(v.union(v.literal("open"), v.literal("pending"), v.literal("done"))), // unset = open
     // Phase 5: the broadcast this thread collects replies for
     broadcastId: v.optional(v.id("broadcasts")),
+    highlight: v.optional(highlightV), // Release C: the newest highlight in the thread, for the row chip
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
@@ -329,6 +344,7 @@ export default defineSchema({
     starred: v.boolean(),
     sentBy: v.optional(v.id("users")), // Phase 4: a shared-inbox member who wrote it
     importId: v.optional(v.id("imports")), // Phase 4: came from an .mbox / .eml import
+    highlight: v.optional(highlightV), // Release C: structured data from an authenticated sender
   })
     .index("by_resend", ["resendId"])
     .index("by_message_id", ["userId", "messageId"])

@@ -7,6 +7,7 @@ import { useMail, type ThreadId } from "../lib/mail";
 import { Button } from "../ui/kit";
 import { MessageBody, type BodyStats } from "./MessageBody";
 import { Glyph } from "./ThreadList";
+import { HighlightCard } from "./Highlights";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
 type Thread = NonNullable<ReturnType<typeof useThread>>;
@@ -412,6 +413,10 @@ export function ThreadView({
           <h1 className="sub" data-selectable>
             {t.subject}
           </h1>
+          {(() => {
+            const h = [...t.messages].reverse().find((m) => m.highlight)?.highlight;
+            return h ? <HighlightCard h={h} /> : null;
+          })()}
           {t.messages.map((m) => {
             const open = m.id === last.id || m.unread || expanded.has(m.id);
             if (!open)
