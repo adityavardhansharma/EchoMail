@@ -77,6 +77,11 @@ export interface EchoBridge {
     finishExport(handle: string, cancel: boolean): Promise<{ ok: boolean; path?: string }>;
     showInFolder(path: string): void;
   };
+  /** Print and Save as PDF for a finished, sanitized document. */
+  print: {
+    pdf(html: string, name: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+    paper(html: string): Promise<{ ok: boolean; error?: string }>;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -109,4 +114,6 @@ export const IPC = {
   writeExport: "export:write",
   finishExport: "export:finish",
   showInFolder: "export:show",
+  printPdf: "print:pdf",
+  printPaper: "print:paper",
 } as const;

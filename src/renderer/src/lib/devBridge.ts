@@ -29,6 +29,10 @@ export function installDevBridge() {
       prepareDrag: async () => null,
       startDrag: () => {},
     },
+    print: {
+      pdf: async (html) => (printInTab(html), { ok: true }),
+      paper: async (html) => (printInTab(html), { ok: true }),
+    },
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",
     onQuickAlias: () => () => {},
@@ -43,4 +47,12 @@ export function installDevBridge() {
     },
   };
   window.echo = bridge;
+}
+
+/** Browser preview: the print document in a new tab, with the browser's own print dialog. */
+function printInTab(html: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) return;
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
