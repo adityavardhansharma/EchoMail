@@ -426,6 +426,7 @@ export const insertSent = internalMutation({
         unread: false,
         followUpAt,
         noReply: undefined,
+        bounced: undefined,
         // A team reply means the team now waits on the customer.
         ...(m.sentBy && (thread.teamStatus ?? "open") === "open" ? { teamStatus: "pending" as const } : {}),
         // Replying clears it from Reply later.

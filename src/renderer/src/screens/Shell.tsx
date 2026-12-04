@@ -21,6 +21,7 @@ import { Screener } from "../mail/Screener";
 import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
 import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
 import { Onboarding } from "../mail/Onboarding";
+import { MergePicker } from "../mail/ThreadTools";
 import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 import { ListsScreen } from "../mail/Lists";
@@ -41,7 +42,7 @@ type Route =
   | { view: "contacts" }
   | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" };
 
-type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
+type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | "merge" | null;
 
 const BOXES: { box: Box; label: string; keys: string[] }[] = [
   { box: "inbox", label: "Inbox", keys: ["G", "I"] },
@@ -131,6 +132,9 @@ function Window() {
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [loadImagesKey, setLoadImagesKey] = useState(0);
+  const [renameKey, setRenameKey] = useState(0);
+  // A thread to keep the cursor on once the list catches up (after a merge moves it, or a split creates it).
+  const [follow, setFollow] = useState<string | null>(null);
   const [specIndex, setSpecIndex] = useState(0);
   const [folded, setFolded] = useState<Set<string>>(readFolded);
   const [moreFolded, setMoreFolded] = useState(() => {
@@ -229,6 +233,14 @@ function Window() {
 
   const listKey = route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : route.view === "sender" ? `s:${route.id}` : route.view;
   useEffect(() => setCursor(0), [listKey]);
+  useEffect(() => {
+    if (!follow) return;
+    const i = rows.findIndex((r) => r.id === follow);
+    if (i >= 0) {
+      setCursor(i);
+      setFollow(null);
+    }
+  }, [follow, rows]);
   useEffect(() => setSpecIndex(0), [viewMode]);
 
   // ---------- notifications and badge ----------
@@ -396,6 +408,8 @@ function Window() {
     { group: "Thread", label: "Load images", keys: ["I"], run: () => setLoadImagesKey((k) => k + 1), hidden: !openRow },
     { group: "Thread", label: "New inbox from sender", keys: ["B"], run: () => setOverlay("sender"), hidden: !senderAddress },
     { group: "Thread", label: "Create rule from this message", run: ruleFromMessage, hidden: !senderAddress },
+    { group: "Thread", label: "Rename for yourself", keys: ["N"], run: () => setRenameKey((k) => k + 1), hidden: !openId },
+    { group: "Thread", label: "Merge with another thread…", keys: ["Shift", "M"], run: () => setOverlay("merge"), hidden: !openId },
     { group: "Thread", label: "All mail with this person", run: () => senderAddress && searchFor(`with:${senderAddress} in:all`), hidden: !senderAddress },
     ...[...BOXES, ...MORE].map((b) => ({ group: "Go to", label: b.label, keys: b.keys, run: () => go({ view: "mail", box: b.box }) })),
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
@@ -476,6 +490,8 @@ function Window() {
             u: () => (isFeed ? (document.querySelector("[data-unsubscribe]") as HTMLButtonElement | null)?.click() : markUnread()),
             i: () => setLoadImagesKey((k) => k + 1),
             m: () => openRow && setOverlay("kind"),
+            n: () => openId && setRenameKey((k) => k + 1),
+            "shift+m": () => openId && setOverlay("merge"),
             t: () => openRow && setOverlay("label"),
             b: () => senderAddress && setOverlay("sender"),
             r: () => void compose("reply", last),
@@ -557,6 +573,9 @@ function Window() {
       loadImagesKey={loadImagesKey}
       onKind={() => setOverlay("kind")}
       onSearch={searchFor}
+      renameKey={renameKey}
+      onCompose={(id) => setComposeId(id)}
+      onOpenThread={(id) => setFollow(id)}
     />
   ) : null;
 
@@ -632,6 +651,8 @@ function Window() {
           }
           loadImagesKey={loadImagesKey}
           onSearch={searchFor}
+          onCompose={(id) => setComposeId(id)}
+          onOpenThread={(id) => go({ view: "thread", id, back: route.back })}
         />
       </div>
     );
@@ -1109,6 +1130,7 @@ function Window() {
         <NewSenderInbox address={senderAddress} onClose={() => setOverlay(null)} onCreated={(id) => (setOverlay(null), go({ view: "sender", id }))} />
       )}
       {overlay === "alias" && <NewAliasSheet onClose={() => setOverlay(null)} />}
+      {overlay === "merge" && openId && openThread && <MergePicker threadId={openId} subject={openThread.subject} onClose={() => setOverlay(null)} onMerged={() => setFollow(openId)} />}
       {overlay === "split" && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setOverlay(null)}>
           <form

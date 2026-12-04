@@ -52,7 +52,13 @@ http.route({
       // Broadcast stats. Events for ordinary mail find no broadcast and are ignored.
       const bounce = data.bounce as { type?: string } | undefined;
       const at = Date.parse(String((event as { created_at?: string }).created_at ?? "")) || Date.now();
-      await ctx.runMutation(internal.broadcasts.applyEvent, { resendId: data.email_id, type, at, transient: /transient|temporary|soft/i.test(bounce?.type ?? "") });
+      const isBroadcast = await ctx.runMutation(internal.broadcasts.applyEvent, { resendId: data.email_id, type, at, transient: /transient|temporary|soft/i.test(bounce?.type ?? "") });
+      // Ordinary sent mail: delivered, bounced or complained (never opens or clicks).
+      if (!isBroadcast && /^email\.(delivered|bounced|complained)$/.test(type)) {
+        const b = data.bounce as { type?: unknown; subType?: unknown; message?: unknown } | undefined;
+        const str = (x: unknown) => (typeof x === "string" ? x : undefined);
+        await ctx.runMutation(internal.delivery.apply, { resendId: data.email_id, type, at, bounce: b ? { type: str(b.type), subType: str(b.subType), message: str(b.message) } : undefined });
+      }
     }
     return new Response(null, { status: 200 });
   }),

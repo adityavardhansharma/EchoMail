@@ -40,7 +40,10 @@ export const TRASH_DAYS = 30;
 export function row(t: Doc<"threads">) {
   return {
     id: t._id,
-    subject: t.subject,
+    subject: t.customSubject ?? t.subject,
+    /** The real subject when you renamed the thread for yourself. */
+    realSubject: t.customSubject ? t.subject : null,
+    bounced: !!t.bounced,
     snippet: t.snippet,
     participants: t.participants,
     kind: t.kind,
@@ -174,7 +177,11 @@ export const thread = query({
 export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
   const userId = t.userId;
   {
-    const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    const all = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    // Reactions aren't shown as mail: they hang off the message they react to.
+    const msgs = all.filter((m) => !m.reaction);
+    const reactionsOf = new Map<string, { emoji: string; from: typeof all[number]["from"]; date: number }[]>();
+    for (const r of all) if (r.reaction) reactionsOf.set(r.reaction.targetId, [...(reactionsOf.get(r.reaction.targetId) ?? []), { emoji: r.reaction.emoji, from: r.from, date: r.date }]);
     const allowed = new Set(
       (await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).map((x) => x.sender),
     );
@@ -204,6 +211,8 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
           spam: m.spam ?? null,
           sentBy: m.sentBy ? ((await ctx.db.get(m.sentBy))?.username ?? null) : null,
           listId: m.listId ?? null,
+          delivery: m.direction === "out" ? (m.delivery ?? null) : null,
+          reactions: reactionsOf.get(m._id) ?? [],
           imagesAllowed: allowed.has(m.from.address) || allowed.has(`@${domainOf(m.from.address)}`) || m.direction === "out",
           attachments: atts.map((x) => ({
             id: x._id,
@@ -233,7 +242,7 @@ export const latestInbound = query({
       .query("messages")
       .withIndex("by_user_date", (i) => i.eq("userId", userId))
       .order("desc")
-      .filter((x) => x.eq(x.field("direction"), "in"))
+      .filter((x) => x.and(x.eq(x.field("direction"), "in"), x.eq(x.field("reaction"), undefined)))
       .take(10);
     return recent.map((m) => ({ id: m._id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, addressId: m.addressId ?? null, folder: m.folder }));
   },
@@ -274,7 +283,7 @@ export const search = query({
     const hits: { threadId: Id<"threads">; messageId: Id<"messages">; snippet: string; date: number }[] = [];
     const labelsOf = new Map<string, string[]>();
     for (const m of candidates) {
-      if (seen.has(m.threadId)) continue;
+      if (seen.has(m.threadId) || m.reaction) continue;
       let labels: string[] | undefined;
       if (p.label.length) {
         if (!labelsOf.has(m.threadId)) labelsOf.set(m.threadId, (await ctx.db.get(m.threadId))?.labels ?? []);
@@ -580,6 +589,7 @@ const messageIn = {
   spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
   aliasId: v.optional(v.id("aliases")),
   forceKind: v.optional(kindV), // an alias set to deliver into a category (e.g. the Feed)
+  reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
 };
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
@@ -618,6 +628,27 @@ export const insertInbound = internalMutation({
     const sameId = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.messageId)).first();
     if (sameId && sameId.direction === "in" && sameId.addressId === m.addressId) return { stored: false, threadId: sameId.threadId };
 
+    // A reaction to a message we have: store it quietly on that thread, without new-mail state or a notification.
+    if (m.reactionEmoji && m.inReplyTo) {
+      const target = (await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.inReplyTo!)).collect()).find((x) => !x.reaction);
+      const tt = target ? await ctx.db.get(target.threadId) : null;
+      if (target && tt) {
+        const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
+        await ctx.db.insert("messages", {
+          ...rest,
+          fromAddress: m.from.address.toLowerCase(),
+          fromDomain: domainOf(m.from.address),
+          threadId: tt._id,
+          direction: "in",
+          hasAttachments: false,
+          folder: tt.folder,
+          unread: false,
+          starred: tt.starred,
+          reaction: { emoji: reactionEmoji, targetId: target._id },
+        });
+        return { stored: true, threadId: tt._id, folder: tt.folder, forwardTo: [] };
+      }
+    }
     const settings = await settingsFor(ctx, m.userId);
     const sender = m.from.address.toLowerCase();
     const entries = await listEntries(ctx, m.userId, sender);
@@ -708,7 +739,7 @@ export const insertInbound = internalMutation({
       });
       t = await ctx.db.get(threadId);
     }
-    const { attachments, kind: _k, subjectKey: _s, forceKind: _f, ...msg } = m;
+    const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
     const messageDocId = await ctx.db.insert("messages", {
       ...msg,
       fromAddress: sender,

@@ -51,6 +51,7 @@ export function RowView({
         {r.messageCount > 1 && <span className="mono d3">{r.messageCount}</span>}
         {r.starred && <span className="star" aria-label="Pinned">★</span>}
         {r.noReply && <span className="tg h">no reply yet</span>}
+        {r.bounced && <span className="tg h">didn't arrive</span>}
         {r.labels.slice(0, 2).map((l) => (
           <span key={l} className="tg">
             {l}

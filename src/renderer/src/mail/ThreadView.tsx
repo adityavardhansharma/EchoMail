@@ -7,6 +7,7 @@ import { useMail, type ThreadId } from "../lib/mail";
 import { Button } from "../ui/kit";
 import { MessageBody, type BodyStats } from "./MessageBody";
 import { Glyph } from "./ThreadList";
+import { DeliveryNote, MergedBanner, Reactions, SubjectTitle, useSplit } from "./ThreadTools";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
 type Thread = NonNullable<ReturnType<typeof useThread>>;
@@ -177,11 +178,17 @@ export function MessageCard({
   loadKey,
   kind,
   replyHere = true,
+  onSplit,
+  onRetry,
 }: {
   m: Message;
   onReply: (mode: ReplyMode, id: Id<"messages">) => void;
   loadKey: number;
   kind: string;
+  /** Start a new thread at this message (not offered on the first one). */
+  onSplit?: () => void;
+  /** A bounced message: open the draft made to fix and resend it. */
+  onRetry?: (draftId: Id<"drafts">) => void;
   /** The last message gets the reply bar under the thread instead, so it skips its own button. */
   replyHere?: boolean;
 }) {
@@ -211,7 +218,13 @@ export function MessageCard({
           {m.from.address} → {to || "(undisclosed)"}
         </span>
         <AuthWarning m={m} />
+        {m.delivery?.status === "delivered" && <DeliveryNote delivery={m.delivery} to={to} messageId={m.id} direction={m.direction} onRetry={() => undefined} />}
         <span className="flex-1" />
+        {onSplit && (
+          <Button className="s ghost split-btn" title="Start a new thread at this message. Everything after it moves too." onClick={onSplit}>
+            Split from here
+          </Button>
+        )}
         {(stats.darkened === "auto" || showOriginal) && (
           <Button
             className="s ghost"
@@ -228,6 +241,7 @@ export function MessageCard({
           </Button>
         )}
       </div>
+      {m.delivery && m.delivery.status !== "delivered" && <DeliveryNote delivery={m.delivery} to={to} messageId={m.id} direction={m.direction} onRetry={(id) => onRetry?.(id)} />}
       {m.unsubscribe && m.direction === "in" && (kind === "newsletter" || !!m.listId) && (
         <div className="strip">
           <i />
@@ -300,6 +314,7 @@ export function MessageCard({
         showOriginal={showOriginal}
         onStats={setStats}
       />
+      <Reactions list={m.reactions} />
       {files.length > 0 && (
         <div className="atts">
           {files.map((a) => (
@@ -319,6 +334,9 @@ export function ThreadView({
   loadImagesKey,
   onKind,
   onSearch,
+  renameKey = 0,
+  onCompose,
+  onOpenThread,
 }: {
   threadId: ThreadId;
   position: string;
@@ -327,8 +345,15 @@ export function ThreadView({
   loadImagesKey: number;
   onKind?: () => void;
   onSearch?: (q: string) => void;
+  /** Bumped by the N key: start renaming. */
+  renameKey?: number;
+  /** Open a draft (e.g. a bounced message to fix and resend). */
+  onCompose?: (draftId: Id<"drafts">) => void;
+  /** After a split or a separated merge, go to the thread that was created. */
+  onOpenThread?: (id: ThreadId) => void;
 }) {
   const t = useThread(threadId);
+  const split = useSplit();
   const { setUnread, spam, labels: setLabels } = useMail();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const scroller = useRef<HTMLDivElement>(null);
@@ -374,6 +399,7 @@ export function ThreadView({
             )}
             {t.starred && <span className="tg">★ Pinned</span>}
             {t.noReply && <span className="tg h">No reply yet</span>}
+            {t.bounced && <span className="tg h">Didn't arrive</span>}
             {t.snoozedUntil && t.folder === "snoozed" && <span className="tg h">Back {longTime(t.snoozedUntil)}</span>}
             {t.folder !== "inbox" && t.folder !== "snoozed" && <span className="tg h">{FOLDER_TAG[t.folder] ?? t.folder}</span>}
             {t.labels.map((l) => (
@@ -409,9 +435,8 @@ export function ThreadView({
               </Button>
             </div>
           )}
-          <h1 className="sub" data-selectable>
-            {t.subject}
-          </h1>
+          <SubjectTitle threadId={t.id} subject={t.subject} realSubject={t.realSubject} editKey={renameKey} />
+          <MergedBanner threadId={t.id} onSeparated={onOpenThread} />
           {t.messages.map((m) => {
             const open = m.id === last.id || m.unread || expanded.has(m.id);
             if (!open)
@@ -424,7 +449,18 @@ export function ThreadView({
                   <span className="mono d3">{longTime(m.date)}</span>
                 </button>
               );
-            return <MessageCard key={m.id} m={m} onReply={onReply} loadKey={m.id === last.id ? loadImagesKey : 0} kind={t.folder === "spam" ? "spam" : t.kind} replyHere={m.id !== last.id} />;
+            return (
+              <MessageCard
+                key={m.id}
+                m={m}
+                onReply={onReply}
+                loadKey={m.id === last.id ? loadImagesKey : 0}
+                kind={t.folder === "spam" ? "spam" : t.kind}
+                replyHere={m.id !== last.id}
+                onSplit={m.id !== t.messages[0].id ? () => void split(m.id, t.id).then((id) => id && onOpenThread?.(id)) : undefined}
+                onRetry={onCompose}
+              />
+            );
           })}
           {last && (
             <div className="reply-bar">
