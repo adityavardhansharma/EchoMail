@@ -45,6 +45,10 @@ const bridge: EchoBridge = {
     finishExport: (handle, cancel) => ipcRenderer.invoke(IPC.finishExport, handle, cancel) as Promise<{ ok: boolean; path?: string }>,
     showInFolder: (path) => ipcRenderer.send(IPC.showInFolder, path),
   },
+  print: {
+    pdf: (html, name) => ipcRenderer.invoke(IPC.printPdf, html, name) as Promise<{ ok: boolean; path?: string; error?: string }>,
+    paper: (html) => ipcRenderer.invoke(IPC.printPaper, html) as Promise<{ ok: boolean; error?: string }>,
+  },
   onQuickAlias: (cb) => {
     const fn = () => cb();
     ipcRenderer.on(IPC.quickAlias, fn);

@@ -8,6 +8,7 @@ import { initDragCleanup, isStorageUrl, prepareDrag, saveAs, startDrag } from ".
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
+import { printPaper, saveAsPdf } from "./print";
 
 // Hyprland / Sway / minimal Linux desktops aren't recognized by Chromium's OSCrypt,
 // so tell Electron to use the Freedesktop Secret Service (gnome-keyring / libsecret).
@@ -184,6 +185,8 @@ function registerIpc() {
   on(IPC.showInFolder, (_e, path: unknown) => {
     if (str(path, 4096)) showInFolder(path as string);
   });
+  handle(IPC.printPdf, (e, html: unknown, name: unknown) => (typeof html === "string" && str(name, 300) ? saveAsPdf(winOf(e), html, name as string) : { ok: false, error: "Bad request." }));
+  handle(IPC.printPaper, (_e, html: unknown) => (typeof html === "string" ? printPaper(html) : { ok: false, error: "Bad request." }));
 }
 
 if (MCP_MODE) {

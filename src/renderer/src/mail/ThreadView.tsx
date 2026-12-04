@@ -319,6 +319,7 @@ export function ThreadView({
   loadImagesKey,
   onKind,
   onSearch,
+  onPrint,
 }: {
   threadId: ThreadId;
   position: string;
@@ -327,6 +328,7 @@ export function ThreadView({
   loadImagesKey: number;
   onKind?: () => void;
   onSearch?: (q: string) => void;
+  onPrint?: () => void;
 }) {
   const t = useThread(threadId);
   const { setUnread, spam, labels: setLabels } = useMail();
@@ -437,6 +439,14 @@ export function ThreadView({
               <Button keys={["F"]} onClick={() => onReply("forward", last.id)}>
                 Forward
               </Button>
+              {onPrint && (
+                <>
+                  <span className="flex-1" />
+                  <Button variant="ghost" keys={["Ctrl", "P"]} onClick={onPrint} title="Print or save as PDF">
+                    Print
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>

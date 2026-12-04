@@ -21,6 +21,8 @@ import { Screener } from "../mail/Screener";
 import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
 import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
 import { Onboarding } from "../mail/Onboarding";
+import { FilesScreen } from "../mail/Files";
+import { PrintSheet } from "../mail/PrintSheet";
 import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
 import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 import { ListsScreen } from "../mail/Lists";
@@ -35,6 +37,7 @@ type Route =
   | { view: "search" }
   | { view: "drafts" }
   | { view: "domains" }
+  | { view: "files" }
   | { view: "aliases" }
   | { view: "settings" }
   | { view: "shared"; addressId: Id<"addresses"> }
@@ -42,9 +45,9 @@ type Route =
   | { view: "broadcasts" }
   | { view: "contacts" }
   | { view: "cleanup" }
-  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" | "cleanup" };
+  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" | "cleanup" | "files" };
 
-type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
+type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | "print" | null;
 
 const BOXES: { box: Box; label: string; keys: string[] }[] = [
   { box: "inbox", label: "Inbox", keys: ["G", "I"] },
@@ -351,6 +354,9 @@ function Window() {
   };
   const sectionOfCursor = () => sections.find((s) => s.rows.some((r) => r.id === openId));
   const last = lastMessageId(openThread);
+  // The thread in view, wherever it's shown: the list's open thread, or a thread opened from another screen.
+  const printableId = route.view === "thread" ? route.id : openId;
+  const printable = !!printableId && !composeId;
   const senderAddress = openThread?.messages.filter((m) => m.direction === "in").at(-1)?.from.address ?? null;
 
   const step = (d: number) => {
@@ -404,10 +410,13 @@ function Window() {
     { group: "Thread", label: "Load images", keys: ["I"], run: () => setLoadImagesKey((k) => k + 1), hidden: !openRow },
     { group: "Thread", label: "New inbox from sender", keys: ["B"], run: () => setOverlay("sender"), hidden: !senderAddress },
     { group: "Thread", label: "Create rule from this message", run: ruleFromMessage, hidden: !senderAddress },
+    { group: "Thread", label: "Print", keys: ["Ctrl", "P"], run: () => setOverlay("print"), hidden: !printable },
+    { group: "Thread", label: "Save as PDF", run: () => setOverlay("print"), hidden: !printable },
     { group: "Thread", label: "All mail with this person", run: () => senderAddress && searchFor(`with:${senderAddress} in:all`), hidden: !senderAddress },
     ...[...BOXES, ...MORE].map((b) => ({ group: "Go to", label: b.label, keys: b.keys, run: () => go({ view: "mail", box: b.box }) })),
     { group: "Go to", label: "Drafts", keys: ["G", "D"], run: () => go({ view: "drafts" }) },
     { group: "Go to", label: "Domains", run: () => go({ view: "domains" }) },
+    { group: "Go to", label: "Files", keys: ["G", "F"], run: () => go({ view: "files" }) },
     { group: "Go to", label: "Aliases", run: () => go({ view: "aliases" }) },
     { group: "Go to", label: "Broadcasts", keys: ["G", "B"], run: () => go({ view: "broadcasts" }) },
     { group: "Go to", label: "Lists", run: () => go({ view: "lists" }) },
@@ -466,6 +475,8 @@ function Window() {
       "g #": () => go({ view: "mail", box: "trash" }),
       "g d": () => go({ view: "drafts" }),
       "g b": () => go({ view: "broadcasts" }),
+      "g f": () => go({ view: "files" }),
+      "mod+p": () => printable && setOverlay("print"),
       "g p": () => go({ view: "contacts" }),
       "g c": () => go({ view: "cleanup" }),
       z: () => echo?.undo?.(),
@@ -508,7 +519,7 @@ function Window() {
             Escape: () =>
               focus ? setFocus(false) : openBundles.size ? setOpenBundles(new Set()) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined,
           }
-        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && route.view !== "cleanup" && go({ view: "mail", box: "inbox" }) }),
+        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && route.view !== "cleanup" && route.view !== "files" && go({ view: "mail", box: "inbox" }) }),
     },
     // Onboarding takes the keyboard while it's showing.
     { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
@@ -578,6 +589,7 @@ function Window() {
       loadImagesKey={loadImagesKey}
       onKind={() => setOverlay("kind")}
       onSearch={searchFor}
+      onPrint={() => setOverlay("print")}
     />
   ) : null;
 
@@ -681,9 +693,11 @@ function Window() {
           }
           loadImagesKey={loadImagesKey}
           onSearch={searchFor}
+          onPrint={() => setOverlay("print")}
         />
       </div>
     );
+  else if (route.view === "files") body = <FilesScreen actions={{ onOpenThread: (id) => go({ view: "thread", id, back: "files" }) }} />;
   else if (route.view === "domains") body = <Domains />;
   else if (route.view === "aliases") body = <AliasesScreen onNew={() => setOverlay("alias")} onSearch={searchFor} />;
   else if (route.view === "settings")
@@ -951,6 +965,8 @@ function Window() {
                 ? [[["N"], "new"], [["Ctrl", "↵"], "send"], [["Ctrl", "⇧", "↵"], "schedule"], [["J", "K"], "move"]]
           : route.view === "aliases"
             ? [[["X"], "turn off"], [["Y"], "copy"], [["D"], "change destination"], [["Ctrl", "Shift", "A"], "new, from anywhere"]]
+            : route.view === "files"
+              ? [[["/"], "find"], [["↵"], "open"], [["S"], "save"], [["T"], "show the email"]]
             : route.view === "domains"
               ? [[["N"], "add"], [["V"], "check now"], [["1"], "copy a record"]]
             : route.view === "settings"
@@ -1046,6 +1062,9 @@ function Window() {
               </button>
             )}
             <div className="side-gap" />
+            <button className={route.view === "files" ? "si on" : "si"} onClick={() => go({ view: "files" })}>
+              Files
+            </button>
             <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => go({ view: "contacts" })}>
               Contacts
             </button>
@@ -1165,6 +1184,7 @@ function Window() {
         <NewSenderInbox address={senderAddress} onClose={() => setOverlay(null)} onCreated={(id) => (setOverlay(null), go({ view: "sender", id }))} />
       )}
       {overlay === "alias" && <NewAliasSheet onClose={() => setOverlay(null)} />}
+      {overlay === "print" && printableId && <PrintSheet threadId={printableId} onClose={() => setOverlay(null)} />}
       {overlay === "split" && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setOverlay(null)}>
           <form
