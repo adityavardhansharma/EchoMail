@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { viewMode } from "./schema";
 import { maybeUser, requireUser } from "./lib/auth";
 
-export const DEFAULTS = { viewMode: "classic" as const, undoSeconds: 10, screener: false, followUpDays: 0, coach: true, onboarded: false, usageWarnAt: 80, notifyLowQuota: true };
+export const DEFAULTS = { viewMode: "classic" as const, undoSeconds: 10, screener: false, followUpDays: 0, coach: true, onboarded: false, usageWarnAt: 80, notifyLowQuota: true, bundles: true };
 export type Settings = Omit<Doc<"settings">, "_id" | "_creationTime" | "userId">;
 
 export async function settingsFor(ctx: QueryCtx, userId: Id<"users">): Promise<Settings & { _id?: Id<"settings"> }> {
@@ -35,6 +35,7 @@ export const update = mutation({
     postalAddress: v.optional(v.string()),
     usageWarnAt: v.optional(v.number()),
     notifyLowQuota: v.optional(v.boolean()),
+    bundles: v.optional(v.boolean()),
   },
   handler: async (ctx, { sessionToken, ...patch }) => {
     const userId = await requireUser(ctx, sessionToken);

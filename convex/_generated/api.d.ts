@@ -16,6 +16,7 @@ import type * as aliasActions from "../aliasActions.js";
 import type * as aliases from "../aliases.js";
 import type * as broadcastActions from "../broadcastActions.js";
 import type * as broadcasts from "../broadcasts.js";
+import type * as cleanup from "../cleanup.js";
 import type * as crons from "../crons.js";
 import type * as domainActions from "../domainActions.js";
 import type * as domains from "../domains.js";
@@ -84,6 +85,7 @@ declare const fullApi: ApiFromModules<{
   aliases: typeof aliases;
   broadcastActions: typeof broadcastActions;
   broadcasts: typeof broadcasts;
+  cleanup: typeof cleanup;
   crons: typeof crons;
   domainActions: typeof domainActions;
   domains: typeof domains;

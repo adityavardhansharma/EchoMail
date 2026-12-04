@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { shortTime, who } from "../lib/format";
 import type { ThreadRow } from "../lib/mail";
+import { BundleRowView, type ListRow } from "./Bundles";
 
 export const ROW_H = 56; // 54px row + 2px margins
 const OVERSCAN = 8;
@@ -33,14 +34,14 @@ export function RowView({
   onClick,
   style,
 }: {
-  r: ThreadRow & { matchSnippet?: string };
+  r: ListRow;
   cursor: boolean;
   open: boolean;
   highlight?: string[];
   onClick: (e: React.MouseEvent) => void;
   style?: React.CSSProperties;
 }) {
-  const cls = ["r", r.unread && "u", cursor && "cur", open && "sel"].filter(Boolean).join(" ");
+  const cls = ["r", r.unread && "u", cursor && "cur", open && "sel", r.inBundle && "in-bundle"].filter(Boolean).join(" ");
   return (
     <button id={`t-${r.id}`} role="option" aria-selected={open} className={cls} style={style} onClick={onClick}>
       <Glyph kind={r.kind} />
@@ -81,7 +82,7 @@ export function ThreadList({
   highlight = [],
   footer,
 }: {
-  rows: (ThreadRow & { matchSnippet?: string })[];
+  rows: ListRow[];
   cursor: number;
   openId: string | null;
   onPick: (index: number, e: React.MouseEvent) => void;
@@ -122,6 +123,17 @@ export function ThreadList({
       <div style={{ height: rows.length * ROW_H + 12, position: "relative" }}>
         {rows.slice(first, last).map((r, i) => {
           const idx = first + i;
+          if (r.bundle)
+            return (
+              <BundleRowView
+                key={r.id}
+                r={r}
+                cursor={idx === cursor}
+                open={idx === cursor && openId === null}
+                style={{ position: "absolute", top: idx * ROW_H + 6, left: 0 }}
+                onClick={(e) => onPick(idx, e)}
+              />
+            );
           return (
             <RowView
               key={r.id}
