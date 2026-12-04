@@ -8,6 +8,7 @@ import { parseAddressList } from "../../../../convex/lib/mail";
 import { WhenPicker } from "./Pickers";
 import { errorText, useMail } from "../lib/mail";
 import { useKeys } from "../lib/keys";
+import { useOffline } from "../lib/offline";
 import { Button } from "../ui/kit";
 
 type Fields = { to: string; cc: string; bcc: string; subject: string; body: string; fromAddressId: Id<"addresses"> | null; fromAliasId: Id<"aliases"> | null; followUpDays: number };
@@ -180,6 +181,7 @@ export function Compose({
   onQueued: (q: { draftId: Id<"drafts">; sendAt: number; kind: "undo" | "later" }) => void;
 }) {
   const { token, say } = useMail();
+  const offline = useOffline();
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
   const save = useMutation(api.drafts.save);
   const discard = useMutation(api.drafts.discard);
@@ -317,6 +319,13 @@ export function Compose({
   const doSend = useCallback(
     async (at?: number) => {
       if (sending || uploads.length) return;
+      // Offline: don't hang on "Sending…". The edits are queued, and the outbox sends it once the connection is back.
+      if (!offline.online && at === undefined) {
+        void flush();
+        offline.queue({ draftId, to: f?.to ?? "", subject: f?.subject ?? "", at: Date.now() });
+        say("You're offline. It's in the outbox and sends as soon as you're back");
+        return onClose();
+      }
       setSending(true);
       setError(null);
       await flush();
@@ -337,7 +346,7 @@ export function Compose({
         setError(errorText(e));
       }
     },
-    [draftId, flush, onQueued, onSent, queue, say, send, sending, settings?.undoSeconds, token, uploads.length],
+    [draftId, flush, onQueued, onSent, onClose, queue, say, send, sending, settings?.undoSeconds, token, uploads.length, offline, f?.to, f?.subject],
   );
 
   const close = useCallback(async () => {

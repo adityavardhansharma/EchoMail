@@ -12,7 +12,7 @@ export function installDevBridge() {
     session: {
       get: async () => sessionStorage.getItem(KEY),
       set: async (t) => (sessionStorage.setItem(KEY, t), false),
-      clear: async () => sessionStorage.removeItem(KEY),
+      clear: async () => (sessionStorage.removeItem(KEY), localStorage.removeItem("echomail-offline")),
       deviceId: async () => null,
     },
     mcpCommand: async () => ({ command: "node", args: ["<path to EchoMail>/out/main/mcp.js"] }),
@@ -28,6 +28,25 @@ export function installDevBridge() {
       saveAs: async (url) => (window.open(url, "_blank", "noopener"), { ok: true }),
       prepareDrag: async () => null,
       startDrag: () => {},
+    },
+    // Browser preview only: the snapshot lives in localStorage (the desktop app encrypts it with the OS keychain).
+    offline: {
+      read: async () => {
+        try {
+          return localStorage.getItem("echomail-offline");
+        } catch {
+          return null;
+        }
+      },
+      write: async (json) => {
+        try {
+          localStorage.setItem("echomail-offline", json);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      clear: async () => localStorage.removeItem("echomail-offline"),
     },
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",

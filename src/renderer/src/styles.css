@@ -93,6 +93,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .echo { display: flex; align-items: center; gap: 16px; padding: 0 16px; font: 450 11.5px/1 var(--font-sans); color: var(--ink-faint); white-space: nowrap; overflow: hidden; }
 .echo-mode { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 7px; background: var(--lift); color: var(--ink); font-weight: 600; }
 .echo-mode::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+.echo-mode.offline { background: none; border: 1px dashed var(--ink-faint); }
+.echo-mode.offline::before { background: none; border: 1.5px solid var(--ink); width: 4px; height: 4px; }
+.r.outbox { cursor: default; }
 .echo-say { color: var(--ink); animation: fade .18s ease-out both; }
 .echo-hint { display: inline-flex; align-items: center; gap: 6px; }
 .echo-limit { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border: 1px dashed var(--ink-faint); border-radius: 7px; background: none; color: var(--ink); font: inherit; }

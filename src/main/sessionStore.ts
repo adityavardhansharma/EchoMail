@@ -15,10 +15,10 @@ export function deploymentTag(url: string): string {
   }
 }
 
-const deployment = () => deploymentTag(typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "");
+export const currentDeployment = () => deploymentTag(typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "");
 // Tokens are per deployment: a dev or test build sharing this userData folder must never see (and, when its
 // server rejects it, delete) the token the release app signed in with.
-const file = () => join(app.getPath("userData"), `session-${deployment()}.bin`);
+const file = () => join(app.getPath("userData"), `session-${currentDeployment()}.bin`);
 /** Where builds up to 0.3.0 kept the token, whatever their deployment. */
 const legacyFile = () => join(app.getPath("userData"), "session.bin");
 const deviceFile = () => join(app.getPath("userData"), "device.bin");

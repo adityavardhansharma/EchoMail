@@ -77,6 +77,13 @@ export interface EchoBridge {
     finishExport(handle: string, cancel: boolean): Promise<{ ok: boolean; path?: string }>;
     showInFolder(path: string): void;
   };
+  /** Recent mail kept for reading offline: an encrypted snapshot in the main process. */
+  offline: {
+    read(): Promise<string | null>;
+    /** False when there's no OS keychain to encrypt with: then nothing is kept. */
+    write(json: string): Promise<boolean>;
+    clear(): Promise<void>;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -109,4 +116,7 @@ export const IPC = {
   writeExport: "export:write",
   finishExport: "export:finish",
   showInFolder: "export:show",
+  cacheRead: "offline:read",
+  cacheWrite: "offline:write",
+  cacheClear: "offline:clear",
 } as const;
