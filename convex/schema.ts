@@ -408,6 +408,7 @@ export default defineSchema({
     doneToday: v.optional(v.object({ day: v.string(), count: v.number(), firstAt: v.number(), lastAt: v.number() })),
     usageWarnAt: v.optional(v.number()), // percent of a Resend limit before the echo line says anything (70, 80 or 90)
     notifyLowQuota: v.optional(v.boolean()), // desktop notification when 5 emails are left today
+    bundles: v.optional(v.boolean()), // group mail from the same non-person sender into one inbox row; unset = on
   }).index("by_user", ["userId"]),
 
   /** Built from correspondence; ranks autocomplete and decides who skips the Screener. */

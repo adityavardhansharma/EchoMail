@@ -93,6 +93,9 @@ function Views() {
       <Row title="Screener" note="First-time senders wait for a yes before reaching your inbox. People you write to first skip it.">
         <Toggle on={s.screener} onChange={(v) => void set({ screener: v })} />
       </Row>
+      <Row title="Bundles" note="Two or more threads from the same newsletter or service share one inbox row. Clear them together with E; Enter opens the bundle. People are never bundled.">
+        <Toggle on={s.bundles !== false} onChange={(v) => void set({ bundles: v })} />
+      </Row>
       <Row title="Undo send" note={s.undoSeconds ? `Messages wait ${s.undoSeconds} seconds before leaving, so Z can take them back.` : "Off: messages leave right away."}>
         <div className="seg">
           {[0, 5, 10, 20, 30].map((n) => (

@@ -173,6 +173,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .contact-stats span { font-size: 11.5px; color: var(--ink-faint); }
 .contact-mail { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: 12.5px; }
 .contact-mail:hover { background: color-mix(in srgb, var(--lift) 55%, transparent); }
+
+/* Cleanup: senders ranked by volume, with a 13-week shape and a plain-language verdict. */
+.r.sender { height: 54px; }
+.r.sender .pick { position: absolute; left: 11px; top: 13px; width: 9px; height: 9px; border-radius: 2.5px; background: var(--ink); box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3px var(--ink-faint); }
+.r.sender.picked { background: color-mix(in srgb, var(--lift) 70%, transparent); }
+.weeks { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+.weeks i { width: 3px; border-radius: 1px; background: var(--ink-faint); }
+.weeks i.z { background: var(--line); }
+.weeks.tall { display: flex; height: 64px; gap: 4px; padding: 8px 10px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--well); }
+.weeks.tall i { flex: 1; width: auto; border-radius: 3px 3px 0 0; background: var(--ink-soft); }
+.weeks.tall i.z { background: var(--line); }
+.verdict { margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 13.5px; line-height: 20px; color: var(--ink-soft); }
+.verdict.act { border-style: dashed; border-color: var(--ink-faint); color: var(--ink); }
+
+/* Bundles: one row for many threads from one sender, drawn as a small stack. */
+.r.bundle .stackg { position: absolute; left: 9px; top: 11px; width: 13px; height: 13px; }
+.r.bundle .stackg .g { position: absolute; left: 0; top: 0; }
+.r.bundle .stackg .g + .g { left: 5px; top: 5px; opacity: .45; }
+.r.bundle .tg.x { height: 17px; padding: 0 6px; font-size: 10.5px; }
+.r.in-bundle { padding-left: 46px; }
+.r.in-bundle .g { left: 28px; }
+.r.in-bundle::before { content: ""; position: absolute; left: 14px; top: -2px; bottom: -2px; border-left: 1px dashed var(--edge); }
+.bundle-list { border-top: 1px solid var(--line); }
+.contact-mail.u span:first-child { font-weight: 600; color: var(--ink); }
 /* usage and limits */
 .usage-card { padding: 18px 20px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: inset 0 1px 0 var(--highlight); }
 .usage-big { font: 600 40px/1 var(--font-sans); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }

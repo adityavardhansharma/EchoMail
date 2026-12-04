@@ -26,6 +26,8 @@ import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
 import { ListsScreen } from "../mail/Lists";
 import { BroadcastsScreen } from "../mail/Broadcasts";
 import { ContactsScreen } from "../mail/Contacts";
+import { CleanupScreen, UnsubscribeButton } from "../mail/Cleanup";
+import { bundleRows, BundlePane, type ListRow } from "../mail/Bundles";
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -39,7 +41,8 @@ type Route =
   | { view: "lists" }
   | { view: "broadcasts" }
   | { view: "contacts" }
-  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" };
+  | { view: "cleanup" }
+  | { view: "thread"; id: Id<"threads">; back?: "broadcasts" | "contacts" | "cleanup" };
 
 type Overlay = "palette" | "keys" | "reconnect" | "snooze" | "kind" | "label" | "sender" | "split" | "alias" | null;
 
@@ -133,6 +136,7 @@ function Window() {
   const [loadImagesKey, setLoadImagesKey] = useState(0);
   const [specIndex, setSpecIndex] = useState(0);
   const [folded, setFolded] = useState<Set<string>>(readFolded);
+  const [openBundles, setOpenBundles] = useState<Set<string>>(new Set());
   const [moreFolded, setMoreFolded] = useState(() => {
     try {
       return localStorage.getItem("echomail.more") !== "open";
@@ -212,17 +216,20 @@ function Window() {
   }, [search]);
 
   const sections: Section[] = useMemo(() => (viewMode === "sections" ? groupSections(list.results) : []), [viewMode, list.results]);
-  const rows: (ThreadRow & { matchSnippet?: string })[] = useMemo(() => {
+  // Bundles fold newsletters and services in the inbox lists (not Sections, the Feed, search or sender inboxes).
+  const bundling = settings?.bundles !== false && route.view === "mail" && route.box === "inbox" && !spec.query && !spec.feed && viewMode !== "sections";
+  const rows: ListRow[] = useMemo(() => {
     if (route.view === "sender") return senderRows ?? [];
     if (route.view === "search" || spec.query) return search?.results ?? [];
     if (route.view !== "mail" || isScreener) return [];
     if (viewMode === "sections") return sections.flatMap((s) => (folded.has(s.key) ? [] : s.rows));
-    return list.results;
-  }, [route.view, senderRows, spec.query, search, isScreener, viewMode, sections, folded, list.results]);
+    return bundling ? bundleRows(list.results, openBundles) : list.results;
+  }, [route.view, senderRows, spec.query, search, isScreener, viewMode, sections, folded, list.results, bundling, openBundles]);
 
   const cur = Math.min(cursor, Math.max(0, rows.length - 1));
   const openRow = rows[cur] ?? null;
-  const openId = openRow?.id ?? null;
+  const openBundle = openRow?.bundle ?? null;
+  const openId = openBundle ? null : (openRow?.id ?? null);
   const openThread = useThread(openId);
   const box: Box = route.view === "mail" ? route.box : "inbox";
   const isFeed = !!spec.feed && route.view === "mail";
@@ -308,7 +315,8 @@ function Window() {
     [attempt, startDraft, token],
   );
 
-  const ids = openId ? [openId] : [];
+  const ids = openBundle ? openBundle.ids : openId ? [openId] : [];
+  const toggleBundle = (key: string) => setOpenBundles((b) => (b.has(key) ? new Set([...b].filter((x) => x !== key)) : new Set(b).add(key)));
   const fromFolder = (openRow?.folder ?? "inbox") as Folder;
   const bump = () => focus && setFocusDone((n) => n + 1);
   const done = (mouse?: string) => {
@@ -404,6 +412,12 @@ function Window() {
     { group: "Go to", label: "Broadcasts", keys: ["G", "B"], run: () => go({ view: "broadcasts" }) },
     { group: "Go to", label: "Lists", run: () => go({ view: "lists" }) },
     { group: "Go to", label: "Contacts", keys: ["G", "P"], run: () => go({ view: "contacts" }) },
+    { group: "Go to", label: "Cleanup", keys: ["G", "C"], run: () => go({ view: "cleanup" }) },
+    {
+      group: "View",
+      label: settings?.bundles === false ? "Turn bundles on" : "Turn bundles off",
+      run: () => void attempt(() => updateSettings({ sessionToken: token, bundles: settings?.bundles === false })).then(() => say(settings?.bundles === false ? "Bundles on" : "Bundles off")),
+    },
     ...(team?.inboxes ?? []).map((t) => ({ group: "Team", label: t.address, run: () => go({ view: "shared", addressId: t.addressId }) })),
     { group: "Account", label: "Import mail", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
     { group: "Account", label: "Export everything", run: () => (setSettingsAt({ section: "Data" }), go({ view: "settings" })) },
@@ -453,6 +467,7 @@ function Window() {
       "g d": () => go({ view: "drafts" }),
       "g b": () => go({ view: "broadcasts" }),
       "g p": () => go({ view: "contacts" }),
+      "g c": () => go({ view: "cleanup" }),
       z: () => echo?.undo?.(),
       ...(listView
         ? {
@@ -464,7 +479,7 @@ function Window() {
             " ": () => isFeed && step(1),
             Tab: () => specs.length > 1 && nextSpec(),
             o: () => isFeed && setFocus(true),
-            Enter: () => (focus ? void compose("reply", last) : isFeed ? setFocus(true) : undefined),
+            Enter: () => (openBundle ? toggleBundle(openBundle.key) : focus ? void compose("reply", last) : isFeed ? setFocus(true) : undefined),
             e: () => done(),
             l: () => later(),
             a: () => aside(),
@@ -473,7 +488,12 @@ function Window() {
             "!": toggleSpam,
             s: () => toggleStar(),
             p: () => toggleStar(),
-            u: () => (isFeed ? (document.querySelector("[data-unsubscribe]") as HTMLButtonElement | null)?.click() : markUnread()),
+            u: () =>
+              openBundle
+                ? (document.querySelector("[data-unsubscribe-target=bundle]") as HTMLButtonElement | null)?.click()
+                : isFeed
+                  ? (document.querySelector("[data-unsubscribe]") as HTMLButtonElement | null)?.click()
+                  : markUnread(),
             i: () => setLoadImagesKey((k) => k + 1),
             m: () => openRow && setOverlay("kind"),
             t: () => openRow && setOverlay("label"),
@@ -485,9 +505,10 @@ function Window() {
             "shift+e": () => (viewMode === "sections" ? sectionOfCursor() && clearSection(sectionOfCursor()!) : isFeed ? markAllRead() : undefined),
             "[": () => viewMode === "sections" && sectionOfCursor() && setFolded((f) => new Set(f).add(sectionOfCursor()!.key)),
             "]": () => viewMode === "sections" && setFolded(new Set()),
-            Escape: () => (focus ? setFocus(false) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined),
+            Escape: () =>
+              focus ? setFocus(false) : openBundles.size ? setOpenBundles(new Set()) : route.view === "search" || route.view === "sender" ? go({ view: "mail", box: "inbox" }) : undefined,
           }
-        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && go({ view: "mail", box: "inbox" }) }),
+        : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && route.view !== "cleanup" && go({ view: "mail", box: "inbox" }) }),
     },
     // Onboarding takes the keyboard while it's showing.
     { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
@@ -560,6 +581,24 @@ function Window() {
     />
   ) : null;
 
+  const bundlePane = openBundle ? (
+    <BundlePane
+      bundle={openBundle}
+      actions={
+        <>
+          {threadActions}
+          <BundleUnsubscribe sender={openBundle.sender} />
+        </>
+      }
+      onToggle={() => toggleBundle(openBundle.key)}
+      onCleanup={() => go({ view: "cleanup" })}
+      onOpen={(id) => {
+        setOpenBundles((b) => new Set(b).add(openBundle.key));
+        requestAnimationFrame(() => setCursor((c) => c + 1 + openBundle.ids.indexOf(id)));
+      }}
+    />
+  ) : null;
+
   const rightPane = composeId ? (
     <Compose
       key={composeId}
@@ -573,7 +612,7 @@ function Window() {
       }}
     />
   ) : (
-    (threadView ?? <NothingOpen count={rows.length} noun={route.view === "search" ? "result" : "thread"} />)
+    (bundlePane ?? threadView ?? <NothingOpen count={rows.length} noun={route.view === "search" ? "result" : "thread"} />)
   );
 
   // Only "no addresses" once the list has loaded; while it loads the inbox stays blank rather than asking for setup.
@@ -592,7 +631,7 @@ function Window() {
   };
 
   let body: React.ReactNode;
-  if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
+  if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "cleanup" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
   else if (route.view === "shared") body = <SharedInboxScreen key={route.addressId} addressId={route.addressId} onCompose={sharedCompose} />;
   else if (route.view === "contacts")
     body = (
@@ -601,6 +640,16 @@ function Window() {
           onWrite: (to) => void attempt(() => startDraft({ sessionToken: token, mode: "new", to })).then((id) => id && setComposeId(id)),
           onSearch: searchFor,
           onOpenThread: (id) => go({ view: "thread", id: id as Id<"threads">, back: "contacts" }),
+        }}
+      />
+    );
+  else if (route.view === "cleanup")
+    body = (
+      <CleanupScreen
+        actions={{
+          onSearch: searchFor,
+          onOpenThread: (id) => go({ view: "thread", id: id as Id<"threads">, back: "cleanup" }),
+          onSenderInbox: (id) => go({ view: "sender", id }),
         }}
       />
     );
@@ -892,6 +941,10 @@ function Window() {
             ? SHARED_HINTS
             : route.view === "contacts"
               ? [[["J", "K"], "move"], [["N"], "rename"], [["C"], "write"], [["/"], "find"]]
+            : route.view === "cleanup"
+              ? [[["X"], "select"], [["U"], "unsubscribe"], [["E"], "clear inbox"], [["!"], "block"], [["↵"], "all their mail"]]
+            : openBundle
+              ? [[["E"], "clear bundle"], [["U"], "unsubscribe"], [["↵"], openBundle.expanded ? "fold" : "open"], [["Z"], "undo"]]
             : route.view === "lists"
               ? [[["J", "K"], "move"], [["N"], "add contacts"], [["Ctrl", "K"], "commands"]]
               : route.view === "broadcasts"
@@ -995,6 +1048,9 @@ function Window() {
             <div className="side-gap" />
             <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => go({ view: "contacts" })}>
               Contacts
+            </button>
+            <button className={route.view === "cleanup" ? "si on" : "si"} onClick={() => go({ view: "cleanup" })}>
+              Cleanup
             </button>
             <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
               Broadcasts
@@ -1167,3 +1223,10 @@ function Window() {
   );
 }
 
+
+/** Unsubscribe for the bundle's sender, using the newest list header they sent. */
+function BundleUnsubscribe({ sender }: { sender: string }) {
+  const { token } = useMail();
+  const s = useQuery(api.cleanup.sender, { sessionToken: token, address: sender });
+  return <UnsubscribeButton target={s?.unsubscribe ?? null} data="bundle" />;
+}
