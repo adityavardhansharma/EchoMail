@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePaneEntrance } from "../lib/motion";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -356,7 +357,10 @@ export function ThreadView({
   onCompose,
   onOpenThread,
   preview,
+  direction = 0,
 }: {
+  /** Where the thread came from: 1 the next one down (j), -1 the one above (k), 0 elsewhere. */
+  direction?: -1 | 0 | 1;
   threadId: ThreadId;
   position: string;
   onReply: (mode: ReplyMode, messageId: Id<"messages">) => void;
@@ -387,11 +391,9 @@ export function ThreadView({
     return () => clearTimeout(timer);
   }, [t?.id, t?.unread, setUnread]);
 
-  // Before paint: the new thread is never drawn at the old one's scroll position first.
-  useLayoutEffect(() => {
-    setExpanded(new Set());
-    scroller.current?.scrollTo({ top: 0 });
-  }, [threadId]);
+  // Before paint: the new thread is never drawn at the old one's scroll position, then it settles in (lib/motion).
+  useLayoutEffect(() => setExpanded(new Set()), [threadId]);
+  usePaneEntrance(scroller, threadId, direction);
 
   // Which messages start open, decided once per opened thread: the latest and the first unread one. Every unread
   // message used to open (an iframe and a body fetch each) and then close again a moment later, when opening the
@@ -410,7 +412,7 @@ export function ThreadView({
           <span className="k">K</span>
         </div>
         {preview && (
-          <div className="scroll">
+          <div className="scroll" ref={scroller}>
             <div className="rd">
               <h1 className="sub" data-selectable>
                 {preview.subject}
