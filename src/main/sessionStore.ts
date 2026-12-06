@@ -23,21 +23,34 @@ const file = () => join(app.getPath("userData"), `session-${currentDeployment()}
 const legacyFile = () => join(app.getPath("userData"), "session.bin");
 const deviceFile = () => join(app.getPath("userData"), "device.bin");
 
+/** The token in memory once read: the keychain round trip (libsecret over D-Bus on Linux) happens once. */
+let cached: string | null | undefined;
+let cachedFor = "";
+
 export function getSession(): string | null {
+  if (cachedFor !== file()) cached = undefined; // another profile / deployment folder
+  if (cached !== undefined) return cached;
   try {
     if (!safeStorage.isEncryptionAvailable()) return null;
     const f = existsSync(file()) ? file() : existsSync(legacyFile()) ? legacyFile() : null;
-    return f ? safeStorage.decryptString(readFileSync(f)) : null;
+    cached = f ? safeStorage.decryptString(readFileSync(f)) : null;
+    cachedFor = file();
+    return cached;
   } catch {
     return null;
   }
 }
+
+/** For main-process calls that act as the signed-in user (the helper's blob cache). */
+export const sessionToken = (): string | null => getSession();
 
 /** Refuses to store the token in plain text when no keychain is available. */
 export function setSession(token: string): boolean {
   if (!safeStorage.isEncryptionAvailable()) return false;
   writeFileSync(file(), safeStorage.encryptString(token), { mode: 0o600 });
   rmSync(legacyFile(), { force: true });
+  cached = token;
+  cachedFor = file();
   return true;
 }
 
@@ -46,6 +59,7 @@ export function setSession(token: string): boolean {
  * only ever replaced by a successful sign-in (setSession).
  */
 export function clearSession(): void {
+  cached = undefined; // read again: a legacy token may still be there
   rmSync(file(), { force: true });
 }
 

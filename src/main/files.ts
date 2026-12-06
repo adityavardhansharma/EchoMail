@@ -2,6 +2,9 @@
 // Only short-lived signed links from our own storage are fetched.
 import { app, dialog, nativeImage, session, type BrowserWindow, type WebContents } from "electron";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { helperJson } from "./helper";
+import { sessionToken } from "./sessionStore";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { readCapped } from "../../convex/lib/safeFetch";
@@ -74,8 +77,30 @@ function sweep(maxAgeMs = 10 * 60_000) {
 }
 
 export function initDragCleanup(): void {
-  rmSync(DRAG_ROOT(), { recursive: true, force: true });
+  // Off the startup path: last run's leftovers go in the background.
+  void rm(DRAG_ROOT(), { recursive: true, force: true }).catch(() => undefined);
   app.on("will-quit", () => rmSync(DRAG_ROOT(), { recursive: true, force: true }));
+}
+
+/** Save As through the native helper: streamed from the local cache, downloaded once. null = helper unavailable. */
+export async function saveAttachment(win: BrowserWindow | null, id: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string } | null> {
+  const name = safeFilename(filename);
+  const opts = { defaultPath: join(app.getPath("downloads"), name) };
+  const pick = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  if (pick.canceled || !pick.filePath) return { ok: false };
+  const r = await helperJson<{ ok?: boolean; error?: string }>("POST", "/v1/save", { session: sessionToken(), json: { id, dest: pick.filePath } });
+  if (!r) return null;
+  return r.status === 200 && r.value?.ok ? { ok: true, path: pick.filePath } : { ok: false, error: r.value?.error ?? "Download failed." };
+}
+
+/** A drag-out file written by the helper. Returns a token for startDrag, or null. */
+export async function prepareDragAttachment(id: string, filename: string): Promise<string | null> {
+  sweep();
+  const r = await helperJson<{ path?: string }>("POST", "/v1/drag", { session: sessionToken(), json: { id, filename: safeFilename(filename) } });
+  if (!r || r.status !== 200 || !r.value?.path) return null;
+  const token = randomBytes(12).toString("hex");
+  prepared.set(token, { path: r.value.path, at: Date.now() });
+  return token;
 }
 
 /** Downloads ahead of a drag (startDrag needs a real file at dragstart). Returns a single-use token. */
