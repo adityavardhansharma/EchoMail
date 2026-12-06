@@ -4,6 +4,8 @@ import type { OptimisticLocalStore } from "convex/browser";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
+import type { SyncRow } from "../../../../convex/lib/threadRow";
+import { threadStore } from "./syncStore";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useSession } from "./session";
 
@@ -148,6 +150,20 @@ export function MailProvider({ children }: { children: ReactNode }) {
     [say],
   );
 
+  /** Changes the rows in the thread store at once, and puts them back if the server says no. */
+  const local = useCallback(
+    async (ids: readonly string[], edit: (r: SyncRow) => SyncRow | null, run: () => Promise<unknown>) => {
+      threadStore.optimistic(ids, edit);
+      try {
+        await run();
+      } catch (e) {
+        threadStore.revert(ids);
+        say(errorText(e));
+      }
+    },
+    [say],
+  );
+
   const moveM = useMutation(api.mail.move).withOptimisticUpdate((store, a) => {
     const ids = new Set<string>(a.threadIds);
     bumpCounts(store, knownRows(store, ids), -1);
@@ -184,9 +200,9 @@ export function MailProvider({ children }: { children: ReactNode }) {
         </>,
         from ? () => void moveM({ sessionToken: token, threadIds: ids, folder: from }).then(() => say("Undone")) : undefined,
       );
-      await attempt(() => moveM({ sessionToken: token, threadIds: ids, folder }));
+      await local(ids, (r) => ({ ...r, folder }), () => moveM({ sessionToken: token, threadIds: ids, folder }));
     },
-    [attempt, moveM, say, token, coach],
+    [local, moveM, say, token, coach],
   );
 
   const star = useCallback<MailApi["star"]>(
@@ -197,16 +213,16 @@ export function MailProvider({ children }: { children: ReactNode }) {
           {mouse && coach && <span className="d3"> · next time press {mouse}</span>}
         </>,
       );
-      await attempt(() => starM({ sessionToken: token, threadIds: ids, starred }));
+      await local(ids, (r) => ({ ...r, starred }), () => starM({ sessionToken: token, threadIds: ids, starred }));
     },
-    [attempt, starM, say, token, coach],
+    [local, starM, say, token, coach],
   );
 
   const setUnread = useCallback<MailApi["setUnread"]>(
     async (ids, unread) => {
-      await attempt(() => unreadM({ sessionToken: token, threadIds: ids, unread }));
+      await local(ids, (r) => ({ ...r, unread }), () => unreadM({ sessionToken: token, threadIds: ids, unread }));
     },
-    [attempt, unreadM, token],
+    [local, unreadM, token],
   );
 
   const snoozeM = useMutation(api.mail.snooze).withOptimisticUpdate((store, a) => relocate(store, a.threadIds, { folder: "snoozed", snoozedUntil: a.until }));
@@ -227,31 +243,41 @@ export function MailProvider({ children }: { children: ReactNode }) {
     async (ids, until, from, label) => {
       // Said before the round trip (the optimistic update already moved it); a failure replaces it with the error.
       say(`Snoozed until ${label}`, () => void moveM({ sessionToken: token, threadIds: ids, folder: from }).then(() => say("Undone")));
-      await attempt(() => snoozeM({ sessionToken: token, threadIds: ids, until }));
+      await local(ids, (r) => ({ ...r, folder: "snoozed", snoozedUntil: until }), () => snoozeM({ sessionToken: token, threadIds: ids, until }));
     },
-    [attempt, moveM, say, snoozeM, token],
+    [local, moveM, say, snoozeM, token],
   );
   const setKind = useCallback<MailApi["setKind"]>(
     async (ids, kind, forSender) => {
       const word = { person: "People", newsletter: "Newsletters", record: "Records", update: "Updates" }[kind];
       say(forSender ? `Moved to ${word}, and so will future mail from this sender` : `Moved to ${word}`);
-      await attempt(() => kindM({ sessionToken: token, threadIds: ids, kind, forSender }));
+      await local(ids, (r) => ({ ...r, kind }), () => kindM({ sessionToken: token, threadIds: ids, kind, forSender }));
     },
-    [attempt, kindM, say, token],
+    [local, kindM, say, token],
   );
   const labels = useCallback<MailApi["labels"]>(
     async (ids, add, remove) => {
       if (add.length) say(`Labelled ${add.join(", ")}`);
-      await attempt(() => labelsM({ sessionToken: token, threadIds: ids, add, remove }));
+      const drop = new Set(remove.map((l) => l.toLowerCase()));
+      const adds = add.map((l) => l.trim().slice(0, 40)).filter(Boolean);
+      await local(
+        ids,
+        (r) => {
+          const next = r.labels.filter((l) => !drop.has(l.toLowerCase()));
+          for (const l of adds) if (!next.some((x) => x.toLowerCase() === l.toLowerCase())) next.push(l);
+          return { ...r, labels: next };
+        },
+        () => labelsM({ sessionToken: token, threadIds: ids, add, remove }),
+      );
     },
-    [attempt, labelsM, say, token],
+    [local, labelsM, say, token],
   );
   const spam = useCallback<MailApi["spam"]>(
     async (ids, isSpam) => {
       say(isSpam ? "Marked as spam. Future mail from this sender goes to Spam" : "Not spam. This sender is allowed from now on");
-      await attempt(() => spamM({ sessionToken: token, threadIds: ids, spam: isSpam }));
+      await local(ids, (r) => ({ ...r, folder: isSpam ? "spam" : "inbox" }), () => spamM({ sessionToken: token, threadIds: ids, spam: isSpam }));
     },
-    [attempt, say, spamM, token],
+    [local, say, spamM, token],
   );
 
   const value = useMemo(
