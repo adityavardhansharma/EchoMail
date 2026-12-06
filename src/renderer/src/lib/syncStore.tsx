@@ -224,6 +224,10 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     void fromServer().catch(() => undefined);
     return () => {
       done = true;
+      // Signed out (or another account): nothing of this session's mail stays in memory, and nothing pending can
+      // write it back to disk after sign-out wiped it.
+      threadStore.clear();
+      firstPages.clear();
     };
   }, [convex, token]);
 
@@ -252,6 +256,7 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     const t = setTimeout(() => {
       idle = requestIdleCallback(
         () => {
+          if (!threadStore.ready) return; // cleared meanwhile (signed out)
           written.current = threadStore.version;
           void window.echo.offline.kv.put(KV_NS, KV_KEY, JSON.stringify(threadStore.persisted())).catch(() => undefined);
         },
