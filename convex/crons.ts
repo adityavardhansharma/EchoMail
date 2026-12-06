@@ -7,4 +7,5 @@ crons.interval("refresh domains waiting on DNS", { minutes: 30 }, internal.domai
 crons.daily("empty trash older than 30 days", { hourUTC: 3, minuteUTC: 17 }, internal.maintenance.purgeTrash, {});
 crons.interval("bring back snoozed threads and follow-ups", { minutes: 1 }, internal.mail.wakeDue, {});
 crons.interval("clear finished agent sessions and dry-run tokens", { minutes: 30 }, internal.agentData.sweepSessions, {});
+crons.daily("prune old webhook events and dedupe marks", { hourUTC: 4, minuteUTC: 41 }, internal.housekeeping.prune, {});
 export default crons;
