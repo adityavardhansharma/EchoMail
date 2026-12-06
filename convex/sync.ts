@@ -28,12 +28,12 @@ export const changes = query({
       .query("syncLog")
       .withIndex("by_user_seq", (i) => i.eq("userId", userId).gt("seq", a.after))
       .take(CHANGES_MAX + 1);
-    if (!rows.length) return { head: a.after, changes: [], more: false, reset: false };
-    // The first row after `after` must be after+1, or something in between was pruned.
-    if (rows[0].seq !== a.after + 1) {
+    // The first row after `after` must be after+1, or something in between (or everything since) was pruned.
+    if (!rows.length || rows[0].seq !== a.after + 1) {
       const floor = (await ctx.db.query("syncHeads").withIndex("by_user", (i) => i.eq("userId", userId)).unique())?.floor ?? 1;
       if (a.after + 1 < floor) return { head: a.after, changes: [], more: false, reset: true };
     }
+    if (!rows.length) return { head: a.after, changes: [], more: false, reset: false };
     const page = rows.slice(0, CHANGES_MAX);
     // A batch often writes the same thread more than once (made, then patched): only its last state is sent.
     const last = new Map<string, number>();

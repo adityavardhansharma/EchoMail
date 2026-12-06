@@ -70,6 +70,10 @@ const steps: [string, Step][] = [
     },
   ],
   ["seen", async (ctx, u) => drop(ctx, await ctx.db.query("inboundSeen").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  ["queue", async (ctx, u) => drop(ctx, await ctx.db.query("inboundQueue").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  // After threads: deleting them appended their last changes to the log.
+  ["syncLog", async (ctx, u) => drop(ctx, await ctx.db.query("syncLog").withIndex("by_user_seq", (i) => i.eq("userId", u)).take(BATCH))],
+  ["syncHeads", async (ctx, u) => drop(ctx, await ctx.db.query("syncHeads").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["reverse", async (ctx, u) => drop(ctx, await ctx.db.query("reverseAliases").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["aliases", async (ctx, u) => drop(ctx, await ctx.db.query("aliases").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["destinations", async (ctx, u) => drop(ctx, await ctx.db.query("forwardDestinations").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
