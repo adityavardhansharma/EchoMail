@@ -2,6 +2,7 @@ import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { SyncProvider, threadStore, useThreadList } from "../lib/syncStore";
 import { useSearch } from "../lib/search";
+import { bootMark } from "../lib/boot";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -134,6 +135,7 @@ export function Shell() {
 
 /** The thread store for this signed-in session (lib/syncStore). */
 function Synced({ children }: { children: ReactNode }) {
+  bootMark("shellRender");
   const { token } = useMail();
   return <SyncProvider token={token}>{children}</SyncProvider>;
 }
@@ -266,6 +268,7 @@ function Window() {
   const list = useThreadList(mailArgs === "skip" ? "skip" : { box: mailArgs.box, addressId: mailArgs.addressId, kinds: mailArgs.kinds });
   // The store is itself kept on disk, so lists show offline (and at start) without a second copy per list.
   const listRows = list.results;
+  if (list.status !== "LoadingFirstPage") bootMark("firstList");
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";

@@ -1,4 +1,5 @@
 // A pop-out compose window (compose.html#compose=<draftId>): the editor only, never the mail window's code.
+import "./lib/boot";
 import { mount } from "./mount";
 import { useSession } from "./lib/session";
 import { ComposeWindow } from "./screens/ComposeWindow";

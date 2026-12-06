@@ -9,11 +9,19 @@ import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ConvexQueryCacheProvider } from "convex-helpers/react/cache";
 import { SessionProvider } from "./lib/session";
 import { OfflineProvider } from "./lib/offline";
+import { bootMark } from "./lib/boot";
 
 const url = (import.meta.env.RENDERER_VITE_CONVEX_URL ?? import.meta.env.VITE_CONVEX_URL) as string | undefined;
 
 // Created as this module runs, so the WebSocket opens before React renders anything.
 const convex = url ? new ConvexReactClient(url) : null;
+if (convex) {
+  const stop = convex.subscribeToConnectionState((s) => {
+    if (!s.isWebSocketConnected) return;
+    bootMark("wsConnected");
+    queueMicrotask(stop);
+  });
+}
 
 export function mount(app: ReactNode): void {
   const root = createRoot(document.getElementById("root")!);

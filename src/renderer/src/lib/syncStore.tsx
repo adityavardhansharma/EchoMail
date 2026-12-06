@@ -11,6 +11,7 @@ import { useConvex, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { SyncRow } from "../../../../convex/lib/threadRow";
 import type { Box } from "./mail";
+import { bootMark } from "./boot";
 
 /** Bumped when the stored shape changes; an older copy on disk is ignored. */
 const STORE_VERSION = 1;
@@ -64,7 +65,8 @@ class ThreadStore {
   }
 
   /** Replaces everything (first load or a reset). */
-  load(rows: SyncRow[], head: number, cursor: string | null, complete: boolean) {
+  load(rows: SyncRow[], head: number, cursor: string | null, complete: boolean, from: "disk" | "server" = "server") {
+    bootMark(from === "disk" ? "storeFromDisk" : "storeFromServer");
     this.rows = new Map(rows.map((r) => [r.id, r]));
     this.head = head;
     this.cursor = cursor;
@@ -226,7 +228,7 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
       const s = JSON.parse(raw) as Persisted;
       if (s.v !== STORE_VERSION || done) return;
       done = true;
-      threadStore.load(s.rows, s.head, s.cursor, s.complete);
+      threadStore.load(s.rows, s.head, s.cursor, s.complete, "disk");
     };
     void fromDisk().catch(() => undefined);
     void fromServer().catch(() => undefined);

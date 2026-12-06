@@ -1,4 +1,5 @@
 // The mail window.
+import "./lib/boot";
 import { mount } from "./mount";
 import { App } from "./App";
 
