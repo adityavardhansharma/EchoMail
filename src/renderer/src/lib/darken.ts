@@ -63,7 +63,20 @@ export function lightness(c: string): number | null {
 export type DarkBase = { bgL: number; inkL: number };
 
 /** One color, remapped for its role. Colors already fine on dark come back unchanged. */
+/** Mail repeats the same few colors hundreds of times: each is worked out once per role and base. */
+const colorMemo = new Map<string, string>();
+
 export function darkenColor(c: string, role: Role, base: DarkBase): string {
+  const key = `${role}|${base.bgL}|${base.inkL}|${c}`;
+  let v = colorMemo.get(key);
+  if (v === undefined) {
+    if (colorMemo.size > 4096) colorMemo.clear();
+    colorMemo.set(key, (v = darkenColorUncached(c, role, base)));
+  }
+  return v;
+}
+
+function darkenColorUncached(c: string, role: Role, base: DarkBase): string {
   const p = parse(c);
   if (!p || p.a === 0) return c;
   const [h, s, l] = toHsl(p);
