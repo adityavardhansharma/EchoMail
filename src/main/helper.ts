@@ -4,7 +4,8 @@
 import { app, safeStorage } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { request, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -29,18 +30,22 @@ let starting: Promise<Conn | null> | null = null;
 let failures = 0;
 let stopping = false;
 
-/** One random key per deployment for everything the helper writes to disk, itself kept in the OS keychain. */
-function cacheKey(): string | null {
-  if (!safeStorage.isEncryptionAvailable()) return null;
+/**
+ * One random key per deployment for everything the helper writes to disk, itself kept in the OS keychain. Uses the
+ * async keychain calls: on Linux they're D-Bus round trips, and the main process has a page to serve meanwhile.
+ */
+async function cacheKey(): Promise<string | null> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable().catch(() => false))) return null;
   const file = join(app.getPath("userData"), `cache-key-${currentDeployment()}.bin`);
   try {
-    if (existsSync(file)) return safeStorage.decryptString(readFileSync(file));
+    const sealed = await readFile(file).catch(() => null);
+    if (sealed) return (await safeStorage.decryptStringAsync(sealed)).result;
   } catch {
     /* unreadable (keychain changed): start a new cache below */
   }
   const key = randomBytes(32).toString("base64");
-  writeFileSync(file, safeStorage.encryptString(key), { mode: 0o600 });
-  rmSync(cacheDir(), { recursive: true, force: true }); // anything there was sealed with a key we no longer have
+  await writeFile(file, await safeStorage.encryptStringAsync(key), { mode: 0o600 });
+  await rm(cacheDir(), { recursive: true, force: true }); // anything there was sealed with a key we no longer have
   return key;
 }
 
@@ -53,9 +58,9 @@ function storageHosts(): string[] {
     .filter(Boolean);
 }
 
-function start(): Promise<Conn | null> {
+async function start(): Promise<Conn | null> {
   const bin = helperPath();
-  const key = bin ? cacheKey() : null;
+  const key = bin ? await cacheKey() : null;
   const convexUrl = typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "";
   if (!bin || !key || !convexUrl || failures >= 5) return Promise.resolve(null);
   const token = randomBytes(32).toString("hex");
