@@ -32,6 +32,7 @@ import type * as functions from "../functions.js";
 import type * as housekeeping from "../housekeeping.js";
 import type * as http from "../http.js";
 import type * as imports from "../imports.js";
+import type * as inbound from "../inbound.js";
 import type * as ingest from "../ingest.js";
 import type * as lib_actionUser from "../lib/actionUser.js";
 import type * as lib_agentText from "../lib/agentText.js";
@@ -114,6 +115,7 @@ declare const fullApi: ApiFromModules<{
   housekeeping: typeof housekeeping;
   http: typeof http;
   imports: typeof imports;
+  inbound: typeof inbound;
   ingest: typeof ingest;
   "lib/actionUser": typeof lib_actionUser;
   "lib/agentText": typeof lib_agentText;
