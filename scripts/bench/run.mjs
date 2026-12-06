@@ -156,12 +156,16 @@ async function mcp() {
 }
 
 // ---------------- app ----------------
-function appOnce(dir, token, withHelper) {
+/**
+ * One launch. `userData` reused across launches is a warm start (the profile, the helper's caches and the thread
+ * store on disk are there, as for anyone opening the app the second time); a fresh one is a cold start.
+ */
+function appOnce(dir, token, userData) {
   return new Promise((resolve) => {
-    const userData = mkdtempSync(join(tmpdir(), "echomail-bench-ud-"));
     const electron = join(root, "node_modules/electron/dist/electron");
     const env = { ...process.env, ECHOMAIL_BENCH: "1", ECHOMAIL_BENCH_TOKEN: token };
-    const p = spawn(electron, [join(dir, "out/main/index.js"), `--user-data-dir=${userData}`], { cwd: dir, env, stdio: ["ignore", "pipe", "inherit"] });
+    // Launched by directory (as `electron .` in dev), so the app path is the project and the helper is found.
+    const p = spawn(electron, [dir, `--user-data-dir=${userData}`], { cwd: dir, env, stdio: ["ignore", "pipe", "inherit"] });
     let buf = "";
     let finished = false;
     const done = (v) => {
@@ -173,9 +177,7 @@ function appOnce(dir, token, withHelper) {
       } catch {
         /* exited */
       }
-      // Electron may still be writing its profile for a moment.
-      setTimeout(() => rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }), 2000);
-      setTimeout(() => resolve(v), 2500);
+      setTimeout(() => resolve(v), 2500); // Electron may still be writing its profile for a moment
     };
     const timer = setTimeout(() => done(null), 90_000);
     p.stdout.on("data", (d) => {
@@ -184,22 +186,26 @@ function appOnce(dir, token, withHelper) {
       if (m) done(JSON.parse(m[1]));
     });
     p.on("exit", () => done(/ECHOMAIL_BENCH (\{.*\})/.exec(buf) ? JSON.parse(/ECHOMAIL_BENCH (\{.*\})/.exec(buf)[1]) : null));
-    void withHelper;
   });
 }
+const pct = (xs, p) => (xs.length ? Math.round([...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))] * 10) / 10 : NaN);
+const BOOT = ["whenReady", "windowCreated", "sessionInitialAnswered", "jsStart", "shellRender", "wsConnected", "storeFromDisk", "storeFromServer", "firstList", "helperReady"];
 function summarize(runs) {
   const ok = runs.filter(Boolean);
   const pick = (f) => Math.round(median(ok.map(f)) * 10) / 10;
   const jk = ok.flatMap((r) => r.jkMs);
+  const rows = ok.map((r) => r.inboxRowsMs).filter((x) => x != null);
   return {
     runs: ok.length,
     firstPaintMs: pick((r) => r.firstPaintMs),
     inboxRowsMs: pick((r) => r.inboxRowsMs ?? NaN),
-    jkMedianMs: Math.round(median(jk) * 10) / 10,
-    jkP90Ms: Math.round([...jk].sort((a, b) => a - b)[Math.floor(jk.length * 0.9)] * 10) / 10,
-    totalWorkingSetMB: pick((r) => r.totalWorkingSetMB),
+    inboxRowsP90Ms: pct(rows, 0.9),
+    jkMedianMs: pct(jk, 0.5),
+    jkP90Ms: pct(jk, 0.9),
+    jkP99Ms: pct(jk, 0.99),
     totalPssMB: pick((r) => r.totalPssMB ?? NaN),
-    ...Object.fromEntries(["whenReady", "windowCreated", "sessionInitialAnswered", "jsStart", "shellRender", "wsConnected", "firstList", "helperReady"].map((k) => [`boot.${k}`, pick((r) => r.boot?.[k] ?? NaN)])),
+    totalWorkingSetMB: pick((r) => r.totalWorkingSetMB),
+    ...Object.fromEntries(BOOT.map((k) => [`boot.${k}`, pick((r) => r.boot?.[k] ?? NaN)])),
     idleCpuPercent: pick((r) => r.idleCpuPercent),
     rendererHeapMB: pick((r) => r.rendererHeapMB),
   };
@@ -210,17 +216,34 @@ async function app() {
   build(root);
   const b = baselineTree();
   build(b);
-  if (process.env.BENCH_BASE) sh("node", [join(b, "scripts/build-helper.mjs")]);
-  const before = [];
-  const after = [];
+  if (existsSync(join(b, "scripts/build-helper.mjs"))) sh("node", [join(b, "scripts/build-helper.mjs")]);
   const n = Number(process.env.BENCH_RUNS ?? 3);
-  for (let i = 0; i < n; i++) {
-    before.push(await appOnce(b, session.sessionToken, false));
-    after.push(await appOnce(root, session.sessionToken, true));
+  const out = {};
+  for (const mode of ["cold", "warm"]) {
+    const before = [];
+    const after = [];
+    const keep = { before: mkdtempSync(join(tmpdir(), "echomail-bench-ud-")), after: mkdtempSync(join(tmpdir(), "echomail-bench-ud-")) };
+    if (mode === "warm") {
+      // One launch to fill the profile and caches, not measured.
+      await appOnce(b, session.sessionToken, keep.before);
+      await appOnce(root, session.sessionToken, keep.after);
+    }
+    for (let i = 0; i < n; i++) {
+      // Interleaved, so drift on the machine hits both sides alike.
+      const ud = (side) => (mode === "warm" ? keep[side] : mkdtempSync(join(tmpdir(), "echomail-bench-ud-")));
+      const bud = ud("before");
+      before.push(await appOnce(b, session.sessionToken, bud));
+      if (mode === "cold") rmSync(bud, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      const aud = ud("after");
+      after.push(await appOnce(root, session.sessionToken, aud));
+      if (mode === "cold") rmSync(aud, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+    for (const d of Object.values(keep)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    out[mode] = { before: summarize(before), after: summarize(after), raw: { before, after } };
+    console.log(`\n${mode} start`);
+    console.table({ before: out[mode].before, after: out[mode].after });
   }
-  const result = { before: summarize(before), after: summarize(after), raw: { before, after } };
-  save("app", result);
-  console.table({ before: result.before, after: result.after });
+  save("app", out);
 }
 
 if (which === "all" || which === "convex") convex();
