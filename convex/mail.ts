@@ -1,7 +1,7 @@
 // Mail data: the inbox list, threads, triage and search. Everything here is local to Convex:
 // no Resend calls, so the UI stays instant and Resend's rate limit is untouched.
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
@@ -639,146 +639,154 @@ export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
 }
 
 /** Idempotent: a message with this Resend id or Message-ID is stored once. Classifies new mail on the way in. */
+export type InboundResult = { stored: boolean; threadId: Id<"threads"> | null; folder?: string; forwardTo?: string[] };
+
+/**
+ * Writes one received message: dedupe, rules, threading, the message and its attachments, contacts. Used by
+ * insertInbound (one message) and by the inbound queue's drain (many in one transaction).
+ */
+export async function applyInbound(ctx: MutationCtx, m: ObjectType<typeof inboundMessage>): Promise<InboundResult> {
+  const dupe = await ctx.db.query("messages").withIndex("by_resend", (i) => i.eq("resendId", m.resendId)).first();
+  if (dupe) return { stored: false, threadId: dupe.threadId };
+  const sameId = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.messageId)).first();
+  if (sameId && sameId.direction === "in" && sameId.addressId === m.addressId) return { stored: false, threadId: sameId.threadId };
+
+  // A reaction to a message we have: store it quietly on that thread, without new-mail state or a notification.
+  if (m.reactionEmoji && m.inReplyTo) {
+    const target = (await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.inReplyTo!)).collect()).find((x) => !x.reaction);
+    const tt = target ? await ctx.db.get(target.threadId) : null;
+    if (target && tt) {
+      const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
+      await insertMessage(ctx, {
+        ...rest,
+        fromAddress: m.from.address.toLowerCase(),
+        fromDomain: domainOf(m.from.address),
+        threadId: tt._id,
+        direction: "in",
+        hasAttachments: false,
+        folder: tt.folder,
+        unread: false,
+        starred: tt.starred,
+        reaction: { emoji: reactionEmoji, targetId: target._id },
+      });
+      return { stored: true, threadId: tt._id, folder: tt.folder, forwardTo: [] };
+    }
+  }
+  const settings = await settingsFor(ctx, m.userId);
+  const sender = m.from.address.toLowerCase();
+  const entries = await listEntries(ctx, m.userId, sender);
+  const allowed = entries.find((e) => e.list === "allow");
+  const blocked = !allowed && entries.some((e) => e.list === "block");
+  const kind = m.forceKind ?? allowed?.kind ?? m.kind;
+  const visibleAtts = m.attachments.filter((a) => !a.inline);
+  const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
+
+  // Rules, in order. Later rules override earlier ones for "move".
+  const rules = (await ctx.db.query("rules").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((r) => r.enabled);
+  const hit = rules.filter((r) => ruleMatches(r.when, { ...m, hasAttachments: visibleAtts.length > 0 }));
+  for (const r of hit) await ctx.db.patch(r._id, { hits: r.hits + 1 });
+  const act = {
+    labels: hit.map((r) => r.then.label).filter((l): l is string => !!l),
+    moveTo: hit.map((r) => r.then.moveTo).filter(Boolean).pop(),
+    markRead: hit.some((r) => r.then.markRead),
+    star: hit.some((r) => r.then.star),
+    kind: hit.map((r) => r.then.kind).filter(Boolean).pop(),
+    forwardTo: hit.map((r) => r.then.forwardTo).filter((f): f is string => !!f),
+  };
+
+  let t = await findThread(ctx, m);
+  let threadId: Id<"threads">;
+  let folder: Doc<"threads">["folder"];
+  if (t) {
+    threadId = t._id;
+    const later = m.date >= t.lastMessageAt;
+    // A new reply brings a done, snoozed or set-aside thread back. Reply later, Screener, spam and trash keep it.
+    folder = t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside" ? "inbox" : t.folder;
+    if (act.moveTo && folder !== "trash" && folder !== "spam") folder = act.moveTo;
+    await ctx.db.patch(t._id, {
+      folder,
+      unread: !act.markRead,
+      participants: mergeParticipants(t.participants, m.from),
+      messageCount: t.messageCount + 1,
+      attachmentCount: t.attachmentCount + visibleAtts.length,
+      lastMessageAt: Math.max(t.lastMessageAt, m.date),
+      lastInboundAt: Math.max(t.lastInboundAt ?? 0, m.date),
+      ...(later ? { snippet: m.snippet, lastFromAddress: sender } : {}),
+      addressId: t.addressId ?? m.addressId,
+      snoozedUntil: undefined,
+      // A shared thread the team closed or was waiting on opens again.
+      ...(t.teamStatus === "done" || t.teamStatus === "pending" ? { teamStatus: "open" as const } : {}),
+      // An answer cancels the follow-up reminder.
+      followUpAt: undefined,
+      noReply: undefined,
+      ...(act.star ? { starred: true } : {}),
+      ...(act.kind ? { kind: act.kind } : {}),
+      ...(act.labels.length ? { labels: [...new Set([...(t.labels ?? []), ...act.labels])] } : {}),
+      ...(m.highlight ? { highlight: m.highlight } : {}),
+    });
+    if (folder !== t.folder) {
+      const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t!._id)).collect();
+      for (const x of msgs) await ctx.db.patch(x._id, { folder });
+    }
+    t = await ctx.db.get(t._id);
+  } else {
+    // New conversation: block list and spam score first, then the Screener, then rules.
+    const contact = await ctx.db.query("contacts").withIndex("by_user", (i) => i.eq("userId", m.userId).eq("address", sender)).unique();
+    const known = !!contact && (contact.sent > 0 || (contact.received > 0 && contact.createdAt < (settings.screenerSince ?? 0)));
+    const address = m.addressId ? await ctx.db.get(m.addressId) : null;
+    const screenerOn = address?.screener ?? settings.screener;
+    if (blocked || (!allowed && (m.spam?.score ?? 0) >= SPAM_THRESHOLD)) folder = "spam";
+    else if (screenerOn && !allowed && !known) folder = "screener";
+    else folder = act.moveTo ?? "inbox";
+    const hiders = (await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((x) => !x.keepInInbox);
+    threadId = await ctx.db.insert("threads", {
+      userId: m.userId,
+      addressId: m.addressId,
+      subject: m.subject || "(no subject)",
+      subjectKey: m.subjectKey,
+      participantsKey: participantsKey([m.from, ...m.to, ...m.cc]),
+      participants: [m.from],
+      snippet: m.snippet,
+      kind: act.kind ?? kind,
+      folder,
+      starred: act.star,
+      unread: !act.markRead,
+      messageCount: 1,
+      attachmentCount: visibleAtts.length,
+      lastMessageAt: m.date,
+      lastInboundAt: m.date,
+      lastFromAddress: sender,
+      ...(m.aliasId ? { aliasId: m.aliasId } : {}),
+      ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
+      ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
+      ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
+      ...(m.highlight ? { highlight: m.highlight } : {}),
+    });
+    t = await ctx.db.get(threadId);
+  }
+  const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
+  const messageDocId = await insertMessage(ctx, {
+    ...msg,
+    fromAddress: sender,
+    fromDomain: domainOf(sender),
+    threadId,
+    direction: "in",
+    hasAttachments: visibleAtts.length > 0,
+    folder: t!.folder,
+    unread: !act.markRead,
+    starred: t!.starred,
+  });
+  for (const a of attachments) await ctx.db.insert("attachments", { userId: m.userId, messageId: messageDocId, ...a, createdAt: Date.now() });
+  if (t!.folder !== "spam") await touchContacts(ctx, m.userId, [m.from], "received", m.date, mine);
+  if (act.forwardTo.length && t!.folder !== "spam") {
+    await ctx.scheduler.runAfter(0, internal.mailActions.forwardByRule, { messageId: messageDocId, to: act.forwardTo });
+  }
+  return { stored: true, threadId, folder: t!.folder, forwardTo: act.forwardTo };
+}
+
 export const insertInbound = internalMutation({
   args: messageIn,
-  handler: async (ctx, m): Promise<{ stored: boolean; threadId: Id<"threads"> | null; folder?: string; forwardTo?: string[] }> => {
-    const dupe = await ctx.db.query("messages").withIndex("by_resend", (i) => i.eq("resendId", m.resendId)).first();
-    if (dupe) return { stored: false, threadId: dupe.threadId };
-    const sameId = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.messageId)).first();
-    if (sameId && sameId.direction === "in" && sameId.addressId === m.addressId) return { stored: false, threadId: sameId.threadId };
-
-    // A reaction to a message we have: store it quietly on that thread, without new-mail state or a notification.
-    if (m.reactionEmoji && m.inReplyTo) {
-      const target = (await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.inReplyTo!)).collect()).find((x) => !x.reaction);
-      const tt = target ? await ctx.db.get(target.threadId) : null;
-      if (target && tt) {
-        const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
-        await insertMessage(ctx, {
-          ...rest,
-          fromAddress: m.from.address.toLowerCase(),
-          fromDomain: domainOf(m.from.address),
-          threadId: tt._id,
-          direction: "in",
-          hasAttachments: false,
-          folder: tt.folder,
-          unread: false,
-          starred: tt.starred,
-          reaction: { emoji: reactionEmoji, targetId: target._id },
-        });
-        return { stored: true, threadId: tt._id, folder: tt.folder, forwardTo: [] };
-      }
-    }
-    const settings = await settingsFor(ctx, m.userId);
-    const sender = m.from.address.toLowerCase();
-    const entries = await listEntries(ctx, m.userId, sender);
-    const allowed = entries.find((e) => e.list === "allow");
-    const blocked = !allowed && entries.some((e) => e.list === "block");
-    const kind = m.forceKind ?? allowed?.kind ?? m.kind;
-    const visibleAtts = m.attachments.filter((a) => !a.inline);
-    const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
-
-    // Rules, in order. Later rules override earlier ones for "move".
-    const rules = (await ctx.db.query("rules").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((r) => r.enabled);
-    const hit = rules.filter((r) => ruleMatches(r.when, { ...m, hasAttachments: visibleAtts.length > 0 }));
-    for (const r of hit) await ctx.db.patch(r._id, { hits: r.hits + 1 });
-    const act = {
-      labels: hit.map((r) => r.then.label).filter((l): l is string => !!l),
-      moveTo: hit.map((r) => r.then.moveTo).filter(Boolean).pop(),
-      markRead: hit.some((r) => r.then.markRead),
-      star: hit.some((r) => r.then.star),
-      kind: hit.map((r) => r.then.kind).filter(Boolean).pop(),
-      forwardTo: hit.map((r) => r.then.forwardTo).filter((f): f is string => !!f),
-    };
-
-    let t = await findThread(ctx, m);
-    let threadId: Id<"threads">;
-    let folder: Doc<"threads">["folder"];
-    if (t) {
-      threadId = t._id;
-      const later = m.date >= t.lastMessageAt;
-      // A new reply brings a done, snoozed or set-aside thread back. Reply later, Screener, spam and trash keep it.
-      folder = t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside" ? "inbox" : t.folder;
-      if (act.moveTo && folder !== "trash" && folder !== "spam") folder = act.moveTo;
-      await ctx.db.patch(t._id, {
-        folder,
-        unread: !act.markRead,
-        participants: mergeParticipants(t.participants, m.from),
-        messageCount: t.messageCount + 1,
-        attachmentCount: t.attachmentCount + visibleAtts.length,
-        lastMessageAt: Math.max(t.lastMessageAt, m.date),
-        lastInboundAt: Math.max(t.lastInboundAt ?? 0, m.date),
-        ...(later ? { snippet: m.snippet, lastFromAddress: sender } : {}),
-        addressId: t.addressId ?? m.addressId,
-        snoozedUntil: undefined,
-        // A shared thread the team closed or was waiting on opens again.
-        ...(t.teamStatus === "done" || t.teamStatus === "pending" ? { teamStatus: "open" as const } : {}),
-        // An answer cancels the follow-up reminder.
-        followUpAt: undefined,
-        noReply: undefined,
-        ...(act.star ? { starred: true } : {}),
-        ...(act.kind ? { kind: act.kind } : {}),
-        ...(act.labels.length ? { labels: [...new Set([...(t.labels ?? []), ...act.labels])] } : {}),
-        ...(m.highlight ? { highlight: m.highlight } : {}),
-      });
-      if (folder !== t.folder) {
-        const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t!._id)).collect();
-        for (const x of msgs) await ctx.db.patch(x._id, { folder });
-      }
-      t = await ctx.db.get(t._id);
-    } else {
-      // New conversation: block list and spam score first, then the Screener, then rules.
-      const contact = await ctx.db.query("contacts").withIndex("by_user", (i) => i.eq("userId", m.userId).eq("address", sender)).unique();
-      const known = !!contact && (contact.sent > 0 || (contact.received > 0 && contact.createdAt < (settings.screenerSince ?? 0)));
-      const address = m.addressId ? await ctx.db.get(m.addressId) : null;
-      const screenerOn = address?.screener ?? settings.screener;
-      if (blocked || (!allowed && (m.spam?.score ?? 0) >= SPAM_THRESHOLD)) folder = "spam";
-      else if (screenerOn && !allowed && !known) folder = "screener";
-      else folder = act.moveTo ?? "inbox";
-      const hiders = (await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((x) => !x.keepInInbox);
-      threadId = await ctx.db.insert("threads", {
-        userId: m.userId,
-        addressId: m.addressId,
-        subject: m.subject || "(no subject)",
-        subjectKey: m.subjectKey,
-        participantsKey: participantsKey([m.from, ...m.to, ...m.cc]),
-        participants: [m.from],
-        snippet: m.snippet,
-        kind: act.kind ?? kind,
-        folder,
-        starred: act.star,
-        unread: !act.markRead,
-        messageCount: 1,
-        attachmentCount: visibleAtts.length,
-        lastMessageAt: m.date,
-        lastInboundAt: m.date,
-        lastFromAddress: sender,
-        ...(m.aliasId ? { aliasId: m.aliasId } : {}),
-        ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
-        ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
-        ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
-        ...(m.highlight ? { highlight: m.highlight } : {}),
-      });
-      t = await ctx.db.get(threadId);
-    }
-    const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
-    const messageDocId = await insertMessage(ctx, {
-      ...msg,
-      fromAddress: sender,
-      fromDomain: domainOf(sender),
-      threadId,
-      direction: "in",
-      hasAttachments: visibleAtts.length > 0,
-      folder: t!.folder,
-      unread: !act.markRead,
-      starred: t!.starred,
-    });
-    for (const a of attachments) await ctx.db.insert("attachments", { userId: m.userId, messageId: messageDocId, ...a, createdAt: Date.now() });
-    if (t!.folder !== "spam") await touchContacts(ctx, m.userId, [m.from], "received", m.date, mine);
-    if (act.forwardTo.length && t!.folder !== "spam") {
-      await ctx.scheduler.runAfter(0, internal.mailActions.forwardByRule, { messageId: messageDocId, to: act.forwardTo });
-    }
-    return { stored: true, threadId, folder: t!.folder, forwardTo: act.forwardTo };
-  },
+  handler: (ctx, m): Promise<InboundResult> => applyInbound(ctx, m),
 });
 
 /** One-off for data stored before Phase 2: indexable sender fields, thread senders and contacts. Run once: `npx convex run mail:backfillSenders`. */
