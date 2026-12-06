@@ -74,7 +74,7 @@ async function start(): Promise<Conn | null> {
     token,
     cacheDir: cacheDir(),
     dragDir: join(app.getPath("temp"), "echomail-drag"),
-    stateDir: runDir,
+    stateDir: app.getPath("userData"), // import-sources.json lives here, shared with the TypeScript fallback
     key,
     convexUrl,
     maxBlobBytes: 1024 * 1024 * 1024,
