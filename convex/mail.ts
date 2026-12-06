@@ -7,7 +7,7 @@ import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_genera
 import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { bodyOf, insertMessage, searchMessages } from "./lib/messages";
-import { row, type ThreadRow } from "./lib/threadRow";
+import { row, syncRow, type ThreadRow } from "./lib/threadRow";
 import { threadAccess } from "./lib/team";
 import { folder as folderV, inboundMessage, kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
@@ -58,8 +58,11 @@ export const listThreads = query({
     kinds: v.optional(v.array(kindV)), // category tabs / streams
     label: v.optional(v.string()),
     paginationOpts: paginationOptsValidator,
+    // Rows shaped for the client's thread store (syncRow) instead of the list row. Optional: older apps omit it.
+    full: v.optional(v.boolean()),
   },
   handler: async (ctx, a) => {
+    const shape = a.full ? syncRow : row;
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return emptyPage();
     let q;
@@ -91,10 +94,10 @@ export const listThreads = query({
       // Labels are few per thread; filter after the page is read.
       const res = await ordered.paginate(a.paginationOpts);
       const want = a.label.toLowerCase();
-      return { ...res, page: res.page.filter((t) => (t.labels ?? []).some((l) => l.toLowerCase() === want)).map(row) };
+      return { ...res, page: res.page.filter((t) => (t.labels ?? []).some((l) => l.toLowerCase() === want)).map(shape) };
     }
     const res = await ordered.paginate(a.paginationOpts);
-    return { ...res, page: res.page.map(row) };
+    return { ...res, page: res.page.map(shape) };
   },
 });
 

@@ -68,6 +68,12 @@ class ThreadStore {
     this.emit();
   }
 
+  /** Rows fetched for one list (current as of now): added, or replacing what's held. */
+  merge(rows: SyncRow[]) {
+    for (const r of rows) this.rows.set(r.id, r);
+    if (rows.length) this.emit();
+  }
+
   /** Applies server changes in order; each one settles any optimistic change waiting on that thread. */
   apply(changes: { seq: number; id: string; row: SyncRow | null }[], head: number) {
     for (const c of changes) {
@@ -173,7 +179,7 @@ const sortKey = (a: ListArgs) => (a.box === "sent" ? (r: SyncRow) => r.sentAt : 
 
 // ---------- provider: start-up, the change feed, the copy on disk ----------
 
-type SyncApi = { loadOlder(): Promise<void>; loadingOlder: boolean };
+type SyncApi = { loadOlder(): Promise<void>; loadingOlder: boolean; token: string };
 const Ctx = createContext<SyncApi | null>(null);
 
 export function SyncProvider({ token, children }: { token: string; children: ReactNode }) {
@@ -260,7 +266,7 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     }
   }, [convex, token, loadingOlder]);
 
-  const value = useMemo(() => ({ loadOlder, loadingOlder }), [loadOlder, loadingOlder]);
+  const value = useMemo(() => ({ loadOlder, loadingOlder, token }), [loadOlder, loadingOlder, token]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -284,10 +290,17 @@ function loadPage(convex: ReturnType<typeof useConvex>, token: string, n: number
  * status ("LoadingFirstPage" until the store has rows, "CanLoadMore" while older threads exist on the server), and
  * loadMore (fetches the next older page).
  */
+/** Lists whose first page has been fetched directly this session (see useThreadList). */
+const firstPages = new Map<string, Promise<void>>();
+/** Fewer rows than this from the store, with older threads not yet held: fetch the list's own first page. */
+const SPARSE = 40;
+
 export function useThreadList(args: ListArgs | "skip") {
   const api_ = useContext(Ctx);
+  const convex = useConvex();
   const version = useSyncExternalStore(threadStore.subscribe, threadStore.getVersion);
   const key = args === "skip" ? "skip" : JSON.stringify(args);
+  const [fetching, setFetching] = useState(false);
   const results = useMemo(() => {
     if (args === "skip" || !threadStore.ready) return [] as SyncRow[];
     const by = sortKey(args);
@@ -297,8 +310,23 @@ export function useThreadList(args: ListArgs | "skip") {
       .sort((a, b) => by(b) - by(a));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, version]);
+  // The store holds the newest threads across all folders. A list whose threads are mostly older (an archive, a
+  // quiet label) would look short or empty from it alone, so its own first page is fetched once, as a plain
+  // request, and merged in. Its later changes come through the feed like any other.
+  const sparse = args !== "skip" && threadStore.ready && !threadStore.complete && results.length < SPARSE;
+  useEffect(() => {
+    if (!sparse || args === "skip" || !api_ || firstPages.has(key)) return;
+    setFetching(true);
+    const p = convex
+      .query(api.mail.listThreads, { sessionToken: api_.token, box: args.box, addressId: args.addressId as never, kinds: args.kinds as never, label: args.label, paginationOpts: { numItems: 60, cursor: null }, full: true })
+      .then((res) => threadStore.merge(res.page as SyncRow[]))
+      .catch(() => firstPages.delete(key))
+      .finally(() => setFetching(false));
+    firstPages.set(key, p);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sparse, key, api_, convex]);
   const status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted" =
-    args === "skip" || !threadStore.ready ? "LoadingFirstPage" : threadStore.complete ? "Exhausted" : api_?.loadingOlder ? "LoadingMore" : "CanLoadMore";
+    args === "skip" || !threadStore.ready || (fetching && results.length === 0) ? "LoadingFirstPage" : threadStore.complete ? "Exhausted" : api_?.loadingOlder ? "LoadingMore" : "CanLoadMore";
   const loadMore = useCallback(() => void api_?.loadOlder(), [api_]);
   return { results, status, loadMore, isLoading: status === "LoadingFirstPage" || status === "LoadingMore" };
 }
