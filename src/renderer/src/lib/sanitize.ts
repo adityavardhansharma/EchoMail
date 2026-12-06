@@ -124,9 +124,13 @@ function rewriteCssUrls(
   });
 }
 
+/** One DOMPurify per window: building it (its element and attribute tables, a parser) is the expensive part. */
+const purifiers = new WeakMap<object, ReturnType<typeof createDOMPurify>>();
+
 export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared {
   const win = opts.window ?? window;
-  const purify = createDOMPurify(win as unknown as WindowLike);
+  let purify = purifiers.get(win);
+  if (!purify) purifiers.set(win, (purify = createDOMPurify(win as unknown as WindowLike)));
   const body = purify.sanitize(html, {
     WHOLE_DOCUMENT: false,
     // Keep <style> blocks from the mail's <head> (where templates put their dark-mode and responsive CSS); without this they're dropped.
