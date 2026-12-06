@@ -8,11 +8,12 @@ import { spawn } from "node:child_process";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
-import { helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
+import { forgetCache, helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
+import { beginExportNative, finishExportNative, isNative, pickImportNative, readImportNative, reopenImportNative, writeExportNative } from "./mailFilesNative";
 import { printPaper, saveAsPdf } from "./print";
 import { benchEnabled, benchToken, runBench } from "./bench";
 
@@ -224,7 +225,7 @@ function registerIpc() {
   handle(IPC.sessionClear, async () => {
     clearSession();
     clearOfflineCache();
-    await helperRequest("DELETE", "/v1/cache"); // cached mail and files go with the session
+    await forgetCache(); // cached mail and files go with the session, and so does the key they were sealed with
   });
   handle(IPC.cacheRead, () => readOfflineCache());
   handle(IPC.cacheWrite, (_e, json: unknown) => (typeof json === "string" ? writeOfflineCache(json) : false));
@@ -258,6 +259,12 @@ function registerIpc() {
     if (!name(ns)) return [];
     const r = await helperJson<{ keys?: { key: string; size: number; mtime: number }[] }>("GET", `/v1/kv/${ns}`);
     return r?.value?.keys ?? [];
+  });
+  // A whole namespace with its values in one round trip.
+  handle(IPC.kvLoad, async (_e, ns: unknown) => {
+    if (!name(ns)) return [];
+    const r = await helperJson<{ entries?: { key: string; mtime: number; value: string }[] }>("GET", `/v1/kv/${ns}?values=1`);
+    return r?.value?.entries ?? [];
   });
   handle(IPC.kvClear, async (_e, ns: unknown) => {
     if (!name(ns)) return false;
@@ -325,23 +332,42 @@ function registerIpc() {
   const str = (x: unknown, max = 200) => typeof x === "string" && x.length <= max;
   handle(IPC.pickImport, async (e) => {
     try {
-      return await pickImport(winOf(e));
+      const native = await pickImportNative(winOf(e));
+      return native !== undefined ? native : await pickImport(winOf(e));
     } catch (err) {
       return { error: err instanceof Error ? err.message : "Couldn't open that file." };
     }
   });
-  handle(IPC.reopenImport, (_e, fp: unknown) => (str(fp) ? reopenImport(fp as string) : null));
-  handle(IPC.readImport, (_e, handleId: unknown, offset: unknown, max: unknown) => {
+  handle(IPC.reopenImport, async (_e, fp: unknown) => {
+    if (!str(fp)) return null;
+    const native = await reopenImportNative(fp as string).catch(() => undefined);
+    return native ?? reopenImport(fp as string);
+  });
+  handle(IPC.readImport, async (_e, handleId: unknown, offset: unknown, max: unknown) => {
     if (!str(handleId, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
+    const n = Math.max(1, Math.min(200, max));
     try {
-      return readImport(handleId as string, offset, Math.max(1, Math.min(200, max)));
+      if (isNative(handleId as string)) return (await readImportNative(handleId as string, offset, n)) ?? { ok: false, error: "The import stopped. Try again." };
+      return readImport(handleId as string, offset, n);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Reading the file failed." };
     }
   });
-  handle(IPC.beginExport, (e, format: unknown) => (format === "mbox" || format === "zip" ? beginExport(winOf(e), format) : null));
-  handle(IPC.writeExport, (_e, handleId: unknown, items: unknown) => (str(handleId, 40) && Array.isArray(items) ? writeExport(handleId as string, items) : { ok: false, written: 0, error: "Bad request." }));
-  handle(IPC.finishExport, (_e, handleId: unknown, cancel: unknown) => (str(handleId, 40) ? finishExport(handleId as string, cancel === true) : { ok: false }));
+  handle(IPC.beginExport, async (e, format: unknown) => {
+    if (format !== "mbox" && format !== "zip") return null;
+    const native = await beginExportNative(winOf(e), format);
+    return native !== undefined ? native : beginExport(winOf(e), format);
+  });
+  handle(IPC.writeExport, async (_e, handleId: unknown, items: unknown) => {
+    if (!str(handleId, 40) || !Array.isArray(items)) return { ok: false, written: 0, error: "Bad request." };
+    if (!isNative(handleId as string)) return writeExport(handleId as string, items);
+    return (await writeExportNative(handleId as string, items).catch((err: unknown) => ({ ok: false, written: 0, error: err instanceof Error ? err.message : "Export failed." }))) ?? { ok: false, written: 0, error: "The export stopped. Try again." };
+  });
+  handle(IPC.finishExport, async (_e, handleId: unknown, cancel: unknown) => {
+    if (!str(handleId, 40)) return { ok: false };
+    if (!isNative(handleId as string)) return finishExport(handleId as string, cancel === true);
+    return (await finishExportNative(handleId as string, cancel === true).catch(() => undefined)) ?? { ok: false };
+  });
   on(IPC.showInFolder, (_e, path: unknown) => {
     if (str(path, 4096)) showInFolder(path as string);
   });
