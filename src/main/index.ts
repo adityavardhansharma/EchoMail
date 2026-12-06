@@ -260,6 +260,12 @@ function registerIpc() {
     const r = await helperJson<{ keys?: { key: string; size: number; mtime: number }[] }>("GET", `/v1/kv/${ns}`);
     return r?.value?.keys ?? [];
   });
+  // A whole namespace with its values in one round trip.
+  handle(IPC.kvLoad, async (_e, ns: unknown) => {
+    if (!name(ns)) return [];
+    const r = await helperJson<{ entries?: { key: string; mtime: number; value: string }[] }>("GET", `/v1/kv/${ns}?values=1`);
+    return r?.value?.entries ?? [];
+  });
   handle(IPC.kvClear, async (_e, ns: unknown) => {
     if (!name(ns)) return false;
     const r = await helperRequest("DELETE", `/v1/kv/${ns}`);
