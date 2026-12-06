@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
-import { helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
+import { forgetCache, helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
@@ -225,7 +225,7 @@ function registerIpc() {
   handle(IPC.sessionClear, async () => {
     clearSession();
     clearOfflineCache();
-    await helperRequest("DELETE", "/v1/cache"); // cached mail and files go with the session
+    await forgetCache(); // cached mail and files go with the session, and so does the key they were sealed with
   });
   handle(IPC.cacheRead, () => readOfflineCache());
   handle(IPC.cacheWrite, (_e, json: unknown) => (typeof json === "string" ? writeOfflineCache(json) : false));

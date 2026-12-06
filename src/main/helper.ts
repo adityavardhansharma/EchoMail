@@ -147,6 +147,22 @@ export function initHelper(): void {
   void helper();
 }
 
+/**
+ * After sign-out: wipe the helper's stores, stop it and destroy its key, so the next start seals everything under a
+ * new key. Anything a wipe could miss (a file being written, a crash mid-delete) can no longer be read.
+ */
+export async function forgetCache(): Promise<void> {
+  const r = await helperRequest("DELETE", "/v1/cache");
+  r?.body.resume();
+  const p = child;
+  stopHelper();
+  if (p && p.exitCode === null) await new Promise((res) => p.once("exit", res));
+  stopping = false; // a deliberate stop, not a crash: the next use starts it again
+  failures = 0;
+  conn = null;
+  await rm(join(app.getPath("userData"), `cache-key-${currentDeployment()}.bin`), { force: true });
+}
+
 export function stopHelper(): void {
   stopping = true;
   child?.stdin?.end();
