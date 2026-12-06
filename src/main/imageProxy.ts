@@ -104,7 +104,9 @@ export function handleImageScheme(): void {
   protocol.handle(IMAGE_SCHEME, async (req) => {
     const remote = remoteFrom(req.url);
     if (!remote) return new Response(null, { status: 404 });
-    const r = await helperRequest("GET", `/v1/img?u=${encodeURIComponent(remote)}`);
+    // The page dropping the image (j/k past a message) cancels the fetch in the helper too.
+    const r = await helperRequest("GET", `/v1/img?u=${encodeURIComponent(remote)}`, { signal: req.signal });
+    if (!r && req.signal?.aborted) return new Response(null, { status: 499 });
     return r ? toResponse(r) : inProcess()(req);
   });
   protocol.handle(BLOB_SCHEME, async (req) => {
