@@ -31,3 +31,7 @@ jobs:
         run: pnpm helper:test && pnpm helper:build
       - name: Convex OpenAPI spec is up to date
         run: pnpm openapi --check
+      # The benchmarks that need no backend or display. The app, sync and MCP budgets are checked locally
+      # (pnpm bench, then pnpm bench:check), where those can run.
+      - name: Performance budget (message HTML pipeline)
+        run: pnpm bench sanitize && pnpm bench:check sanitize
