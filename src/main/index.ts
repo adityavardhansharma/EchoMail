@@ -16,6 +16,8 @@ import { beginExport, finishExport, pickImport, readImport, reopenImport, showIn
 import { printPaper, saveAsPdf } from "./print";
 import { benchEnabled, benchToken, runBench } from "./bench";
 
+declare const __ECHOMAIL_CONVEX_URL__: string;
+
 // Hyprland / Sway / minimal Linux desktops aren't recognized by Chromium's OSCrypt,
 // so tell Electron to use the Freedesktop Secret Service (gnome-keyring / libsecret).
 if (process.platform === "linux" && !app.commandLine.hasSwitch("password-store") && !process.env.XDG_CURRENT_DESKTOP?.toLowerCase().includes("kde")) {
@@ -102,6 +104,17 @@ function appWindow(opts: { width: number; height: number; minWidth: number; minH
   if (DEV_ORIGIN) void win.loadURL(`${DEV_ORIGIN}/${opts.page}.html${opts.hash ? `#${opts.hash}` : ""}`);
   else void win.loadFile(rendererFile(opts.page), opts.hash ? { hash: opts.hash } : undefined);
   return win;
+}
+
+/** DNS, TCP and TLS to the backend while the page loads, so the app's WebSocket doesn't start cold. */
+function preconnectConvex() {
+  const url = typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "";
+  if (!/^https?:\/\//.test(url)) return;
+  try {
+    session.defaultSession.preconnect({ url, numSockets: 1 });
+  } catch {
+    /* only a head start */
+  }
 }
 
 function createWindow() {
@@ -372,6 +385,7 @@ if (MCP_MODE && nativeMcp) {
   handleImageScheme();
   registerIpc();
   getSession(); // read the token while the renderer process starts, so the preload gets it without waiting
+  preconnectConvex();
   // Not needed for the first frame: last run's drag files, the tray and global shortcut. The native helper starts
   // once the page has loaded (or earlier, the first time something asks for it).
   win.webContents.once("did-finish-load", () => setImmediate(initHelper));
