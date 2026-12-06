@@ -330,11 +330,20 @@ function Window() {
       seen.current = new Set(latest.map((m) => m.id));
       return;
     }
+    // Mail arrives in batches (convex/inbound.ts): one notification per batch, however many messages it holds.
+    const fresh = [];
     for (const m of [...latest].reverse()) {
       if (seen.current.has(m.id)) continue;
       seen.current.add(m.id);
       if (m.folder === "spam" || m.folder === "screener" || m.folder === "archive" || m.folder === "trash") continue;
-      if (Date.now() - m.date < 15 * 60_000) window.echo.mail.notify({ title: who(m.from), body: m.subject || "(no subject)", threadId: m.threadId });
+      if (Date.now() - m.date < 15 * 60_000) fresh.push(m);
+    }
+    const newest = fresh[fresh.length - 1];
+    if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
+    else if (newest) {
+      const names = [...new Set(fresh.map((m) => who(m.from)))];
+      const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+      window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
     }
   }, [latest]);
   useEffect(() => {
