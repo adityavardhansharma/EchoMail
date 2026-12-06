@@ -14,19 +14,25 @@ import { offlineBodies, useOffline } from "./offline";
 // ---------- the native helper ----------
 
 let helperState: boolean | null = null;
-const helperReady: Promise<boolean> =
-  typeof window !== "undefined" && window.echo?.offline?.kv
-    ? window.echo.offline.kv
-        .available()
-        .catch(() => false)
-        .then((ok) => (helperState = ok))
-    : Promise.resolve((helperState = false));
+let helperProbe: Promise<boolean> | null = null;
+/**
+ * Asked the first time something needs the helper, not when this module loads: asking starts it, and at load
+ * time that would put its start-up back on the boot path (main starts it once the page has loaded).
+ */
+const helperReady = (): Promise<boolean> =>
+  (helperProbe ??=
+    typeof window !== "undefined" && window.echo?.offline?.kv
+      ? window.echo.offline.kv
+          .available()
+          .catch(() => false)
+          .then((ok) => (helperState = ok))
+      : Promise.resolve((helperState = false)));
 
 /** Whether the native helper (local cache) is there: null until known (a few ms after start). */
 export function useHelper(): boolean | null {
   const [ok, setOk] = useState(helperState);
   useEffect(() => {
-    if (ok === null) void helperReady.then(setOk);
+    if (ok === null) void helperReady().then(setOk);
   }, [ok]);
   return ok;
 }
