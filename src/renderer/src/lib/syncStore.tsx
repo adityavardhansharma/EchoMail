@@ -123,12 +123,16 @@ class ThreadStore {
     return out;
   }
 
+  private allCache: { version: number; rows: SyncRow[] } | null = null;
+  /** Every row as shown (overlays applied). Worked out once per change, however many lists read it. */
   all(): SyncRow[] {
+    if (this.allCache?.version === this.version && !this.overlays.size) return this.allCache.rows;
     const out: SyncRow[] = [];
     for (const r of this.rows.values()) {
       const v = this.view(r);
       if (v) out.push(v);
     }
+    this.allCache = { version: this.version, rows: out };
     return out;
   }
 
