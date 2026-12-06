@@ -1,17 +1,20 @@
 // First-time senders wait here: Y approve, N block, F into the Feed, R into Records.
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { initials, plural, shortTime, who } from "../lib/format";
 import { useKeys } from "../lib/keys";
 import { useMail, type Kind, type ThreadRow } from "../lib/mail";
+import { useThreadList } from "../lib/syncStore";
 import { Button } from "../ui/kit";
 
 type Group = { sender: string; name: string; rows: ThreadRow[] };
 
 export function Screener({ onOpen }: { onOpen: (sender: string) => void }) {
   const { token, say, attempt } = useMail();
-  const page = useQuery(api.mail.listThreads, { sessionToken: token, box: "screener", paginationOpts: { numItems: 200, cursor: null } });
+  // From the thread store, like every other list: screening a sender updates it without re-sending 200 rows.
+  const list = useThreadList({ box: "screener" });
+  const page = list.status === "LoadingFirstPage" ? undefined : { page: list.results.slice(0, 200) };
   const screen = useMutation(api.mail.screen);
   const [cursor, setCursor] = useState(0);
   const [doneCount, setDoneCount] = useState(0);
