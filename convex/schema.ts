@@ -465,7 +465,9 @@ export default defineSchema({
     threadId: v.id("threads"),
     row: v.union(v.any(), v.null()), // the thread's SyncRow after the change; null when it was deleted
     at: v.number(),
-  }).index("by_user_seq", ["userId", "seq"]),
+  })
+    .index("by_user_seq", ["userId", "seq"])
+    .index("by_at", ["at"]),
   /** The last sequence number handed out per user, and the oldest one still in syncLog. */
   syncHeads: defineTable({
     userId: v.id("users"),
