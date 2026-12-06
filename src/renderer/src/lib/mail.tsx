@@ -100,9 +100,14 @@ function bumpCounts(store: OptimisticLocalStore, rows: { unread: boolean; folder
   }
 }
 
+/** The rows being changed, as the client has them: the thread store first, then any list query still held. */
 function knownRows(store: OptimisticLocalStore, ids: Set<string>): ThreadRow[] {
   const seen = new Map<string, ThreadRow>();
   for (const q of store.getAllQueries(api.mail.listThreads)) for (const r of q.value?.page ?? []) if (ids.has(r.id)) seen.set(r.id, r);
+  for (const id of ids) {
+    const r = threadStore.get(id);
+    if (r) seen.set(id, r);
+  }
   return [...seen.values()];
 }
 
