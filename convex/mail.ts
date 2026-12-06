@@ -3,8 +3,11 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
+import { bodyOf, insertMessage, searchMessages } from "./lib/messages";
+import { threadAccess } from "./lib/team";
 import { addr, blobRef, folder as folderV, highlightV, inviteInfo, kind as kindV, unsubscribeInfo } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { domainOf, participantsKey, type Addr } from "./lib/mail";
@@ -34,6 +37,9 @@ const ACTIVE = new Set(["inbox", "later", "aside", "snoozed"]);
 
 const DAY = 86_400_000;
 export const SUBJECT_FALLBACK_MS = 7 * DAY;
+/** A subject-only match never grows a thread past this many messages or this age. */
+export const SUBJECT_FALLBACK_MAX = 50;
+export const SUBJECT_FALLBACK_SPAN_MS = 30 * DAY;
 export const TRASH_DAYS = 30;
 
 /** What the list needs per row; kept small so long inboxes stay fast. */
@@ -120,6 +126,25 @@ export const counts = query({
   handler: async (ctx, { sessionToken }) => {
     const userId = await maybeUser(ctx, sessionToken);
     if (!userId) return null;
+    // Kept up to date by triggers (convex/functions.ts): one small doc instead of thousands of threads.
+    const c = await ctx.db.query("userCounters").withIndex("by_user", (i) => i.eq("userId", userId)).unique();
+    if (c && !c.building) {
+      return {
+        inbox: c.inboxUnread,
+        byAddress: c.byAddress,
+        byKind: { person: 0, newsletter: 0, record: 0, update: 0, ...c.byKind },
+        drafts: c.drafts,
+        scheduled: c.scheduled,
+        later: c.later,
+        aside: c.aside,
+        snoozed: c.snoozed,
+        screener: c.screener,
+        spam: c.spam,
+        labels: c.labels.map((l) => l.label),
+        inboxEmpty: c.inboxVisible <= 0,
+      };
+    }
+    // Not backfilled yet (see migrations.ts): count the slow way.
     const unread = await ctx.db
       .query("threads")
       .withIndex("by_unread", (i) => i.eq("userId", userId).eq("folder", "inbox").eq("unread", true))
@@ -175,7 +200,8 @@ export const thread = query({
 });
 
 /** A thread with its messages and files, for the reading pane. Shared inboxes reuse it for members. */
-export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
+export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bodies?: boolean } = {}) {
+  const withBodies = opts.bodies !== false;
   const userId = t.userId;
   {
     const all = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
@@ -189,6 +215,7 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
     const messages = await Promise.all(
       msgs.map(async (m) => {
         const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+        const body = withBodies ? await bodyOf(ctx, m) : { text: null, html: null };
         return {
           id: m._id,
           direction: m.direction,
@@ -201,9 +228,11 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
           subject: m.subject,
           date: m.date,
           snippet: m.snippet,
-          text: m.text ?? null,
-          html: m.html ?? null,
+          text: body.text,
+          html: body.html,
           bodyInStorage: !!m.bodyBlob,
+          /** False when this payload was built without bodies: fetch them with mail.body (they never change). */
+          bodyIncluded: withBodies,
           auth: m.auth ?? null,
           unread: m.unread,
           unsubscribe: m.unsubscribe ?? null,
@@ -234,6 +263,38 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
   }
 }
 
+/**
+ * The reading pane without bodies: a few KB per message, so marking read, starring or a delivery update re-sends
+ * little. Bodies come from `body` (immutable, cached by the client forever).
+ */
+export const threadMeta = query({
+  args: { sessionToken: v.string(), threadId: v.id("threads") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const t = await ownedThread(ctx, userId, a.threadId);
+    if (!t) return null;
+    return threadPayload(ctx, t, { bodies: false });
+  },
+});
+
+/** One message's inline body. Never changes once written; big HTML is in storage (fetch via files.blobUrls). */
+export const body = query({
+  args: { sessionToken: v.string(), messageId: v.id("messages") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const m = await ctx.db.get(a.messageId);
+    if (!m) return null;
+    if (m.userId !== userId) {
+      // Shared inboxes: members read the owner's messages.
+      if (!(await threadAccess(ctx, userId, m.threadId))) return null;
+    }
+    const b = await bodyOf(ctx, m);
+    return { messageId: m._id, text: b.text, html: b.html, inStorage: !!m.bodyBlob };
+  },
+});
+
 /** For new-mail notifications: the newest inbound messages. */
 export const latestInbound = query({
   args: { sessionToken: v.string() },
@@ -242,9 +303,9 @@ export const latestInbound = query({
     if (!userId) return [];
     const recent = await ctx.db
       .query("messages")
-      .withIndex("by_user_date", (i) => i.eq("userId", userId))
+      .withIndex("by_user_direction_date", (i) => i.eq("userId", userId).eq("direction", "in"))
       .order("desc")
-      .filter((x) => x.and(x.eq(x.field("direction"), "in"), x.eq(x.field("reaction"), undefined)))
+      .filter((x) => x.eq(x.field("reaction"), undefined))
       .take(10);
     return recent.map((m) => ({ id: m._id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, addressId: m.addressId ?? null, folder: m.folder }));
   },
@@ -266,16 +327,7 @@ export const search = query({
     }
     let candidates: Doc<"messages">[];
     if (p.text) {
-      candidates = await ctx.db
-        .query("messages")
-        .withSearchIndex("search", (s) => {
-          let x = s.search("searchText", p.text).eq("userId", userId);
-          if (folderFilter) x = x.eq("folder", folderFilter);
-          if (addressId) x = x.eq("addressId", addressId);
-          if (p.hasAttachment) x = x.eq("hasAttachments", true);
-          return x;
-        })
-        .take(256);
+      candidates = await searchMessages(ctx, { userId, text: p.text, folder: folderFilter, addressId, hasAttachments: p.hasAttachment || undefined }, 160);
     } else {
       let q = ctx.db.query("messages").withIndex("by_user_date", (i) => i.eq("userId", userId)).order("desc");
       if (addressId) q = q.filter((x) => x.eq(x.field("addressId"), addressId));
@@ -615,7 +667,13 @@ export async function findThread(
     .withIndex("by_subject", (i) => i.eq("userId", m.userId).eq("subjectKey", m.subjectKey).gte("lastMessageAt", m.date - SUBJECT_FALLBACK_MS))
     .order("desc")
     .take(10);
-  return recent.find((t) => t.participantsKey === key && (t.addressId ?? null) === (m.addressId ?? null)) ?? null;
+  // Subject fallback only joins young, small threads: a daily newsletter with a fixed subject would otherwise
+  // join one thread forever and grow it past what can be read in one go.
+  return (
+    recent.find(
+      (t) => t.participantsKey === key && (t.addressId ?? null) === (m.addressId ?? null) && t.messageCount < SUBJECT_FALLBACK_MAX && m.date - t._creationTime < SUBJECT_FALLBACK_SPAN_MS,
+    ) ?? null
+  );
 }
 
 export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
@@ -637,7 +695,7 @@ export const insertInbound = internalMutation({
       const tt = target ? await ctx.db.get(target.threadId) : null;
       if (target && tt) {
         const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
-        await ctx.db.insert("messages", {
+        await insertMessage(ctx, {
           ...rest,
           fromAddress: m.from.address.toLowerCase(),
           fromDomain: domainOf(m.from.address),
@@ -745,7 +803,7 @@ export const insertInbound = internalMutation({
       t = await ctx.db.get(threadId);
     }
     const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
-    const messageDocId = await ctx.db.insert("messages", {
+    const messageDocId = await insertMessage(ctx, {
       ...msg,
       fromAddress: sender,
       fromDomain: domainOf(sender),

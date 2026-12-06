@@ -1,7 +1,8 @@
 // Fixing threads by hand: rename one for yourself, merge two that belong together, split one that wandered off topic.
 // Every change here can be taken back: a merge remembers the thread it absorbed, a split is undone by merging.
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { query, type MutationCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { normalizeSubject, participantsKey, type Addr } from "./lib/mail";

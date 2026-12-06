@@ -1,8 +1,9 @@
 // Delivery reports for mail you sent: delivered, bounced (with a reason you can act on) or marked as spam.
 // Opens and clicks are deliberately not recorded for one-to-one mail.
 import { v } from "convex/values";
-import { internalMutation, mutation } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Id } from "./_generated/dataModel";
+import { bodyOf } from "./lib/messages";
 import { fail, requireUser } from "./lib/auth";
 import { bounceReason, nextStatus, type DeliveryStatus } from "./lib/delivery";
 import { formatAddress } from "./lib/mail";
@@ -64,7 +65,7 @@ export const retry = mutation({
       cc: m!.cc.map(formatAddress).join(", "),
       bcc: "",
       subject: m!.subject,
-      body: m!.text ?? "",
+      body: (await bodyOf(ctx, m!)).text ?? "",
       updatedAt: Date.now(),
     });
   },
