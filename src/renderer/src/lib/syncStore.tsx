@@ -83,10 +83,14 @@ class ThreadStore {
     this.emit();
   }
 
-  /** Rows fetched for one list (current as of now): added, or replacing what's held. */
+  /**
+   * Rows fetched for one list. Only ones not held are added: a held row is kept current by the feed, and a slow
+   * answer must not put back an older state the feed has already replaced.
+   */
   merge(rows: SyncRow[]) {
-    for (const r of rows) this.rows.set(r.id, r);
-    if (rows.length) this.emit();
+    let added = 0;
+    for (const r of rows) if (!this.rows.has(r.id)) (this.rows.set(r.id, r), added++);
+    if (added) this.emit();
   }
 
   /** Applies server changes in order; each one settles any optimistic change waiting on that thread. */
@@ -163,7 +167,11 @@ class ThreadStore {
     return min;
   }
 
+  /** Bumped by clear(): answers to requests made before it (another session's) are dropped. */
+  generation = 0;
+
   clear() {
+    this.generation++;
     this.rows.clear();
     this.overlays.clear();
     this.head = 0;
@@ -216,17 +224,18 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
   // Start: the copy on disk and the server's first page race; the first to arrive fills the store.
   useEffect(() => {
     let done = false;
+    const gen = threadStore.generation;
     const fromServer = async () => {
       const p = await convex.query(api.sync.snapshot, { sessionToken: token, paginationOpts: { numItems: FIRST_PAGE, cursor: null } });
-      if (done) return;
+      if (done || gen !== threadStore.generation) return;
       done = true;
       threadStore.load(p.page, p.head, p.isDone ? null : p.continueCursor, p.isDone);
     };
     const fromDisk = async () => {
       const raw = await window.echo.offline.kv.get(KV_NS, KV_KEY).catch(() => null);
-      if (!raw || done) return;
+      if (!raw || done || gen !== threadStore.generation) return;
       const s = JSON.parse(raw) as Persisted;
-      if (s.v !== STORE_VERSION || done) return;
+      if (s.v !== STORE_VERSION || done || gen !== threadStore.generation) return;
       done = true;
       threadStore.load(s.rows, s.head, s.cursor, s.complete, "disk");
     };
@@ -249,9 +258,10 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     if (feed.reset) {
       // Away longer than the log is kept: start again from the server.
       threadStore.clear();
+      const gen = threadStore.generation;
       void convex
         .query(api.sync.snapshot, { sessionToken: token, paginationOpts: { numItems: FIRST_PAGE, cursor: null } })
-        .then((p) => threadStore.load(p.page, p.head, p.isDone ? null : p.continueCursor, p.isDone));
+        .then((p) => gen === threadStore.generation && threadStore.load(p.page, p.head, p.isDone ? null : p.continueCursor, p.isDone));
       return;
     }
     threadStore.apply(feed.changes, feed.head);
@@ -306,9 +316,10 @@ function loadPage(convex: ReturnType<typeof useConvex>, token: string, n: number
   return (paging ??= (async () => {
     try {
       const cursor = threadStore.cursor;
+      const gen = threadStore.generation;
       if (threadStore.complete) return;
       const p = await convex.query(api.sync.snapshot, { sessionToken: token, paginationOpts: { numItems: n, cursor } });
-      threadStore.addPage(p.page, p.isDone ? null : p.continueCursor, p.isDone);
+      if (gen === threadStore.generation) threadStore.addPage(p.page, p.isDone ? null : p.continueCursor, p.isDone);
     } finally {
       paging = null;
     }
@@ -347,10 +358,13 @@ export function useThreadList(args: ListArgs | "skip") {
   useEffect(() => {
     if (!sparse || key === "skip" || !api_ || firstPages.has(key)) return;
     const a = args as ListArgs;
+    const gen = threadStore.generation;
     setFetching(true);
     const p = convex
-      .query(api.mail.listThreads, { sessionToken: api_.token, box: a.box, addressId: a.addressId as never, kinds: a.kinds as never, label: a.label, paginationOpts: { numItems: 60, cursor: null }, full: true })
-      .then((res) => threadStore.merge(res.page as SyncRow[]))
+      .query(api.mail.listThreads, { sessionToken: api_.token, box: a.box, addressId: a.addressId as never, kinds: a.kinds as never, label: a.label, paginationOpts: { numItems: 200, cursor: null }, full: true })
+      .then((res) => {
+        if (gen === threadStore.generation) threadStore.merge(res.page as SyncRow[]);
+      })
       .catch(() => {
         firstPages.delete(key); // try again next time the list is shown
       })
