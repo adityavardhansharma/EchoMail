@@ -29,13 +29,16 @@ if (!MCP_MODE) registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
-const APP_URL = isDev
-  ? new URL(process.env.ELECTRON_RENDERER_URL as string).origin
-  : pathToFileURL(join(import.meta.dirname, "../renderer/index.html")).toString();
+/** The app's pages: the mail window (index) and a pop-out draft (compose). From Vite's server in dev. */
+type Page = "index" | "compose";
+const rendererFile = (page: Page) => join(import.meta.dirname, `../renderer/${page}.html`);
+const DEV_ORIGIN = isDev ? new URL(process.env.ELECTRON_RENDERER_URL as string).origin : null;
+const APP_PAGES = new Set((["index", "compose"] as const).map((p) => pathToFileURL(rendererFile(p)).toString()));
 
 function isAppUrl(url: string): boolean {
   try {
-    return isDev ? new URL(url).origin === APP_URL : url.split("#")[0].split("?")[0] === APP_URL;
+    if (DEV_ORIGIN) return new URL(url).origin === DEV_ORIGIN;
+    return APP_PAGES.has(url.split("#")[0].split("?")[0]);
   } catch {
     return false;
   }
@@ -75,7 +78,7 @@ function announceComposeWindows() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.composeWindows, [...composeWindows.keys()]);
 }
 
-function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; hash?: string }) {
+function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; page: Page; hash?: string }) {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
@@ -96,13 +99,13 @@ function appWindow(opts: { width: number; height: number; minWidth: number; minH
   });
   lockDown(win.webContents);
   win.once("ready-to-show", () => win.show());
-  if (isDev) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL as string}${opts.hash ? `#${opts.hash}` : ""}`);
-  else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"), opts.hash ? { hash: opts.hash } : undefined);
+  if (DEV_ORIGIN) void win.loadURL(`${DEV_ORIGIN}/${opts.page}.html${opts.hash ? `#${opts.hash}` : ""}`);
+  else void win.loadFile(rendererFile(opts.page), opts.hash ? { hash: opts.hash } : undefined);
   return win;
 }
 
 function createWindow() {
-  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480 });
+  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480, page: "index" });
   mainWindow = win;
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
@@ -119,7 +122,7 @@ function popOutCompose(draftId: string) {
     open.focus();
     return;
   }
-  const win = appWindow({ width: 760, height: 720, minWidth: 520, minHeight: 460, hash: `compose=${draftId}` });
+  const win = appWindow({ width: 760, height: 720, minWidth: 520, minHeight: 460, page: "compose", hash: `compose=${draftId}` });
   if (mainWindow && !mainWindow.isDestroyed()) {
     const b = mainWindow.getBounds();
     win.setPosition(b.x + Math.max(40, b.width - 800), b.y + 60);

@@ -66,6 +66,6 @@ export default defineConfig(({ mode }) => ({
     resolve: { alias: { "@": resolve("src/renderer/src") } },
     plugins: [react(), tailwindcss(), contentSecurityPolicy()],
     // electron-vite leaves the renderer unminified by default; minify JS and CSS (Vite's built-in minifier).
-    build: { minify: true, rollupOptions: { input: { index: resolve("src/renderer/index.html") } } },
+    build: { minify: true, rollupOptions: { input: { index: resolve("src/renderer/index.html"), compose: resolve("src/renderer/compose.html") } } },
   },
 }));
