@@ -2,6 +2,7 @@
 // deployment has ECHOMAIL_BENCH=1, which is never set on production.
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import { emptyCounters, internalMutation, threadContribution, tidy } from "./functions";
 import { insertMessage } from "./lib/messages";
 
@@ -89,5 +90,49 @@ export const counters = internalMutation({
     const c = emptyCounters();
     for await (const t of ctx.db.query("threads").withIndex("by_folder", (q) => q.eq("userId", a.userId))) threadContribution(t, c, 1);
     await ctx.db.insert("userCounters", { userId: a.userId, ...tidy(c) });
+  },
+});
+
+/** A received message as ingest builds it, for the burst benchmark. */
+function inboundFor(userId: Id<"users">, tag: string, i: number) {
+  const from = { name: `Burst ${i % 20}`, address: `burst${i % 20}@news${i % 5}.example` };
+  const subject = `${tag} burst ${i}`;
+  const text = `${tag} quick brown fox ${i} `.repeat(30);
+  return {
+    userId,
+    resendId: `${tag}-${i}`,
+    messageId: `<${tag}-${i}@bench.example>`,
+    references: [],
+    from,
+    to: [{ address: "me@bench.example" }],
+    cc: [],
+    bcc: [],
+    replyTo: [],
+    subject,
+    subjectKey: subject.toLowerCase(),
+    date: Date.now() + i,
+    snippet: text.slice(0, 140),
+    text,
+    html: filler(20_000),
+    searchText: `${subject} ${from.name} ${text}`.slice(0, 16_000),
+    kind: "newsletter" as const,
+    attachments: [],
+  };
+}
+
+/**
+ * A burst of `n` received messages. batched: through the inbound queue, as ingest does now (one enqueue per
+ * message, applied by the user's drain in batches). Otherwise: one insertInbound per message, all at once, as
+ * ingest did before.
+ */
+export const burst = internalMutation({
+  args: { userId: v.id("users"), n: v.number(), tag: v.string(), batched: v.boolean() },
+  handler: async (ctx, a) => {
+    guard();
+    for (let i = 0; i < a.n; i++) {
+      const message = inboundFor(a.userId, a.tag, i);
+      if (a.batched) await ctx.scheduler.runAfter(0, internal.inbound.enqueue, { message, forwarded: 0 });
+      else await ctx.scheduler.runAfter(0, internal.mail.insertInbound, message);
+    }
   },
 });
