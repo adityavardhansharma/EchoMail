@@ -158,9 +158,12 @@ export function MailProvider({ children }: { children: ReactNode }) {
   /** Changes the rows in the thread store at once, and puts them back if the server says no. */
   const local = useCallback(
     async (ids: readonly string[], edit: (r: SyncRow) => SyncRow | null, run: () => Promise<unknown>) => {
+      // The mutation first: its optimistic update (sidebar counts) runs synchronously and must see the rows as
+      // they were. Then the rows change here.
+      const done = run();
       threadStore.optimistic(ids, edit);
       try {
-        await run();
+        await done;
       } catch (e) {
         threadStore.revert(ids);
         say(errorText(e));
