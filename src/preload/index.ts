@@ -87,6 +87,7 @@ const bridge: EchoBridge = {
       put: (ns, key, value) => ipcRenderer.invoke(IPC.kvPut, ns, key, value) as Promise<boolean>,
       del: (ns, key) => ipcRenderer.invoke(IPC.kvDel, ns, key) as Promise<boolean>,
       list: (ns) => ipcRenderer.invoke(IPC.kvList, ns) as Promise<{ key: string; size: number; mtime: number }[]>,
+      load: (ns) => ipcRenderer.invoke(IPC.kvLoad, ns) as Promise<{ key: string; mtime: number; value: string }[]>,
       clear: (ns) => ipcRenderer.invoke(IPC.kvClear, ns) as Promise<boolean>,
     },
   },

@@ -28,8 +28,10 @@ export function mount(app: ReactNode): void {
   root.render(
     <StrictMode>
       <ConvexProvider client={convex}>
-        {/* Queries stay subscribed for 5 minutes after they're left: going back is a local render. */}
-        <ConvexQueryCacheProvider expiration={300_000} maxIdleEntries={200}>
+        {/* Queries stay subscribed for 5 minutes after they're left: going back is a local render. Lists no longer use
+            this (the thread store has them), so it holds threads and screens: a smaller pool of idle subscriptions,
+            each of which the server keeps re-running while it's held. */}
+        <ConvexQueryCacheProvider expiration={300_000} maxIdleEntries={60}>
           <OfflineProvider>
             <SessionProvider>{app}</SessionProvider>
           </OfflineProvider>

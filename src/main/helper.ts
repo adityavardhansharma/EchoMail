@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { request, type IncomingMessage } from "node:http";
+import { Agent, request, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
@@ -28,6 +28,8 @@ let child: ChildProcess | null = null;
 let conn: Conn | null = null;
 let starting: Promise<Conn | null> | null = null;
 let failures = 0;
+/** Reused connections to the helper (image, blob and kv requests come in bursts). Replaced when it restarts. */
+let agent = new Agent({ keepAlive: true, maxSockets: 16 });
 let stopping = false;
 
 /**
@@ -74,11 +76,12 @@ async function start(): Promise<Conn | null> {
     token,
     cacheDir: cacheDir(),
     dragDir: join(app.getPath("temp"), "echomail-drag"),
-    stateDir: runDir,
+    stateDir: app.getPath("userData"), // import-sources.json lives here, shared with the TypeScript fallback
     key,
     convexUrl,
-    maxBlobBytes: 1024 * 1024 * 1024,
-    maxImgBytes: 256 * 1024 * 1024,
+    // Least recently used first out. Bodies and attachments are re-fetched on demand; most reading is recent mail.
+    maxBlobBytes: 512 * 1024 * 1024,
+    maxImgBytes: 128 * 1024 * 1024,
     storageHosts: storageHosts(),
     allowLoopbackStorage: !app.isPackaged,
   };
@@ -116,6 +119,8 @@ async function start(): Promise<Conn | null> {
       if (child === p) {
         child = null;
         conn = null;
+        agent.destroy();
+        agent = new Agent({ keepAlive: true, maxSockets: 16 });
       }
       done(null);
       if (!stopping) failures++;
@@ -140,6 +145,22 @@ export async function helper(): Promise<Conn | null> {
 export function initHelper(): void {
   app.on("will-quit", stopHelper);
   void helper();
+}
+
+/**
+ * After sign-out: wipe the helper's stores, stop it and destroy its key, so the next start seals everything under a
+ * new key. Anything a wipe could miss (a file being written, a crash mid-delete) can no longer be read.
+ */
+export async function forgetCache(): Promise<void> {
+  const r = await helperRequest("DELETE", "/v1/cache");
+  r?.body.resume();
+  const p = child;
+  stopHelper();
+  if (p && p.exitCode === null) await new Promise((res) => p.once("exit", res));
+  stopping = false; // a deliberate stop, not a crash: the next use starts it again
+  failures = 0;
+  conn = null;
+  await rm(join(app.getPath("userData"), `cache-key-${currentDeployment()}.bin`), { force: true });
 }
 
 export function stopHelper(): void {
@@ -167,7 +188,7 @@ export async function helperRequest(
   }
   const target = c.network === "unix" ? { socketPath: c.addr } : { host: c.addr.split(":")[0], port: Number(c.addr.split(":").pop()) };
   return new Promise((resolve) => {
-    const req = request({ ...target, method, path, headers, signal: opts.signal }, (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res }));
+    const req = request({ ...target, agent, method, path, headers, signal: opts.signal }, (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res }));
     req.on("error", () => resolve(null));
     req.end(payload);
   });

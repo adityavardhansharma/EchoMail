@@ -21,7 +21,7 @@ Started by the Electron main process. Never shows UI, never touches Electron.
    ```json
    {"socket":"/…/helper.sock","token":"<64 hex>","cacheDir":"/…/cache","dragDir":"/…/drag",
     "stateDir":"/…/state","key":"<base64 32 bytes>","convexUrl":"https://….convex.cloud",
-    "maxBlobBytes":1073741824,"maxImgBytes":268435456,"storageHosts":["….r2.cloudflarestorage.com"],
+    "maxBlobBytes":536870912,"maxImgBytes":134217728,"storageHosts":["….r2.cloudflarestorage.com"],
     "allowLoopbackStorage":false}
    ```
    `socket` empty → listen on `127.0.0.1:0` (Windows). `storageHosts` may be empty (then any https host is
@@ -61,7 +61,7 @@ last use for LRU eviction under `maxBlobBytes` / `maxImgBytes`.
 | GET | `/v1/img?u=<url>` | — | Remote image proxy (see below). |
 | POST | `/v1/save` | `{"id","dest"}` | Streams attachment `id` to `dest` (temp + rename). `{"ok":true,"bytes":n}`. |
 | POST | `/v1/drag` | `{"id","filename"}` | Writes attachment to `dragDir/<random>/<safe filename>`, returns `{"path"}`. Keeps ≤50, sweeps on start. |
-| GET | `/v1/kv/{ns}` | — | `{"keys":[{"key","size","mtime"}]}` |
+| GET | `/v1/kv/{ns}` | — | `{"keys":[{"key","size","mtime"}]}`. With `?values=1`: `{"entries":[{"key","mtime","value"}]}`, every value (UTF-8 text) in one response, capped at 256 MiB. |
 | GET/PUT/DELETE | `/v1/kv/{ns}/{key}` | raw bytes (PUT) | Encrypted key-value store (offline mode). GET 404 when missing. `ns`,`key` match `^[A-Za-z0-9._:-]{1,200}$`. |
 | DELETE | `/v1/kv/{ns}` | — | Clears a namespace. |
 | DELETE | `/v1/cache` | — | Wipes blobs, images and kv (sign out). |
@@ -74,6 +74,7 @@ last use for LRU eviction under `maxBlobBytes` / `maxImgBytes`.
 
 ### Convex calls made by `serve`
 
+Concurrent misses are batched: ids requested within 3 ms of each other (up to 50, same session and kind) share one
 `POST {convexUrl}/api/action` with path `blobs:blobUrls`, args
 `{"sessionToken","items":[{"kind":"body"|"att","id"}]}` → value
 `{"ok":true,"urls":{"<id>":{"url","contentType","size"}}}` or `{"ok":false,"error"}`. URLs are short-lived

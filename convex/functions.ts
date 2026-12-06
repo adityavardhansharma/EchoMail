@@ -5,6 +5,7 @@
 import { customCtx, customMutation } from "convex-helpers/server/customFunctions";
 import { Triggers } from "convex-helpers/server/triggers";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
+import { syncRow } from "./lib/threadRow";
 import { internalMutation as rawInternalMutation, mutation as rawMutation, type MutationCtx } from "./_generated/server";
 
 const triggers = new Triggers<DataModel>();
@@ -127,6 +128,19 @@ triggers.register("messages", async (ctx, change) => {
   if (a.folder === b.folder && a.threadId === b.threadId && a.addressId === b.addressId && a.hasAttachments === b.hasAttachments) return;
   const s = await ctx.innerDb.query("searchDocs").withIndex("by_message", (q) => q.eq("messageId", change.id)).unique();
   if (s) await ctx.innerDb.patch(s._id, { folder: b.folder, threadId: b.threadId, addressId: b.addressId, hasAttachments: b.hasAttachments });
+});
+
+// Delta sync: append each change to a thread's list row to the user's change log (convex/sync.ts reads it).
+triggers.register("threads", async (ctx, change) => {
+  const before = change.oldDoc ? JSON.stringify(syncRow(change.oldDoc)) : null;
+  const after = change.newDoc ? syncRow(change.newDoc) : null;
+  if (after && before === JSON.stringify(after)) return; // a field the list doesn't show
+  const userId = (change.newDoc ?? change.oldDoc).userId;
+  const head = await ctx.innerDb.query("syncHeads").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+  const seq = (head?.seq ?? 0) + 1;
+  if (head) await ctx.innerDb.patch(head._id, { seq });
+  else await ctx.innerDb.insert("syncHeads", { userId, seq, floor: 1 });
+  await ctx.innerDb.insert("syncLog", { userId, seq, threadId: change.id, row: after, at: Date.now() });
 });
 
 export const mutation = customMutation(rawMutation, customCtx(triggers.wrapDB));

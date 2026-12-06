@@ -10,6 +10,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useMail, type ThreadId } from "./mail";
 import { offlineBodies, useOffline } from "./offline";
+import { prerenderMessage } from "../mail/MessageBody";
 
 // ---------- the native helper ----------
 
@@ -58,13 +59,25 @@ type MessageMeta = ThreadMeta["messages"][number];
 
 // ---------- bodies ----------
 
-/** Bodies seen this session (they never change), newest last; bounded so a long session doesn't grow forever. */
-const BODY_CACHE_MAX = 300;
+/**
+ * Bodies seen this session (they never change), newest last. Bounded by size, not count: 300 newsletters could be
+ * 150 MB, and the helper's encrypted cache on disk has them all anyway.
+ */
+const BODY_CACHE_BYTES = 32 * 1024 * 1024;
 const bodies = new Map<string, { text: string | null; html: string | null }>();
+let bodyBytes = 0;
+const sizeOf = (b: { text: string | null; html: string | null }) => ((b.text?.length ?? 0) + (b.html?.length ?? 0)) * 2;
 function keep(id: string, b: { text: string | null; html: string | null }) {
+  const had = bodies.get(id);
+  if (had) bodyBytes -= sizeOf(had);
   bodies.delete(id);
   bodies.set(id, b);
-  if (bodies.size > BODY_CACHE_MAX) bodies.delete(bodies.keys().next().value!);
+  bodyBytes += sizeOf(b);
+  for (const [oldest, ob] of bodies) {
+    if (bodyBytes <= BODY_CACHE_BYTES || oldest === id) break;
+    bodyBytes -= sizeOf(ob);
+    bodies.delete(oldest);
+  }
 }
 
 type BodyInput = { messageId: Id<"messages">; html: string | null; text: string | null; bodyInStorage: boolean; bodyIncluded?: boolean };
@@ -150,14 +163,16 @@ function PrefetchOne({ threadId }: { threadId: ThreadId }) {
     if (!t || !helper) return;
     const stored = open.filter((m) => m.bodyInStorage && !bodies.get(m.id)).map((m) => m.id);
     if (stored.length) window.echo.files.prefetch("body", stored);
-    const images = open.flatMap((m) => m.attachments.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id));
+    // Inline images ahead of time only for mail from people: newsletters and notifications are where most image
+    // bytes are, and they're rarely read closely enough to be worth downloading before they're opened.
+    const images = t.kind === "person" ? open.flatMap((m) => m.attachments.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id)) : [];
     if (images.length) window.echo.files.prefetch("att", images.slice(0, 40));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, helper]);
   return (
     <>
       {open
-        .filter((m) => m.bodyIncluded === false && !m.bodyInStorage)
+        .filter((m) => !m.bodyInStorage)
         .slice(-3)
         .map((m) => (
           <PrefetchBody key={m.id} m={m} />
@@ -167,7 +182,11 @@ function PrefetchOne({ threadId }: { threadId: ThreadId }) {
 }
 
 function PrefetchBody({ m }: { m: MessageMeta }) {
-  useBody({ messageId: m.id, html: m.html, text: m.text, bodyInStorage: m.bodyInStorage, bodyIncluded: m.bodyIncluded });
+  const body = useBody({ messageId: m.id, html: m.html, text: m.text, bodyInStorage: m.bodyInStorage, bodyIncluded: m.bodyIncluded });
+  const inlineImages = m.attachments.some((a) => a.inline);
+  useEffect(() => {
+    if (body.html && !body.pending && !inlineImages) prerenderMessage(body.html, m.imagesAllowed);
+  }, [body.html, body.pending, inlineImages, m.imagesAllowed]);
   return null;
 }
 

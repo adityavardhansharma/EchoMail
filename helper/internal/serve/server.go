@@ -85,6 +85,8 @@ type server struct {
 	img     *imageProxy
 	drag    *dragDirs
 
+	urls *urlBatcher
+
 	fmu      sync.Mutex
 	flights  map[string]*flight
 	prefetch chan struct{}
@@ -121,12 +123,19 @@ func newServer(ctx context.Context, cfg Config, rawKey []byte, log *slog.Logger,
 	if storage == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.ResponseHeaderTimeout = 30 * time.Second
-		tr.MaxIdleConnsPerHost = 4
+		tr.MaxIdleConnsPerHost = 16
+		tr.ForceAttemptHTTP2 = true
 		tr.IdleConnTimeout = 30 * time.Second
 		storage = &http.Client{Transport: tr}
 	}
 	storage.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	cc := &http.Client{Timeout: 30 * time.Second}
+	// Convex: one warm pool (HTTP/2 when offered), so back-to-back actions skip new TLS handshakes.
+	ct := http.DefaultTransport.(*http.Transport).Clone()
+	ct.ForceAttemptHTTP2 = true
+	ct.MaxIdleConns = 32
+	ct.MaxIdleConnsPerHost = 16
+	ct.IdleConnTimeout = 90 * time.Second
+	cc := &http.Client{Timeout: 30 * time.Second, Transport: ct}
 	s := &server{
 		ctx: ctx, cfg: cfg, token: []byte(cfg.Token), log: log,
 		blobs: blobs, imgs: imgs, kv: kv, drag: drag,
@@ -136,6 +145,7 @@ func newServer(ctx context.Context, cfg Config, rawKey []byte, log *slog.Logger,
 		prefetch: make(chan struct{}, 4),
 	}
 	s.img = newImageProxy(ctx, imgs, log, o.imgLookup, o.imgBlocked)
+	s.urls = newURLBatcher(ctx, s.resolveURLs)
 	return s, nil
 }
 
@@ -221,13 +231,46 @@ func (s *server) kvErr(w http.ResponseWriter, err error) {
 }
 
 func (s *server) handleKVList(w http.ResponseWriter, r *http.Request) {
-	keys, err := s.kv.List(r.PathValue("ns"))
+	ns := r.PathValue("ns")
+	keys, err := s.kv.List(ns)
 	if err != nil {
 		s.kvErr(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"keys": keys})
+	if r.URL.Query().Get("values") != "1" {
+		WriteJSON(w, http.StatusOK, map[string]any{"keys": keys})
+		return
+	}
+	// The whole namespace in one response (values are UTF-8 text): loading kept mail is one round trip, not one per
+	// entry. Entries that vanish or fail to open meanwhile are skipped.
+	type entry struct {
+		Key   string `json:"key"`
+		MTime int64  `json:"mtime"`
+		Value string `json:"value"`
+	}
+	out := make([]entry, 0, len(keys))
+	var total int64
+	for _, k := range keys {
+		if total > maxKVBatch {
+			break
+		}
+		v, err := s.kv.Get(ns, k.Key)
+		if err != nil {
+			continue
+		}
+		b, err := io.ReadAll(io.LimitReader(v, maxKVValue+1))
+		v.Close()
+		if err != nil || int64(len(b)) > maxKVValue {
+			continue
+		}
+		total += int64(len(b))
+		out = append(out, entry{Key: k.Key, MTime: v.MTime, Value: string(b)})
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"entries": out})
 }
+
+// maxKVBatch caps one ?values=1 response.
+const maxKVBatch = 256 << 20
 
 func (s *server) handleKVClear(w http.ResponseWriter, r *http.Request) {
 	if err := s.kv.Clear(r.PathValue("ns")); err != nil {

@@ -85,6 +85,7 @@ export function installDevBridge() {
         put: async () => false,
         del: async () => false,
         list: async () => [],
+        load: async () => [],
         clear: async () => false,
       },
     },

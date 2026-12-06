@@ -123,6 +123,8 @@ export interface EchoBridge {
       put(ns: string, key: string, value: string): Promise<boolean>;
       del(ns: string, key: string): Promise<boolean>;
       list(ns: string): Promise<{ key: string; size: number; mtime: number }[]>;
+      /** Every entry of a namespace with its value, in one call. */
+      load(ns: string): Promise<{ key: string; mtime: number; value: string }[]>;
       clear(ns: string): Promise<boolean>;
     };
   };
@@ -180,5 +182,6 @@ export const IPC = {
   kvPut: "kv:put",
   kvDel: "kv:del",
   kvList: "kv:list",
+  kvLoad: "kv:load",
   kvClear: "kv:clear",
 } as const;

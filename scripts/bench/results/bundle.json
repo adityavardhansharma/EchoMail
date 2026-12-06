@@ -1,17 +1,17 @@
 {
-  "at": "2026-12-05T01:12:03.493Z",
+  "at": "2026-12-06T17:18:08.987Z",
   "before": {
-    "totalJs": 1398739,
-    "mainWindowJs": 1398739,
-    "mainWindowJsGzip": 292206,
-    "composeWindowJs": 1398739,
-    "chunks": 1
-  },
-  "after": {
     "totalJs": 683379,
     "mainWindowJs": 510305,
     "mainWindowJsGzip": 157010,
     "composeWindowJs": 353719,
     "chunks": 14
+  },
+  "after": {
+    "totalJs": 690082,
+    "mainWindowJs": 514891,
+    "mainWindowJsGzip": 158389,
+    "composeWindowJs": 343924,
+    "chunks": 15
   }
 }

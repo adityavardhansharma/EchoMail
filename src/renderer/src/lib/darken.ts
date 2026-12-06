@@ -63,7 +63,20 @@ export function lightness(c: string): number | null {
 export type DarkBase = { bgL: number; inkL: number };
 
 /** One color, remapped for its role. Colors already fine on dark come back unchanged. */
+/** Mail repeats the same few colors hundreds of times: each is worked out once per role and base. */
+const colorMemo = new Map<string, string>();
+
 export function darkenColor(c: string, role: Role, base: DarkBase): string {
+  const key = `${role}|${base.bgL}|${base.inkL}|${c}`;
+  let v = colorMemo.get(key);
+  if (v === undefined) {
+    if (colorMemo.size > 4096) colorMemo.clear();
+    colorMemo.set(key, (v = darkenColorUncached(c, role, base)));
+  }
+  return v;
+}
+
+function darkenColorUncached(c: string, role: Role, base: DarkBase): string {
   const p = parse(c);
   if (!p || p.a === 0) return c;
   const [h, s, l] = toHsl(p);
@@ -102,29 +115,41 @@ export function darkenCss(css: string, base: DarkBase, skip: Role[] = []): strin
 const INLINE_BG = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i;
 
 /** The background an element sits on, as the mail set it inline (its own or the nearest ancestor's). */
-function surface(el: Element | null, stop: Element): string | null {
-  for (let e = el; e && e !== stop.parentElement; e = e.parentElement) {
-    const inline = (e.getAttribute("style") ?? "").match(INLINE_BG)?.[1];
-    const color = inline?.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b[a-z]+\b/i)?.[0];
-    const c = color && lightness(color) !== null ? color : e.getAttribute("bgcolor");
-    if (c && lightness(c) !== null && !/^(transparent)$/i.test(c)) return c;
-  }
-  return null;
+/** An element's own inline background, if it sets one. */
+function ownSurface(e: Element): string | null {
+  const inline = (e.getAttribute("style") ?? "").match(INLINE_BG)?.[1];
+  const color = inline?.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b[a-z]+\b/i)?.[0];
+  const c = color && lightness(color) !== null ? color : e.getAttribute("bgcolor");
+  return c && lightness(c) !== null && !/^(transparent)$/i.test(c) ? c : null;
+}
+
+/**
+ * The background an element sits on (its own or the nearest ancestor's). Memoized per element: a whole tree costs
+ * one look at each element instead of a walk to the top for every one.
+ */
+function surface(el: Element | null, stop: Element, memo: Map<Element, string | null>): string | null {
+  if (!el || el === stop.parentElement) return null;
+  const known = memo.get(el);
+  if (known !== undefined) return known;
+  const v = ownSurface(el) ?? surface(el.parentElement, stop, memo);
+  memo.set(el, v);
+  return v;
 }
 
 /**
  * A surface that stays as it is on dark (a bright brand button) and is light enough that its own text was chosen
  * to be dark: that text must stay dark too, or it ends up light-on-bright.
  */
-function onKeptSurface(el: Element, body: Element, base: DarkBase): boolean {
-  const bg = surface(el, body);
+function onKeptSurface(el: Element, body: Element, base: DarkBase, memo: Map<Element, string | null>): boolean {
+  const bg = surface(el, body, memo);
   return !!bg && darkenColor(bg, "bg", base) === bg && (lightness(bg) ?? 0) > 0.35;
 }
 
 /** Remaps every color the mail sets: style attributes, stylesheets, and the old bgcolor / font color attributes. */
 export function darkenTree(body: HTMLElement, base: DarkBase): void {
   // Decide which text keeps its color before any background is rewritten.
-  const keepText = new Set<Element>(Array.from(body.querySelectorAll("[style],font[color]")).filter((el) => onKeptSurface(el, body, base)));
+  const memo = new Map<Element, string | null>();
+  const keepText = new Set<Element>(Array.from(body.querySelectorAll("[style],font[color]")).filter((el) => onKeptSurface(el, body, base, memo)));
   for (const el of Array.from(body.querySelectorAll("[style]"))) {
     const css = el.getAttribute("style") ?? "";
     el.setAttribute("style", keepText.has(el) ? darkenCss(css, base, ["text"]) : darkenCss(css, base));

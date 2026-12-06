@@ -105,17 +105,10 @@ function kvStore(): Store {
         if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
         return snap;
       }
-      const [values, threads, outbox] = await Promise.all([kv.list(NS.values), kv.list(NS.threads), kv.get(NS.outbox, "list")]);
-      await Promise.all([
-        ...values.map(async (e) => {
-          const raw = await kv.get(NS.values, e.key);
-          if (raw) (written.set(`${NS.values}/${e.key}`, raw), (snap.values[e.key] = JSON.parse(raw)));
-        }),
-        ...threads.map(async (e) => {
-          const raw = await kv.get(NS.threads, e.key);
-          if (raw) (written.set(`${NS.threads}/${e.key}`, raw), (snap.threads[e.key] = JSON.parse(raw) as { at: number; value: unknown }));
-        }),
-      ]);
+      // Each namespace in one round trip (was a list, then one get per entry).
+      const [values, threads, outbox] = await Promise.all([kv.load(NS.values), kv.load(NS.threads), kv.get(NS.outbox, "list")]);
+      for (const e of values) (written.set(`${NS.values}/${e.key}`, e.value), (snap.values[e.key] = JSON.parse(e.value)));
+      for (const e of threads) (written.set(`${NS.threads}/${e.key}`, e.value), (snap.threads[e.key] = JSON.parse(e.value) as { at: number; value: unknown }));
       if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
       snap.savedAt = Math.max(0, ...threads.map((t) => t.mtime));
       return snap;

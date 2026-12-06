@@ -1,5 +1,7 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { SyncProvider, threadStore, useThreadList } from "../lib/syncStore";
+import { useSearch } from "../lib/search";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -123,9 +125,17 @@ const USAGE_LINK = "settings:usage";
 export function Shell() {
   return (
     <MailProvider>
-      <Window />
+      <Synced>
+        <Window />
+      </Synced>
     </MailProvider>
   );
+}
+
+/** The thread store for this signed-in session (lib/syncStore). */
+function Synced({ children }: { children: ReactNode }) {
+  const { token } = useMail();
+  return <SyncProvider token={token}>{children}</SyncProvider>;
 }
 
 function searchWords(q: string): string[] {
@@ -251,25 +261,23 @@ function Window() {
     route.view === "mail" && !isScreener && !spec.query
       ? { sessionToken: token, box: route.box, ...(route.addressId ? { addressId: route.addressId } : {}), ...(spec.kinds ? { kinds: spec.kinds } : {}) }
       : "skip";
-  const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: viewMode === "sections" ? 200 : 60 });
-  // The first page of each list is kept for offline reading; while offline (and still loading) it stands in.
-  const firstPage = useMemo(() => list.results.slice(0, 200), [list.results]);
-  const cachedList = useCached(
-    `list:${route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : "none"}`,
-    mailArgs !== "skip" && list.status !== "LoadingFirstPage" ? firstPage : undefined,
-  );
-  const listRows = list.status === "LoadingFirstPage" && cachedList ? cachedList : list.results;
+  // From the thread store (delta sync), not a subscription per list: switching folders, tabs or addresses is a
+  // local filter, and new mail updates it without re-sending the list.
+  const list = useThreadList(mailArgs === "skip" ? "skip" : { box: mailArgs.box, addressId: mailArgs.addressId, kinds: mailArgs.kinds });
+  // The store is itself kept on disk, so lists show offline (and at start) without a second copy per list.
+  const listRows = list.results;
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
-  const searchLive = useQuery(api.mail.search, searchQ ? { sessionToken: token, q: searchQ } : "skip");
+  const found = useSearch(token, searchQ);
+  const searchLive = found.local ? undefined : found.value;
   // While the next query loads, the last results stay up (same search screen or split), rather than a blank list.
   const searchCtx = route.view === "search" ? "search" : `split:${spec.key}`;
   const lastSearch = useRef<{ ctx: string; value: NonNullable<typeof searchLive> } | null>(null);
   useEffect(() => {
     if (searchLive) lastSearch.current = { ctx: searchCtx, value: searchLive };
   }, [searchLive, searchCtx]);
-  const search = searchLive ?? (searchQ && lastSearch.current?.ctx === searchCtx ? lastSearch.current.value : undefined);
+  const search = searchLive ?? found.value ?? (searchQ && lastSearch.current?.ctx === searchCtx ? lastSearch.current.value : undefined);
   const searchStarted = useRef(0);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   useEffect(() => {
@@ -322,30 +330,22 @@ function Window() {
   useEffect(() => setSpecIndex(0), [viewMode]);
 
   // ---------- notifications and badge ----------
-  const latest = useQuery(api.mail.latestInbound, { sessionToken: token });
-  const seen = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!latest) return;
-    if (!seen.current) {
-      seen.current = new Set(latest.map((m) => m.id));
-      return;
-    }
-    // Mail arrives in batches (convex/inbound.ts): one notification per batch, however many messages it holds.
-    const fresh = [];
-    for (const m of [...latest].reverse()) {
-      if (seen.current.has(m.id)) continue;
-      seen.current.add(m.id);
-      if (m.folder === "spam" || m.folder === "screener" || m.folder === "archive" || m.folder === "trash") continue;
-      if (Date.now() - m.date < 15 * 60_000) fresh.push(m);
-    }
-    const newest = fresh[fresh.length - 1];
-    if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
-    else if (newest) {
-      const names = [...new Set(fresh.map((m) => who(m.from)))];
-      const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
-      window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
-    }
-  }, [latest]);
+  // New mail from the thread store's change feed (no separate query re-sent on every arrival). Mail arrives in
+  // batches (convex/inbound.ts): one notification per batch, however many messages it holds.
+  useEffect(
+    () =>
+      threadStore.onArrivals((arrivals) => {
+        const fresh = arrivals.filter((m) => !["spam", "screener", "archive", "trash"].includes(m.folder) && Date.now() - m.date < 15 * 60_000);
+        const newest = fresh[fresh.length - 1];
+        if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
+        else if (newest) {
+          const names = [...new Set(fresh.map((m) => who(m.from)))];
+          const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+          window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
+        }
+      }),
+    [],
+  );
   useEffect(() => {
     if (counts) window.echo.mail.setBadge(counts.inbox);
   }, [counts]);
