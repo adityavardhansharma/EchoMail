@@ -392,6 +392,12 @@ export function ThreadView({
     scroller.current?.scrollTo({ top: 0 });
   }, [threadId]);
 
+  // Which messages start open, decided once per opened thread: the latest and the first unread one. Every unread
+  // message used to open (an iframe and a body fetch each) and then close again a moment later, when opening the
+  // thread marked it read. The rest show as one-line rows and open on click.
+  const openAtStart = useRef<{ threadId: string; first: string | null } | null>(null);
+  if (t && openAtStart.current?.threadId !== t.id) openAtStart.current = { threadId: t.id, first: t.messages.find((m) => m.unread)?.id ?? null };
+
   if (t === undefined)
     return (
       <div className="pane" aria-busy>
@@ -490,7 +496,7 @@ export function ThreadView({
             return h ? <HighlightCard h={h} /> : null;
           })()}
           {t.messages.map((m) => {
-            const open = m.id === last.id || m.unread || expanded.has(m.id);
+            const open = m.id === last.id || m.id === openAtStart.current?.first || expanded.has(m.id);
             if (!open)
               return (
                 <button key={m.id} className="cm" onClick={() => setExpanded((s) => new Set(s).add(m.id))}>
