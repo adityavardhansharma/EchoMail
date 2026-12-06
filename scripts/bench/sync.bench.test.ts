@@ -98,8 +98,8 @@ run("sync: a burst of new mail", () => {
       };
       follow(after);
       await sleep(1500);
-      meters.old = { bytes: 0, updates: 0 }; // the initial results aren't the burst's cost
-      meters.new = { bytes: 0, updates: 0 };
+      // The initial results aren't the burst's cost. Reset in place: the subscriptions hold these objects.
+      for (const m of Object.values(meters)) Object.assign(m, { bytes: 0, updates: 0 });
 
       const t0 = performance.now();
       convexRun("benchSeed:burst", { userId, n: BURST, tag: `${tag}${batched ? "B" : "U"}`, batched });
