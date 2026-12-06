@@ -63,7 +63,7 @@ run("Phases 4 and 5 on a live deployment", () => {
     const id = `em_p45_${sfx}_${++n}`;
     fake.inbound.set(id, { id, message_id: `<p45-${n}-${sfx}@x.test>`, text: e.text ?? "Hello.", headers: {}, ...e });
     await deliverEvent("owner", "email.received", { email_id: id });
-    return JSON.parse(await waitFor(async () => convexRun("mail:seen", { resendId: id }), (o) => !!o.trim() && o.trim() !== "null")) as string;
+    return JSON.parse(await waitFor(async () => convexRun("mail:seen", { resendId: id }), (o) => !!o.trim() && o.trim() !== "null" && !o.includes("queued"))) as string;
   };
   const sentSince = (i: number) => fake.sent.slice(i) as Sent[];
 

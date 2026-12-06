@@ -62,7 +62,7 @@ run("Phase 3 aliases on a live deployment", () => {
     const id = `em_p3_${sfx}_${++n}`;
     fake.inbound.set(id, { id, message_id: `<p3-${n}-${sfx}@x.test>`, text: e.text ?? "Hello.", headers: {}, ...e });
     await deliver({ email_id: id });
-    const out = await waitFor(async () => convexRun("mail:seen", { resendId: id }), (o) => !!o.trim() && o.trim() !== "null");
+    const out = await waitFor(async () => convexRun("mail:seen", { resendId: id }), (o) => !!o.trim() && o.trim() !== "null" && !o.includes("queued"));
     return JSON.parse(out) as string;
   };
   const aliases = async () => (await client.query(api.aliases.list, { sessionToken: token }))!;
