@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Turns scripts/bench/results/*.json into markdown tables (before → after), for a PR description or a release note.
 //   node scripts/bench/report.mjs [tag]     reads <name>.<tag>.json when a tag is given
+import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = join(new URL(".", import.meta.url).pathname, "results");
+const dir = join(fileURLToPath(new URL(".", import.meta.url)), "results");
 const tag = process.argv[2];
 const load = (name) => {
   const p = join(dir, `${name}${tag ? `.${tag}` : ""}.json`);

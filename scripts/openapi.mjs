@@ -2,12 +2,13 @@
 // The Convex functions the native helper calls over HTTP, described as OpenAPI (helper/openapi/convex-spec.yaml).
 //   pnpm openapi           regenerate from the configured deployment (the local backend while developing)
 //   pnpm openapi --check   CI: every Convex path the Go code calls is in the committed spec
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const spec = join(root, "helper", "openapi", "convex-spec.yaml");
 
 function goFiles(dir) {

@@ -5,13 +5,14 @@
 // The "before" side is `main` built in a temporary worktree (git worktree add), measured the same way.
 // Needs: the local backend (CONVEX_AGENT_MODE=anonymous pnpm exec convex dev) with ECHOMAIL_BENCH=1 set on it,
 // Go, and a desktop session for the app benchmark (it opens a window for ~30 s).
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = join(root, "scripts", "bench", "results");
 mkdirSync(OUT, { recursive: true });
 const LOCAL = "http://127.0.0.1:3210";
