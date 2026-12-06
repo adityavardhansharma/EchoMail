@@ -9,6 +9,7 @@ export function installDevBridge() {
     platform: "browser",
     device: "Browser preview",
     window: { minimize() {}, toggleMaximize() {}, close() {} },
+    spellcheckOn() {},
     session: {
       get: async () => sessionStorage.getItem(KEY),
       set: async (t) => (sessionStorage.setItem(KEY, t), false),

@@ -96,7 +96,7 @@ function appWindow(opts: { width: number; height: number; minWidth: number; minH
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      spellcheck: true,
+      spellcheck: true, // the checker itself stays off until a draft opens (IPC.spellcheckOn)
     },
   });
   lockDown(win.webContents);
@@ -213,6 +213,9 @@ function registerIpc() {
   });
 
   handle(IPC.sessionGet, () => getSession());
+  on(IPC.spellcheckOn, () => {
+    if (!session.defaultSession.isSpellCheckerEnabled()) session.defaultSession.setSpellCheckerEnabled(true);
+  });
   ipcMain.on(IPC.sessionInitial, (e) => {
     e.returnValue = trusted(e) ? getSession() : undefined;
   });
@@ -382,6 +385,8 @@ if (MCP_MODE && nativeMcp) {
   });
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  // No dictionary download or Hunspell until someone writes: most launches are for reading.
+  session.defaultSession.setSpellCheckerEnabled(false);
   handleImageScheme();
   registerIpc();
   getSession(); // read the token while the renderer process starts, so the preload gets it without waiting

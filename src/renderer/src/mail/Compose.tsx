@@ -218,6 +218,7 @@ export function Compose({
 }) {
   const { token, say } = useMail();
   const offline = useOffline();
+  useEffect(() => window.echo.spellcheckOn?.(), []); // the checker loads with the first draft, not at launch
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
   const save = useMutation(api.drafts.save);
   const discard = useMutation(api.drafts.discard);

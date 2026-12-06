@@ -25,6 +25,7 @@ const bridge: EchoBridge = {
       }
     })(),
   },
+  spellcheckOn: () => ipcRenderer.send(IPC.spellcheckOn),
   mcpCommand: () => ipcRenderer.invoke(IPC.mcpCommand) as Promise<{ command: string; args: string[] }>,
   resend: {
     connect: () => ipcRenderer.invoke(IPC.resendConnect) as Promise<OAuthResult>,

@@ -53,6 +53,8 @@ export interface EchoBridge {
     /** The stored token, read before the first render (undefined when unknown: then use get()). */
     initial: string | null | undefined;
   };
+  /** Turns the spellchecker on (off at launch, so reading-only sessions never load it). */
+  spellcheckOn(): void;
   /** How an AI agent app should start EchoMail's MCP server on this machine. */
   mcpCommand(): Promise<{ command: string; args: string[] }>;
   resend: {
@@ -169,6 +171,7 @@ export const IPC = {
   cacheWrite: "offline:write",
   cacheClear: "offline:clear",
   sessionInitial: "session:initial",
+  spellcheckOn: "spellcheck:on",
   saveAttachment: "files:save-attachment",
   prepareDragAttachment: "files:prepare-drag-attachment",
   prefetch: "files:prefetch",
