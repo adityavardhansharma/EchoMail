@@ -140,7 +140,8 @@ export default defineSchema({
     agentKeyId: v.optional(v.id("agentKeys")), // a short-lived session the agent gateway opened for one call
   })
     .index("by_token", ["tokenHash"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_expires", ["expiresAt"]),
 
   recoveryCodes: defineTable({
     userId: v.id("users"),
@@ -340,7 +341,9 @@ export default defineSchema({
     spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
     aliasId: v.optional(v.id("aliases")),
     auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
-    searchText: v.string(),
+    // Legacy: new messages keep searchable text in `searchDocs` and bodies in `messageBodies`, so this doc stays
+    // small (it is rewritten on every read/star/move). Old rows keep it until the backfill moves it.
+    searchText: v.optional(v.string()),
     hasAttachments: v.boolean(),
     // Denormalized from the thread so search can filter on them.
     folder,
@@ -360,7 +363,64 @@ export default defineSchema({
     .index("by_user_date", ["userId", "date"])
     .index("by_from", ["userId", "fromAddress", "date"])
     .index("by_from_domain", ["userId", "fromDomain", "date"])
+    .index("by_user_direction_date", ["userId", "direction", "date"])
     .searchIndex("search", { searchField: "searchText", filterFields: ["userId", "folder", "addressId", "hasAttachments"] }),
+
+  // A message's body, written once and never patched: subscriptions on it never re-run, and the client caches it
+  // forever by message id. Big HTML still lives in storage (messages.bodyBlob).
+  messageBodies: defineTable({
+    userId: v.id("users"),
+    messageId: v.id("messages"),
+    text: v.optional(v.string()),
+    html: v.optional(v.string()),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_user", ["userId"]),
+
+  // Full-text search, one row per message. Only its filter fields ever change (folder, thread, inbox).
+  searchDocs: defineTable({
+    userId: v.id("users"),
+    messageId: v.id("messages"),
+    threadId: v.id("threads"),
+    date: v.number(),
+    folder,
+    addressId: v.optional(v.id("addresses")),
+    hasAttachments: v.boolean(),
+    searchText: v.string(),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_user", ["userId"])
+    .searchIndex("search", { searchField: "searchText", filterFields: ["userId", "folder", "addressId", "hasAttachments"] }),
+
+  // Sidebar counts, kept up to date by triggers on threads and drafts (convex/functions.ts) instead of scanning.
+  userCounters: defineTable({
+    userId: v.id("users"),
+    inboxUnread: v.number(), // visible inbox threads that are unread
+    inboxVisible: v.number(), // visible inbox threads
+    byAddress: v.record(v.string(), v.number()), // unread visible inbox threads per address id
+    byKind: v.record(v.string(), v.number()), // unread visible inbox threads per kind
+    later: v.number(),
+    aside: v.number(),
+    snoozed: v.number(),
+    screener: v.number(),
+    spam: v.number(),
+    labels: v.array(v.object({ label: v.string(), n: v.number() })), // labels on inbox threads
+    drafts: v.number(),
+    scheduled: v.number(),
+    building: v.optional(v.boolean()), // a recount is in progress: counts.ts keeps scanning until it's done
+  }).index("by_user", ["userId"]),
+
+  // Progress of long-running data jobs (migrations.ts), so they resume and so triggers know what's been counted.
+  migrationState: defineTable({
+    name: v.string(),
+    phase: v.string(),
+    start: v.number(), // rows created at or after this aren't scanned: triggers count them as they happen
+    threadsUpTo: v.number(), // _creationTime of the last thread counted
+    draftsUpTo: v.number(),
+    cursor: v.union(v.string(), v.null()),
+    processed: v.number(),
+    updatedAt: v.number(),
+  }).index("by_name", ["name"]),
 
   attachments: defineTable({
     userId: v.id("users"),
@@ -390,6 +450,7 @@ export default defineSchema({
     at: v.number(),
   })
     .index("by_resend", ["resendId"])
+    .index("by_at", ["at"])
     .index("by_user", ["userId"]),
 
   drafts: defineTable({
@@ -765,5 +826,7 @@ export default defineSchema({
     tokenHash: v.string(),
     fingerprint: v.string(), // sha256 of the selector and action it was issued for
     expiresAt: v.number(),
-  }).index("by_token", ["tokenHash"]),
+  })
+    .index("by_token", ["tokenHash"])
+    .index("by_expires", ["expiresAt"]),
 });
