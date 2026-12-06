@@ -354,6 +354,11 @@ if (MCP_MODE && nativeMcp) {
   // A second launch focuses the running app instead of starting another copy (and another helper, tray, shortcut).
   app.quit();
 } else app.whenReady().then(() => {
+  if (benchEnabled() && benchToken()) setSession(benchToken()!);
+  // The window first: its renderer process starts while the rest of main is set up. Everything below runs in this
+  // same tick, so it's all in place before the page can send its first request.
+  const win = createWindow();
+  if (benchEnabled()) runBench(win);
   app.on("second-instance", () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -361,15 +366,16 @@ if (MCP_MODE && nativeMcp) {
   });
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  initDragCleanup();
   handleImageScheme();
   registerIpc();
-  if (benchEnabled() && benchToken()) setSession(benchToken()!);
-  const win = createWindow();
-  if (benchEnabled()) runBench(win);
-  getSession(); // read the token while the page loads, so the renderer gets it synchronously
-  initHelper(); // start the native helper in the background
-  setImmediate(() => setupQuickAlias(() => mainWindow)); // tray + global shortcut after the window is on its way
+  getSession(); // read the token while the renderer process starts, so the preload gets it without waiting
+  // Not needed for the first frame: last run's drag files, the tray and global shortcut. The native helper starts
+  // once the page has loaded (or earlier, the first time something asks for it).
+  win.webContents.once("did-finish-load", () => setImmediate(initHelper));
+  setImmediate(() => {
+    initDragCleanup();
+    setupQuickAlias(() => mainWindow);
+  });
   app.on("activate", () => {
     if (!mainWindow) createWindow();
   });
