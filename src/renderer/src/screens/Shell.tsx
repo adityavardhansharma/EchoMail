@@ -1,5 +1,6 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { SyncProvider, useThreadList } from "../lib/syncStore";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -123,9 +124,17 @@ const USAGE_LINK = "settings:usage";
 export function Shell() {
   return (
     <MailProvider>
-      <Window />
+      <Synced>
+        <Window />
+      </Synced>
     </MailProvider>
   );
+}
+
+/** The thread store for this signed-in session (lib/syncStore). */
+function Synced({ children }: { children: ReactNode }) {
+  const { token } = useMail();
+  return <SyncProvider token={token}>{children}</SyncProvider>;
 }
 
 function searchWords(q: string): string[] {
@@ -251,7 +260,9 @@ function Window() {
     route.view === "mail" && !isScreener && !spec.query
       ? { sessionToken: token, box: route.box, ...(route.addressId ? { addressId: route.addressId } : {}), ...(spec.kinds ? { kinds: spec.kinds } : {}) }
       : "skip";
-  const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: viewMode === "sections" ? 200 : 60 });
+  // From the thread store (delta sync), not a subscription per list: switching folders, tabs or addresses is a
+  // local filter, and new mail updates it without re-sending the list.
+  const list = useThreadList(mailArgs === "skip" ? "skip" : { box: mailArgs.box, addressId: mailArgs.addressId, kinds: mailArgs.kinds });
   // The first page of each list is kept for offline reading; while offline (and still loading) it stands in.
   const firstPage = useMemo(() => list.results.slice(0, 200), [list.results]);
   const cachedList = useCached(
