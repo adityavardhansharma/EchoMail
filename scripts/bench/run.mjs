@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Before/after numbers for the perf work. Everything runs on this machine against the local Convex backend.
 //   pnpm bench               all of it
-//   pnpm bench convex|mcp|app|bundle
+//   pnpm bench convex|sync|mcp|app|bundle
 // The "before" side is `main` built in a temporary worktree (git worktree add), measured the same way.
 // Needs: the local backend (CONVEX_AGENT_MODE=anonymous pnpm exec convex dev) with ECHOMAIL_BENCH=1 set on it,
 // Go, and a desktop session for the app benchmark (it opens a window for ~30 s).
@@ -55,9 +55,10 @@ function build(dir) {
 }
 
 // ---------------- convex ----------------
-function convex() {
+/** The backend benchmarks (vitest files in scripts/bench); `only` picks one file by name. */
+function convex(only) {
   const keys = JSON.parse(sh("pnpm", ["exec", "convex", "env", "get", "ENCRYPTION_KEYS"], { env: localEnv }));
-  sh("pnpm", ["exec", "vitest", "run", "--config", "scripts/bench/vitest.config.ts"], {
+  sh("pnpm", ["exec", "vitest", "run", "--config", "scripts/bench/vitest.config.ts", ...(only ? [only] : [])], {
     stdio: "inherit",
     env: { ...localEnv, CONVEX_TEST_URL: LOCAL, TEST_ENCRYPTION_KEY: keys["1"] },
   });
@@ -247,6 +248,7 @@ async function app() {
 }
 
 if (which === "all" || which === "convex") convex();
+else if (which === "sync") convex("sync.bench");
 if (which === "all" || which === "bundle") bundle();
 if (which === "all" || which === "mcp") await mcp();
 if (which === "all" || which === "app") await app();
