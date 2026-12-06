@@ -35,9 +35,12 @@ export const changes = query({
       if (a.after + 1 < floor) return { head: a.after, changes: [], more: false, reset: true };
     }
     const page = rows.slice(0, CHANGES_MAX);
+    // A batch often writes the same thread more than once (made, then patched): only its last state is sent.
+    const last = new Map<string, number>();
+    page.forEach((r, i) => last.set(r.threadId, i));
     return {
       head: page[page.length - 1].seq,
-      changes: page.map((r) => ({ seq: r.seq, id: r.threadId, row: r.row as SyncRow | null })),
+      changes: page.filter((r, i) => last.get(r.threadId) === i).map((r) => ({ seq: r.seq, id: r.threadId, row: r.row as SyncRow | null })),
       more: rows.length > CHANGES_MAX,
       reset: false,
     };
