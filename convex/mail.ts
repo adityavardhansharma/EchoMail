@@ -15,7 +15,7 @@ import { SPAM_THRESHOLD } from "./lib/inboundSignals";
 import { ruleMatches } from "./lib/rules";
 import { countDone, settingsFor } from "./settings";
 import { listEntries, setListEntry, touchContacts } from "./people";
-import { matchesSender } from "./senderInboxes";
+import { matchesSender, noteInbound } from "./senderInboxes";
 import { matchesOperators, parseSearch } from "./lib/searchQuery";
 import { deleteBlobInMutation } from "./lib/storage";
 
@@ -778,6 +778,7 @@ export async function applyInbound(ctx: MutationCtx, m: ObjectType<typeof inboun
   });
   for (const a of attachments) await ctx.db.insert("attachments", { userId: m.userId, messageId: messageDocId, ...a, createdAt: Date.now() });
   if (t!.folder !== "spam") await touchContacts(ctx, m.userId, [m.from], "received", m.date, mine);
+  await noteInbound(ctx, m.userId, sender, t!);
   if (act.forwardTo.length && t!.folder !== "spam") {
     await ctx.scheduler.runAfter(0, internal.mailActions.forwardByRule, { messageId: messageDocId, to: act.forwardTo });
   }

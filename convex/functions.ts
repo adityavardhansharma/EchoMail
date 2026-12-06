@@ -78,8 +78,24 @@ async function applyDelta(
   await ctx.innerDb.patch(_id, tidy(next));
 }
 
+/** Counted in a sender inbox's unread number. */
+const inboxUnread = (t: Doc<"threads"> | null) => !!t && t.unread && t.folder === "inbox";
+
 triggers.register("threads", async (ctx, change) => {
   const d = change.newDoc ?? change.oldDoc;
+  // Sender inboxes this thread belongs to: keep their unread numbers current, and forget a deleted thread.
+  const was = inboxUnread(change.oldDoc);
+  const now = inboxUnread(change.newDoc);
+  if (was !== now || !change.newDoc) {
+    const members = await ctx.innerDb.query("senderInboxThreads").withIndex("by_thread", (q) => q.eq("threadId", change.id)).collect();
+    for (const m of members) {
+      if (was !== now) {
+        const s = await ctx.innerDb.get(m.inboxId);
+        if (s && s.unread !== undefined) await ctx.innerDb.patch(s._id, { unread: Math.max(0, s.unread + (now ? 1 : -1)) });
+      }
+      if (!change.newDoc) await ctx.innerDb.delete(m._id);
+    }
+  }
   await applyDelta(ctx, d.userId, { table: "threads", createdAt: d._creationTime }, (c) => {
     if (change.oldDoc) threadContribution(change.oldDoc, c, -1);
     if (change.newDoc) threadContribution(change.newDoc, c, 1);

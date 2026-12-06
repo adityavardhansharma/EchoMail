@@ -604,7 +604,19 @@ export default defineSchema({
     includeReplies: v.boolean(),
     order: v.number(),
     createdAt: v.number(),
+    // Unread threads in the inbox from these senders, kept current (convex/functions.ts) instead of counted by a
+    // scan on every read. Unset until the inbox has been indexed into senderInboxThreads.
+    unread: v.optional(v.number()),
   }).index("by_user", ["userId", "order"]),
+
+  /** Which threads belong to which sender inbox (any message in the thread from a matching sender). */
+  senderInboxThreads: defineTable({
+    userId: v.id("users"),
+    inboxId: v.id("senderInboxes"),
+    threadId: v.id("threads"),
+  })
+    .index("by_inbox", ["inboxId", "threadId"])
+    .index("by_thread", ["threadId"]),
 
   /** Custom splits for the Split view: a name and a search query. */
   splits: defineTable({
