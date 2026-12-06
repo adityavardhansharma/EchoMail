@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { request, type IncomingMessage } from "node:http";
+import { Agent, request, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
@@ -28,6 +28,8 @@ let child: ChildProcess | null = null;
 let conn: Conn | null = null;
 let starting: Promise<Conn | null> | null = null;
 let failures = 0;
+/** Reused connections to the helper (image, blob and kv requests come in bursts). Replaced when it restarts. */
+let agent = new Agent({ keepAlive: true, maxSockets: 16 });
 let stopping = false;
 
 /**
@@ -116,6 +118,8 @@ async function start(): Promise<Conn | null> {
       if (child === p) {
         child = null;
         conn = null;
+        agent.destroy();
+        agent = new Agent({ keepAlive: true, maxSockets: 16 });
       }
       done(null);
       if (!stopping) failures++;
@@ -167,7 +171,7 @@ export async function helperRequest(
   }
   const target = c.network === "unix" ? { socketPath: c.addr } : { host: c.addr.split(":")[0], port: Number(c.addr.split(":").pop()) };
   return new Promise((resolve) => {
-    const req = request({ ...target, method, path, headers, signal: opts.signal }, (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res }));
+    const req = request({ ...target, agent, method, path, headers, signal: opts.signal }, (res) => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res }));
     req.on("error", () => resolve(null));
     req.end(payload);
   });
