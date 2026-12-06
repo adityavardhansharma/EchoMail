@@ -288,16 +288,9 @@ func (s *server) resolveURLs(ctx context.Context, sess, kind string, ids []strin
 	return out.URLs, nil
 }
 
+// resolveOne goes through the batcher, so concurrent misses share one Convex call.
 func (s *server) resolveOne(ctx context.Context, sess, kind, id string) (blobURL, error) {
-	urls, err := s.resolveURLs(ctx, sess, kind, []string{id})
-	if err != nil {
-		return blobURL{}, err
-	}
-	u, ok := urls[id]
-	if !ok || u.URL == "" {
-		return blobURL{}, fmt.Errorf("%w: no such blob", ErrNotFound)
-	}
-	return u, nil
+	return s.urls.get(ctx, sess, kind, id)
 }
 
 // checkStorageURL accepts https URLs on the configured storage hosts (any host when none are configured),

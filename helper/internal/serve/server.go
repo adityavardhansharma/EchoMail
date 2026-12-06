@@ -85,6 +85,8 @@ type server struct {
 	img     *imageProxy
 	drag    *dragDirs
 
+	urls *urlBatcher
+
 	fmu      sync.Mutex
 	flights  map[string]*flight
 	prefetch chan struct{}
@@ -136,6 +138,7 @@ func newServer(ctx context.Context, cfg Config, rawKey []byte, log *slog.Logger,
 		prefetch: make(chan struct{}, 4),
 	}
 	s.img = newImageProxy(ctx, imgs, log, o.imgLookup, o.imgBlocked)
+	s.urls = newURLBatcher(ctx, s.resolveURLs)
 	return s, nil
 }
 
