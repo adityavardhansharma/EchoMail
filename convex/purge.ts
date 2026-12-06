@@ -1,6 +1,7 @@
 // Account deletion: removes everything a user owns, a bounded chunk per call so each mutation stays small.
 import { v } from "convex/values";
-import { internalMutation, type MutationCtx } from "./_generated/server";
+import { type MutationCtx } from "./_generated/server";
+import { internalMutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { deleteBlobInMutation } from "./lib/storage";
 

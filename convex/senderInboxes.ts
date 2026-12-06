@@ -1,7 +1,8 @@
 // Sender inboxes: any sender (exact address or whole domain) as its own inbox in the sidebar.
 // A saved filter over messages indexed by sender address and sender domain — no Resend calls.
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { isSharedProvider } from "./lib/inboundSignals";

@@ -1,6 +1,7 @@
 // Contacts (built from correspondence) and per-sender allow / block lists.
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";

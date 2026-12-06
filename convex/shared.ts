@@ -2,7 +2,9 @@
 // owner's Resend connection. The team assigns threads, sets open / pending / done, leaves internal notes,
 // and sees who is viewing or replying.
 import { v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
+import { bodyOf } from "./lib/messages";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { teamAccess, threadAccess, type TeamRole } from "./lib/team";
@@ -267,7 +269,7 @@ export const startReply = mutation({
     const existing = (await ctx.db.query("drafts").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect()).find((d) => d.userId === userId && d.mode === a.mode && !d.sending);
     if (existing) return existing._id;
     const fromLabel = m.from.name ? `${m.from.name} <${m.from.address}>` : m.from.address;
-    const original = m.text ?? m.snippet;
+    const original = (await bodyOf(ctx, m)).text ?? m.snippet;
     let to = "";
     let cc = "";
     let subject = replySubject(m.subject);

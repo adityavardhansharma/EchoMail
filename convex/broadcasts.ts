@@ -3,9 +3,11 @@
 // Delivery, opens, clicks, bounces and complaints come back through the webhook and fill the report.
 // Replies land in the chosen inbox, threaded under one "broadcast" thread.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { insertMessage } from "./lib/messages";
 import { broadcastBlock } from "./schema";
 import { segmentV } from "./lists";
 import { fail, maybeUser, requireUser } from "./lib/auth";
@@ -241,7 +243,7 @@ async function rootThread(ctx: MutationCtx, b: Doc<"broadcasts">, from: Doc<"add
     lastSentAt: now,
     broadcastId: b._id,
   });
-  await ctx.db.insert("messages", {
+  await insertMessage(ctx, {
     userId: b.userId,
     threadId,
     addressId: inbox._id,

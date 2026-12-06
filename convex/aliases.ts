@@ -1,7 +1,8 @@
 // Aliases: private addresses that deliver to an inbox and/or verified outside mailboxes,
 // reverse aliases for replying from outside, and catch-all on a domain.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";

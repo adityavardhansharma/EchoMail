@@ -1,7 +1,8 @@
 // Cleanup: every sender ranked by how much they send and how much of it you read, with one-key fixes.
 // All of it is computed here from mail already stored; nothing about your senders leaves Convex.
 import { v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { maybeUser, requireUser } from "./lib/auth";
 import { domainOf } from "./lib/mail";

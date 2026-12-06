@@ -1,6 +1,7 @@
 // Domains as Resend reports them, plus the addresses (inboxes) on each.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalQuery, query } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dnsRecord, viewMode } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";

@@ -1,7 +1,9 @@
 // Phase 6: the data side of the agent gateway (convex/agent.ts). Everything here is internal: agents never call it
 // directly. Keys, usage windows, delegated sessions, thread selection, the activity log and undo.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { searchPage, searchTextOf } from "./lib/messages";
+import { internalMutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ruleCondition, threadSnapshot } from "./schema";
 import { matchesOperators, parseSearch, type ParsedSearch } from "./lib/searchQuery";
@@ -111,13 +113,12 @@ export const sweepSessions = internalMutation({
   handler: async (ctx) => {
     const now = Date.now();
     let n = 0;
-    for (const s of await ctx.db.query("sessions").collect()) {
-      if (s.agentKeyId && s.expiresAt < now) {
-        await ctx.db.delete(s._id);
-        n++;
-      }
+    // Expired sessions of any kind (agent calls and signed-out devices), oldest first, by index.
+    for (const s of await ctx.db.query("sessions").withIndex("by_expires", (i) => i.lt("expiresAt", now)).take(500)) {
+      await ctx.db.delete(s._id);
+      n++;
     }
-    for (const c of await ctx.db.query("agentConfirms").collect()) if (c.expiresAt < now) await ctx.db.delete(c._id);
+    for (const c of await ctx.db.query("agentConfirms").withIndex("by_expires", (i) => i.lt("expiresAt", now)).take(500)) await ctx.db.delete(c._id);
     return n;
   },
 });
@@ -239,15 +240,7 @@ export const selectPage = internalQuery({
 
     const folderFilter = isReal(p.in) ? p.in : undefined;
     const res = p.text
-      ? await ctx.db
-          .query("messages")
-          .withSearchIndex("search", (s) => {
-            let x = s.search("searchText", p.text).eq("userId", a.userId);
-            if (folderFilter) x = x.eq("folder", folderFilter);
-            if (p.hasAttachment) x = x.eq("hasAttachments", true);
-            return x;
-          })
-          .paginate(opts)
+      ? await searchPage(ctx, { userId: a.userId, text: p.text, folder: folderFilter, hasAttachments: p.hasAttachment || undefined }, opts)
       : await ctx.db.query("messages").withIndex("by_user_date", (i) => i.eq("userId", a.userId)).order("desc").paginate(opts);
     const seen = new Set<string>();
     const threads = new Map<string, Doc<"threads"> | null>();
@@ -442,7 +435,7 @@ export const inboundSince = internalQuery({
       if (m.direction !== "in") continue;
       if (!matchesOperators(p, { ...m, recipientAddress: m.recipientAddress })) continue;
       if (words.length) {
-        const hay = (m.searchText ?? `${m.subject} ${m.text ?? ""}`).toLowerCase();
+        const hay = (await searchTextOf(ctx, m)).toLowerCase();
         if (!words.every((w) => hay.includes(w))) continue;
       }
       out.push({ messageId: m._id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, recipient: m.recipientAddress ?? null });
