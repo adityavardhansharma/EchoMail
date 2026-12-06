@@ -199,7 +199,7 @@ function Window() {
   const addresses = addressList ?? NONE;
   const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? NONE;
   const splits = useQuery(api.splits.list, { sessionToken: token }) ?? NONE;
-  const aliasData = useQuery(api.aliases.list, { sessionToken: token });
+  const aliasesOn = useQuery(api.aliases.onCount, { sessionToken: token });
   const team = useQuery(api.shared.mine, { sessionToken: token });
   const heartbeat = useMutation(api.shared.heartbeat);
   const [replyThread, setReplyThread] = useState<Id<"threads"> | null>(null);
@@ -1175,7 +1175,7 @@ function Window() {
           <Sidebar
             username={username}
             route={route}
-            aliasesOn={aliasData?.on ?? 0}
+            aliasesOn={aliasesOn ?? 0}
             resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
             counts={counts}
             showScreener={!!settings?.screener}

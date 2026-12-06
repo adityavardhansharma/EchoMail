@@ -653,6 +653,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_user", ["userId", "createdAt"])
+    .index("by_user_status", ["userId", "status"])
     .index("by_address", ["address"])
     .index("by_disable_token", ["disableToken"])
     .index("by_disable_hash", ["disableTokenHash"]),

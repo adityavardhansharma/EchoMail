@@ -102,6 +102,16 @@ export const list = query({
   },
 });
 
+/** How many aliases are on, for the sidebar: one index range, without loading every alias and its domain. */
+export const onCount = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return 0;
+    return (await ctx.db.query("aliases").withIndex("by_user_status", (i) => i.eq("userId", userId).eq("status", "on")).take(MAX_ALIASES)).length;
+  },
+});
+
 /** Aliases you can send from (the From picker). */
 export const sendable = query({
   args: { sessionToken: v.string() },
