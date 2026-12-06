@@ -69,7 +69,8 @@ const kvKey = (k: string) => k.replace(/[^A-Za-z0-9._:-]/g, (c) => `-${c.charCod
  * Without it: the single encrypted snapshot of older versions.
  */
 type Store = {
-  load(): Promise<Snapshot>;
+  /** What was kept. Without `mail`, only the outbox (offline reading is off: the rest would be thrown away). */
+  load(mail: boolean): Promise<Snapshot>;
   value(key: string, v: unknown): void;
   thread(id: string, at: number, v: unknown): void;
   dropThread(id: string): void;
@@ -97,8 +98,13 @@ function kvStore(): Store {
     timer ??= setTimeout(flush, SAVE_DELAY_MS);
   };
   return {
-    async load() {
+    async load(mail) {
       const snap = empty();
+      if (!mail) {
+        const outbox = await kv.get(NS.outbox, "list");
+        if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
+        return snap;
+      }
       const [values, threads, outbox] = await Promise.all([kv.list(NS.values), kv.list(NS.threads), kv.get(NS.outbox, "list")]);
       await Promise.all([
         ...values.map(async (e) => {
@@ -213,11 +219,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   // Load what was kept (the outbox always; mail only with the setting on).
   useEffect(() => {
     let alive = true;
-    void (async () => {
+    const run = async () => {
       const native = await window.echo.offline.kv.available().catch(() => false);
       const s: Store = native ? kvStore() : snapshotStore(() => snap.current, () => readingRef.current);
       try {
-        const loaded = await s.load();
+        const loaded = await s.load(readingRef.current);
         if (!alive) return;
         snap.current = readingRef.current ? loaded : { ...empty(), outbox: loaded.outbox ?? [] };
         setStatus({ savedAt: readingRef.current ? loaded.savedAt : 0, kept: Object.keys(snap.current.threads).length });
@@ -226,9 +232,19 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         /* unreadable: start fresh */
       }
       store.current = s;
-    })();
+    };
+    // With offline reading on, kept mail may be what the first frames show: load it now. Otherwise only the outbox
+    // is waiting, and it can wait until the inbox is on screen.
+    if (readingRef.current) {
+      void run();
+      return () => {
+        alive = false;
+      };
+    }
+    const idle = requestIdleCallback(() => void run(), { timeout: 2000 });
     return () => {
       alive = false;
+      cancelIdleCallback(idle);
     };
   }, []);
 
