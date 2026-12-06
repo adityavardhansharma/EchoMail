@@ -46,13 +46,17 @@ class ThreadStore {
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   };
   getVersion = () => this.version;
   /** New mail as the feed brings it (not what's loaded at start or paged in). */
   onArrivals = (fn: (a: Arrival[]) => void) => {
     this.arrivalListeners.add(fn);
-    return () => this.arrivalListeners.delete(fn);
+    return () => {
+      this.arrivalListeners.delete(fn);
+    };
   };
   private emit() {
     this.version++;
@@ -339,18 +343,22 @@ export function useThreadList(args: ListArgs | "skip") {
   // request, and merged in. Its later changes come through the feed like any other.
   const sparse = args !== "skip" && threadStore.ready && !threadStore.complete && results.length < SPARSE;
   useEffect(() => {
-    if (!sparse || args === "skip" || !api_ || firstPages.has(key)) return;
+    if (!sparse || key === "skip" || !api_ || firstPages.has(key)) return;
+    const a = args as ListArgs;
     setFetching(true);
     const p = convex
-      .query(api.mail.listThreads, { sessionToken: api_.token, box: args.box, addressId: args.addressId as never, kinds: args.kinds as never, label: args.label, paginationOpts: { numItems: 60, cursor: null }, full: true })
+      .query(api.mail.listThreads, { sessionToken: api_.token, box: a.box, addressId: a.addressId as never, kinds: a.kinds as never, label: a.label, paginationOpts: { numItems: 60, cursor: null }, full: true })
       .then((res) => threadStore.merge(res.page as SyncRow[]))
-      .catch(() => firstPages.delete(key))
+      .catch(() => {
+        firstPages.delete(key); // try again next time the list is shown
+      })
       .finally(() => setFetching(false));
     firstPages.set(key, p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sparse, key, api_, convex]);
   const status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted" =
     args === "skip" || !threadStore.ready || (fetching && results.length === 0) ? "LoadingFirstPage" : threadStore.complete ? "Exhausted" : api_?.loadingOlder ? "LoadingMore" : "CanLoadMore";
-  const loadMore = useCallback(() => void api_?.loadOlder(), [api_]);
+  // Same call shape as usePaginatedQuery's loadMore; the page size is the store's own.
+  const loadMore = useCallback((_n?: number) => void api_?.loadOlder(), [api_]);
   return { results, status, loadMore, isLoading: status === "LoadingFirstPage" || status === "LoadingMore" };
 }
