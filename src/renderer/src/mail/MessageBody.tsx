@@ -122,12 +122,19 @@ function useFrameHeight(doc: string | null) {
     const frame = ref.current;
     if (!frame || !doc) return;
     let obs: ResizeObserver | undefined;
+    let frameReq = 0;
+    // A newsletter's 40 images loading, plus resize callbacks, each asked for a layout read. They're folded into
+    // one read per animation frame.
     const measure = () => {
-      const d = frame.contentDocument;
-      if (!d?.documentElement) return;
-      // Measure the content, not the frame: shrink-wrap the root so a tall frame doesn't report its own height.
-      const h = Math.ceil(Math.max(d.body?.scrollHeight ?? 0, d.documentElement.getBoundingClientRect().height));
-      if (h > 0) setHeight(h);
+      if (frameReq) return;
+      frameReq = requestAnimationFrame(() => {
+        frameReq = 0;
+        const d = frame.contentDocument;
+        if (!d?.documentElement) return;
+        // Measure the content, not the frame: shrink-wrap the root so a tall frame doesn't report its own height.
+        const h = Math.ceil(Math.max(d.body?.scrollHeight ?? 0, d.documentElement.getBoundingClientRect().height));
+        if (h > 0) setHeight((cur) => (cur === h ? cur : h));
+      });
     };
     const attach = () => {
       const d = frame.contentDocument;
@@ -144,6 +151,7 @@ function useFrameHeight(doc: string | null) {
     return () => {
       frame.removeEventListener("load", attach);
       obs?.disconnect();
+      if (frameReq) cancelAnimationFrame(frameReq);
     };
   }, [doc]);
   return { ref, height };
