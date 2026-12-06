@@ -1,0 +1,17 @@
+{
+  "at": "2026-12-05T01:12:03.493Z",
+  "before": {
+    "totalJs": 1398739,
+    "mainWindowJs": 1398739,
+    "mainWindowJsGzip": 292206,
+    "composeWindowJs": 1398739,
+    "chunks": 1
+  },
+  "after": {
+    "totalJs": 683379,
+    "mainWindowJs": 510305,
+    "mainWindowJsGzip": 157010,
+    "composeWindowJs": 353719,
+    "chunks": 14
+  }
+}

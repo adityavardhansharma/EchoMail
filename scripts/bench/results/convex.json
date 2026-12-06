@@ -1,0 +1,50 @@
+{
+  "at": "2026-12-05T01:07:53.558Z",
+  "open": {
+    "before": {
+      "bytes": 830380,
+      "ms": 40.1,
+      "note": "mail.thread after a change, 10 msgs × 80 KB: re-run and re-sent on every read/star/move"
+    },
+    "after": {
+      "bytes": 6471,
+      "ms": 26.5,
+      "bodyBytes": 82482,
+      "bodyMs": 3,
+      "note": "mail.threadMeta (re-sent on changes) + mail.body per open message (never changes, cached)"
+    }
+  },
+  "markRead": {
+    "before": {
+      "ms": 52.3,
+      "resentBytes": 830391
+    },
+    "after": {
+      "ms": 37.9,
+      "resentBytes": 6482
+    }
+  },
+  "archive": {
+    "before": {
+      "ms": 110.3
+    },
+    "after": {
+      "ms": 101.9
+    }
+  },
+  "counts": {
+    "before": {
+      "ms": 291.3,
+      "docsRead": "≈5,000 + 5×999 + 500 + drafts"
+    },
+    "after": {
+      "ms": 14.9,
+      "docsRead": 1
+    },
+    "inboxUnread": 1499
+  },
+  "search": {
+    "ms": 3.8,
+    "results": 60
+  }
+}
