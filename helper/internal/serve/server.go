@@ -123,12 +123,19 @@ func newServer(ctx context.Context, cfg Config, rawKey []byte, log *slog.Logger,
 	if storage == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.ResponseHeaderTimeout = 30 * time.Second
-		tr.MaxIdleConnsPerHost = 4
+		tr.MaxIdleConnsPerHost = 16
+		tr.ForceAttemptHTTP2 = true
 		tr.IdleConnTimeout = 30 * time.Second
 		storage = &http.Client{Transport: tr}
 	}
 	storage.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	cc := &http.Client{Timeout: 30 * time.Second}
+	// Convex: one warm pool (HTTP/2 when offered), so back-to-back actions skip new TLS handshakes.
+	ct := http.DefaultTransport.(*http.Transport).Clone()
+	ct.ForceAttemptHTTP2 = true
+	ct.MaxIdleConns = 32
+	ct.MaxIdleConnsPerHost = 16
+	ct.IdleConnTimeout = 90 * time.Second
+	cc := &http.Client{Timeout: 30 * time.Second, Transport: ct}
 	s := &server{
 		ctx: ctx, cfg: cfg, token: []byte(cfg.Token), log: log,
 		blobs: blobs, imgs: imgs, kv: kv, drag: drag,
