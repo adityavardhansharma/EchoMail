@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -387,7 +387,8 @@ export function ThreadView({
     return () => clearTimeout(timer);
   }, [t?.id, t?.unread, setUnread]);
 
-  useEffect(() => {
+  // Before paint: the new thread is never drawn at the old one's scroll position first.
+  useLayoutEffect(() => {
     setExpanded(new Set());
     scroller.current?.scrollTo({ top: 0 });
   }, [threadId]);
