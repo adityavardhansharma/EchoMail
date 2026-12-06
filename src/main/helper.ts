@@ -79,8 +79,9 @@ async function start(): Promise<Conn | null> {
     stateDir: app.getPath("userData"), // import-sources.json lives here, shared with the TypeScript fallback
     key,
     convexUrl,
-    maxBlobBytes: 1024 * 1024 * 1024,
-    maxImgBytes: 256 * 1024 * 1024,
+    // Least recently used first out. Bodies and attachments are re-fetched on demand; most reading is recent mail.
+    maxBlobBytes: 512 * 1024 * 1024,
+    maxImgBytes: 128 * 1024 * 1024,
     storageHosts: storageHosts(),
     allowLoopbackStorage: !app.isPackaged,
   };
