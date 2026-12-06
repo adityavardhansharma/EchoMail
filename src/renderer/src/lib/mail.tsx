@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, useCallback, useContext, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import type { OptimisticLocalStore } from "convex/browser";
 import { ConvexError } from "convex/values";
@@ -18,7 +18,6 @@ export type Echo = { text: ReactNode; undo?: () => void; at: number };
 
 type MailApi = {
   token: string;
-  echo: Echo | null;
   say(text: ReactNode, undo?: () => void): void;
   /** Runs `fn`, turning ConvexErrors into an echo instead of a crash. */
   attempt<T>(fn: () => Promise<T>): Promise<T | undefined>;
@@ -32,6 +31,8 @@ type MailApi = {
   /** Shortcut coach: when on, mouse actions mention their key. */
   coach: boolean;
   setCoach(on: boolean): void;
+  /** Runs the undo of the sentence on the echo line, if it still has one (Z). */
+  undoLast(): void;
 };
 
 export const FOLDER_WORD: Record<Folder, string> = {
@@ -45,7 +46,10 @@ export const FOLDER_WORD: Record<Folder, string> = {
   trash: "Moved to trash",
 };
 
+// Two contexts: the actions are stable (they change only with the session or the coach setting), while the echo
+// changes on every say(). Only the echo line reads the second, so a sentence doesn't re-render every useMail() caller.
 const Ctx = createContext<MailApi | null>(null);
+const EchoCtx = createContext<Echo | null>(null);
 
 export function errorText(e: unknown): string {
   if (e instanceof ConvexError) {
@@ -71,6 +75,12 @@ function patchLists(store: OptimisticLocalStore, ids: Set<string>, edit: (r: Thr
     const { messages, ...rest } = q.value;
     const next = edit(rest, rest.folder);
     if (next) store.setQuery(api.mail.thread, q.args, { ...q.value, ...next, messages });
+  }
+  for (const q of store.getAllQueries(api.mail.threadMeta)) {
+    if (!q.value || !ids.has(q.value.id)) continue;
+    const { messages, ...rest } = q.value;
+    const next = edit(rest, rest.folder);
+    if (next) store.setQuery(api.mail.threadMeta, q.args, { ...q.value, ...next, messages });
   }
 }
 
@@ -112,12 +122,19 @@ export function MailProvider({ children }: { children: ReactNode }) {
   const [echo, setEcho] = useState<Echo | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [coach, setCoach] = useState(true);
+  // What Z undoes: the echo's undo while it still shows one.
+  const undoRef = useRef<(() => void) | undefined>(undefined);
 
   const say = useCallback((text: ReactNode, undo?: () => void) => {
+    undoRef.current = undo;
     setEcho({ text, undo, at: Date.now() });
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setEcho((e) => (e?.undo ? { ...e, undo: undefined } : null)), undo ? 12_000 : 6_000);
+    timer.current = setTimeout(() => {
+      undoRef.current = undefined;
+      setEcho((e) => (e?.undo ? { ...e, undo: undefined } : null));
+    }, undo ? 12_000 : 6_000);
   }, []);
+  const undoLast = useCallback(() => undoRef.current?.(), []);
 
   const attempt = useCallback(
     async <T,>(fn: () => Promise<T>) => {
@@ -155,11 +172,10 @@ export function MailProvider({ children }: { children: ReactNode }) {
   const move = useCallback<MailApi["move"]>(
     async (ids, folder, opts = {}) => {
       if (!ids.length) return;
-      const ok = await attempt(() => moveM({ sessionToken: token, threadIds: ids, folder }));
-      if (ok === undefined) return;
       const label = opts.label ?? FOLDER_WORD[folder];
       const n = ids.length > 1 ? ` · ${ids.length} threads` : "";
       const from = opts.from;
+      // The optimistic update already moved the rows, so the echo says so at once; a failure replaces it with the error.
       say(
         <>
           {label}
@@ -168,19 +184,20 @@ export function MailProvider({ children }: { children: ReactNode }) {
         </>,
         from ? () => void moveM({ sessionToken: token, threadIds: ids, folder: from }).then(() => say("Undone")) : undefined,
       );
+      await attempt(() => moveM({ sessionToken: token, threadIds: ids, folder }));
     },
     [attempt, moveM, say, token, coach],
   );
 
   const star = useCallback<MailApi["star"]>(
     async (ids, starred, mouse) => {
-      await attempt(() => starM({ sessionToken: token, threadIds: ids, starred }));
       say(
         <>
           {starred ? "Starred" : "Unstarred"}
           {mouse && coach && <span className="d3"> · next time press {mouse}</span>}
         </>,
       );
+      await attempt(() => starM({ sessionToken: token, threadIds: ids, starred }));
     },
     [attempt, starM, say, token, coach],
   );
@@ -194,49 +211,99 @@ export function MailProvider({ children }: { children: ReactNode }) {
 
   const snoozeM = useMutation(api.mail.snooze).withOptimisticUpdate((store, a) => relocate(store, a.threadIds, { folder: "snoozed", snoozedUntil: a.until }));
   const kindM = useMutation(api.mail.setKind).withOptimisticUpdate((store, a) => patchLists(store, new Set(a.threadIds), (r) => ({ ...r, kind: a.kind })));
-  const labelsM = useMutation(api.mail.setLabels);
+  // Mirrors the server: drop removed labels (any case), then append new ones not already there.
+  const labelsM = useMutation(api.mail.setLabels).withOptimisticUpdate((store, a) => {
+    const add = (a.add ?? []).map((l) => l.trim().slice(0, 40)).filter(Boolean);
+    const remove = new Set((a.remove ?? []).map((l) => l.toLowerCase()));
+    patchLists(store, new Set(a.threadIds), (r) => {
+      const next = (r.labels ?? []).filter((l) => !remove.has(l.toLowerCase()));
+      for (const l of add) if (!next.some((x) => x.toLowerCase() === l.toLowerCase())) next.push(l);
+      return { ...r, labels: next };
+    });
+  });
   const spamM = useMutation(api.mail.markSpam).withOptimisticUpdate((store, a) => relocate(store, a.threadIds, { folder: a.spam ? "spam" : "inbox" }));
 
   const snooze = useCallback<MailApi["snooze"]>(
     async (ids, until, from, label) => {
-      // Mutations that return nothing resolve to null; attempt() gives undefined only on failure.
-      if ((await attempt(() => snoozeM({ sessionToken: token, threadIds: ids, until }))) === undefined) return;
+      // Said before the round trip (the optimistic update already moved it); a failure replaces it with the error.
       say(`Snoozed until ${label}`, () => void moveM({ sessionToken: token, threadIds: ids, folder: from }).then(() => say("Undone")));
+      await attempt(() => snoozeM({ sessionToken: token, threadIds: ids, until }));
     },
     [attempt, moveM, say, snoozeM, token],
   );
   const setKind = useCallback<MailApi["setKind"]>(
     async (ids, kind, forSender) => {
-      await attempt(() => kindM({ sessionToken: token, threadIds: ids, kind, forSender }));
       const word = { person: "People", newsletter: "Newsletters", record: "Records", update: "Updates" }[kind];
       say(forSender ? `Moved to ${word}, and so will future mail from this sender` : `Moved to ${word}`);
+      await attempt(() => kindM({ sessionToken: token, threadIds: ids, kind, forSender }));
     },
     [attempt, kindM, say, token],
   );
   const labels = useCallback<MailApi["labels"]>(
     async (ids, add, remove) => {
-      await attempt(() => labelsM({ sessionToken: token, threadIds: ids, add, remove }));
       if (add.length) say(`Labelled ${add.join(", ")}`);
+      await attempt(() => labelsM({ sessionToken: token, threadIds: ids, add, remove }));
     },
     [attempt, labelsM, say, token],
   );
   const spam = useCallback<MailApi["spam"]>(
     async (ids, isSpam) => {
-      await attempt(() => spamM({ sessionToken: token, threadIds: ids, spam: isSpam }));
       say(isSpam ? "Marked as spam. Future mail from this sender goes to Spam" : "Not spam. This sender is allowed from now on");
+      await attempt(() => spamM({ sessionToken: token, threadIds: ids, spam: isSpam }));
     },
     [attempt, say, spamM, token],
   );
 
   const value = useMemo(
-    () => ({ token, echo, say, attempt, move, star, setUnread, snooze, setKind, labels, spam, coach, setCoach }),
-    [token, echo, say, attempt, move, star, setUnread, snooze, setKind, labels, spam, coach],
+    () => ({ token, say, attempt, move, star, setUnread, snooze, setKind, labels, spam, coach, setCoach, undoLast }),
+    [token, say, attempt, move, star, setUnread, snooze, setKind, labels, spam, coach, undoLast],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <EchoCtx.Provider value={echo}>{children}</EchoCtx.Provider>
+    </Ctx.Provider>
+  );
 }
 
 export function useMail(): MailApi {
   const v = useContext(Ctx);
   if (!v) throw new Error("useMail outside MailProvider");
   return v;
+}
+
+/** The sentence on the echo line. Only the echo line itself should read this: it changes on every say(). */
+export function useEcho(): Echo | null {
+  return useContext(EchoCtx);
+}
+
+// ---------- Code splitting ----------
+
+export type LazyScreen<P> = ComponentType<P> & {
+  /** Starts loading the chunk (idle time, hover, a "g" chord). Safe to call any number of times. */
+  preload(): void;
+};
+
+/**
+ * A screen loaded on first use. Once its chunk is in, it renders directly, without suspending (no blank frame).
+ * Before that it suspends; callers put a Suspense with an empty fallback around it, so nothing new is drawn.
+ */
+export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>): LazyScreen<P> {
+  let loaded: ComponentType<P> | null = null;
+  let pending: Promise<ComponentType<P>> | null = null;
+  const get = () =>
+    (pending ??= load().then(
+      (c) => (loaded = c),
+      (e: unknown) => {
+        pending = null; // try again next time
+        throw e;
+      },
+    ));
+  const Lazy = lazy(() => get().then((c) => ({ default: c }))) as unknown as ComponentType<P>;
+  function Screen(props: P) {
+    // Decided once per mount, so a screen that mounted while loading never swaps component type (and state) later.
+    const [Ready] = useState(() => loaded);
+    const C = Ready ?? Lazy;
+    return <C {...props} />;
+  }
+  return Object.assign(Screen, { preload: () => void get().catch(() => undefined) });
 }

@@ -1,7 +1,9 @@
 // Bundles: mail from one newsletter or service shares a single inbox row, cleared together.
 // Grouping is by exact sender address only, so a bill never lands in a bundle of promotions.
-import { useQuery } from "convex/react";
+import { memo, useCallback, useState } from "react";
+import { useAction, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { plural, shortTime, who } from "../lib/format";
 import { useMail, type ThreadId, type ThreadRow } from "../lib/mail";
 import { Button, Kbd } from "../ui/kit";
@@ -60,12 +62,28 @@ export function bundleRows(rows: ThreadRow[], expanded: Set<string>): ListRow[] 
 }
 
 /** The row itself: a small stack of cards, the sender, how many, and the newest subjects. */
-export function BundleRowView({ r, cursor, open, onClick, style }: { r: ListRow; cursor: boolean; open: boolean; onClick: (e: React.MouseEvent) => void; style?: React.CSSProperties }) {
+export const BundleRowView = memo(function BundleRowView({
+  r,
+  cursor,
+  open,
+  top,
+  index,
+  onPick,
+}: {
+  r: ListRow;
+  cursor: boolean;
+  open: boolean;
+  /** Offset in the virtual list. */
+  top: number;
+  index: number;
+  /** Stable across renders, so the row can skip re-rendering. */
+  onPick: (index: number, e: React.MouseEvent) => void;
+}) {
   const b = r.bundle!;
   const cls = ["r", "bundle", b.unread && "u", cursor && "cur", open && "sel", b.expanded && "open"].filter(Boolean).join(" ");
   const subjects = b.rows.slice(0, 3).map((x) => x.subject);
   return (
-    <button id={`t-${r.id}`} role="option" aria-selected={open} aria-expanded={b.expanded} className={cls} style={style} onClick={onClick}>
+    <button id={`t-${r.id}`} role="option" aria-selected={open} aria-expanded={b.expanded} className={cls} style={{ position: "absolute", top, left: 0 }} onClick={(e) => onPick(index, e)}>
       <span className="stackg" aria-hidden>
         <Glyph kind={b.kind} />
         <Glyph kind={b.kind} />
@@ -82,7 +100,7 @@ export function BundleRowView({ r, cursor, open, onClick, style }: { r: ListRow;
       </div>
     </button>
   );
-}
+});
 
 /** Reading pane for a bundle: what's in it, how much of it you read, and the actions that clear it. */
 export function BundlePane({ bundle, actions, onOpen, onToggle, onCleanup }: { bundle: Bundle; actions: React.ReactNode; onOpen: (id: ThreadId) => void; onToggle: () => void; onCleanup: () => void }) {
@@ -139,5 +157,66 @@ export function BundlePane({ bundle, actions, onOpen, onToggle, onCleanup }: { b
         </div>
       </div>
     </div>
+  );
+}
+
+// ---------- Unsubscribe (shared with Cleanup) ----------
+
+export type How = "one-click" | "email" | "page";
+
+const HOW_LABEL: Record<How, string> = { "one-click": "one click", email: "by email", page: "on their site" };
+export const HOW_NOTE: Record<How, string> = {
+  "one-click": "Instant. Uses the sender's one-click link; nothing is sent from your address.",
+  email: "Sends a short unsubscribe email from your address to the list.",
+  page: "This sender only offers a web page, so it opens in your browser.",
+};
+
+/** Runs one unsubscribe and says what happened. `confirmEmail` skips the per-sender question (batch already asked). */
+export function useUnsubscribe() {
+  const { token, say } = useMail();
+  const unsubscribe = useAction(api.mailActions.unsubscribe);
+  return useCallback(
+    async (messageId: Id<"messages">, opts: { confirmEmail?: boolean; quiet?: boolean } = {}): Promise<"done" | "opened" | "skipped" | "failed"> => {
+      let r = await unsubscribe({ sessionToken: token, messageId, ...(opts.confirmEmail ? { confirmed: true } : {}) });
+      if (r.ok && r.how === "confirm") {
+        if (!window.confirm(`Send an unsubscribe email to ${r.to}?`)) return "skipped";
+        r = await unsubscribe({ sessionToken: token, messageId, confirmed: true });
+      }
+      if (!r.ok) {
+        if (!opts.quiet) say(r.error);
+        return "failed";
+      }
+      if (r.how === "open") {
+        window.echo.openExternal(r.url);
+        if (!opts.quiet) say("Opened the sender's unsubscribe page in your browser");
+        return "opened";
+      }
+      if (!opts.quiet) say(r.how === "one-click" ? "Unsubscribed" : "Unsubscribe request sent");
+      return "done";
+    },
+    [say, token, unsubscribe],
+  );
+}
+
+/** Unsubscribe with its method spelled out, so nobody wonders what clicking does. */
+export function UnsubscribeButton({ target, data }: { target: { messageId: Id<"messages">; how: How } | null; data?: string }) {
+  const run = useUnsubscribe();
+  const [busy, setBusy] = useState(false);
+  if (!target) return null;
+  return (
+    <Button
+      className="s"
+      keys={["U"]}
+      busy={busy}
+      data-unsubscribe-target={data}
+      title={HOW_NOTE[target.how]}
+      onClick={async () => {
+        setBusy(true);
+        await run(target.messageId);
+        setBusy(false);
+      }}
+    >
+      Unsubscribe <span className="d3 font-normal">· {HOW_LABEL[target.how]}</span>
+    </Button>
   );
 }

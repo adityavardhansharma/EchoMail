@@ -4,7 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ago } from "../lib/format";
-import { useKeys } from "../lib/keys";
+import { useKeys, useVisibleInterval } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote, Field } from "../ui/kit";
 
@@ -197,10 +197,7 @@ function DomainDetail({ d }: { d: Domain }) {
   const remove = useMutation(api.domains.removeAddress);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 10_000);
-    return () => clearInterval(t);
-  }, []);
+  useVisibleInterval(() => setNow(Date.now()), 10_000);
 
   const check = useCallback(async () => {
     setBusy(true);

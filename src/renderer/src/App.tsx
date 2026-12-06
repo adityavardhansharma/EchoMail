@@ -1,16 +1,21 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useSession } from "./lib/session";
 import { useKey } from "./ui/kit";
 import { CreateAccount } from "./screens/CreateAccount";
 import { RecoveryCodes } from "./screens/RecoveryCodes";
 import { ResetPassword } from "./screens/ResetPassword";
-import { Shell } from "./screens/Shell";
 import { SignIn } from "./screens/SignIn";
 import { ComposeWindow } from "./screens/ComposeWindow";
 import { composeDraftFromHash } from "../../shared/compose";
+import { lazyScreen } from "./lib/mail";
 
 /** Set when this window was opened to hold one draft (pop-out compose). */
 const popOutDraft = composeDraftFromHash(window.location.hash);
+
+// The mail window lives in its own chunk, so a pop-out compose window never loads it. The main window starts
+// fetching it now, in parallel with the session check, so it's usually ready by sign-in.
+const Shell = lazyScreen(() => import("./screens/Shell").then((m) => m.Shell));
+if (!popOutDraft) Shell.preload();
 
 type AuthView = "signin" | "create" | "reset";
 
@@ -26,7 +31,12 @@ export function App() {
 
   if (state.status === "signedIn") {
     if (freshCodes) return <RecoveryCodes codes={freshCodes} done={() => setFreshCodes(null)} />;
-    return <Shell />;
+    return (
+      // While the chunk loads, the same empty window as the loading state above.
+      <Suspense fallback={<div className="app" />}>
+        <Shell />
+      </Suspense>
+    );
   }
 
   if (view === "create")

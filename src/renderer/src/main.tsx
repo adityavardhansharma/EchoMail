@@ -4,6 +4,7 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
+import { ConvexQueryCacheProvider } from "convex-helpers/react/cache";
 import { SessionProvider } from "./lib/session";
 import { OfflineProvider } from "./lib/offline";
 import { App } from "./App";
@@ -27,11 +28,14 @@ if (!url) {
   root.render(
     <StrictMode>
       <ConvexProvider client={convex}>
+        {/* Queries stay subscribed for 5 minutes after they're left: going back is a local render. */}
+        <ConvexQueryCacheProvider expiration={300_000} maxIdleEntries={200}>
         <OfflineProvider>
           <SessionProvider>
             <App />
           </SessionProvider>
         </OfflineProvider>
+        </ConvexQueryCacheProvider>
       </ConvexProvider>
     </StrictMode>,
   );

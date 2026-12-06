@@ -4,7 +4,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { fileSize, fileTag, initials, longTime, plural, who } from "../lib/format";
 import { useMail, type ThreadId } from "../lib/mail";
-import { useOffline } from "../lib/offline";
+import { useHelper, useThread } from "../lib/threadData";
 import { Button } from "../ui/kit";
 import { MessageBody, type BodyStats } from "./MessageBody";
 import { Glyph } from "./ThreadList";
@@ -19,20 +19,13 @@ type Attachment = Message["attachments"][number];
 const KIND_LABEL: Record<string, string> = { person: "People", newsletter: "Newsletter", record: "Record", update: "Update" };
 const FOLDER_TAG: Record<string, string> = { archive: "Done", trash: "In trash", later: "Reply later", aside: "Set aside", screener: "In the Screener", spam: "Spam" };
 
-/** A thread from the server; while offline, the copy kept for offline reading (when that's on). */
-function useThread(threadId: ThreadId | null) {
-  const { token } = useMail();
-  const { online, rememberThread, recallThread } = useOffline();
-  const live = useQuery(api.mail.thread, threadId ? { sessionToken: token, threadId } : "skip");
-  useEffect(() => {
-    if (live && threadId) rememberThread(threadId, live.lastMessageAt, live);
-  }, [live, threadId, rememberThread]);
-  if (live !== undefined || online || !threadId) return live;
-  return recallThread<NonNullable<typeof live>>(threadId);
-}
+
+/** Attachments under this size are made ready for dragging out as soon as the pointer is over them. */
+const DRAG_READY_BYTES = 5 * 1024 * 1024;
 
 function AttachmentChip({ a }: { a: Attachment }) {
   const { token, say } = useMail();
+  const helper = useHelper();
   const sign = useAction(api.files.signedUrls);
   const dragToken = useRef<string | null>(null);
   const preparing = useRef(false);
@@ -44,6 +37,20 @@ function AttachmentChip({ a }: { a: Attachment }) {
     }
     return r.urls[a.id] ?? null;
   }, [a.id, say, sign, token]);
+
+  async function prepare() {
+    if (dragToken.current || preparing.current) return;
+    preparing.current = true;
+    try {
+      if (helper) dragToken.current = await window.echo.files.prepareDragAttachment(a.id, a.filename);
+      if (!dragToken.current) {
+        const u = await url(true);
+        if (u) dragToken.current = await window.echo.files.prepareDrag(u, a.filename);
+      }
+    } finally {
+      preparing.current = false;
+    }
+  }
 
   if (a.status !== "stored")
     return (
@@ -58,13 +65,10 @@ function AttachmentChip({ a }: { a: Attachment }) {
     <span
       className="att"
       draggable
-      onPointerEnter={async () => {
-        if (dragToken.current || preparing.current) return;
-        preparing.current = true;
-        const u = await url(true);
-        if (u) dragToken.current = await window.echo.files.prepareDrag(u, a.filename);
-        preparing.current = false;
-      }}
+      // A drag needs a real file at dragstart. Small files get ready on hover; big ones only once the button is
+      // pressed (hovering must never download 60 MB). With the helper it's a cached copy after the first time.
+      onPointerEnter={() => void (a.size <= DRAG_READY_BYTES && prepare())}
+      onPointerDown={() => void prepare()}
       onDragStart={(e) => {
         if (dragToken.current) {
           e.preventDefault();
@@ -85,9 +89,12 @@ function AttachmentChip({ a }: { a: Attachment }) {
         className="s ghost"
         aria-label={`Save ${a.filename}`}
         onClick={async () => {
-          const u = await url(true);
-          if (!u) return;
-          const r = await window.echo.files.saveAs(u, a.filename);
+          let r = helper ? await window.echo.files.saveAttachment(a.id, a.filename) : null;
+          if (!r || r.error === "unavailable") {
+            const u = await url(true);
+            if (!u) return;
+            r = await window.echo.files.saveAs(u, a.filename);
+          }
           if (r.ok) say(r.path ? `Saved to ${r.path}` : "Saved");
           else if (r.error) say(r.error);
         }}
@@ -318,6 +325,7 @@ export function MessageCard({
         html={m.html}
         text={m.text ?? m.snippet}
         bodyInStorage={m.bodyInStorage}
+        bodyIncluded={m.bodyIncluded}
         attachments={m.attachments}
         allowRemote={allowRemote}
         showOriginal={showOriginal}
@@ -347,6 +355,7 @@ export function ThreadView({
   renameKey = 0,
   onCompose,
   onOpenThread,
+  preview,
 }: {
   threadId: ThreadId;
   position: string;
@@ -362,6 +371,8 @@ export function ThreadView({
   onCompose?: (draftId: Id<"drafts">) => void;
   /** After a split or a separated merge, go to the thread that was created. */
   onOpenThread?: (id: ThreadId) => void;
+  /** The list row, drawn while the thread itself is on its way (never a blank pane). */
+  preview?: { subject: string; snippet: string; participants: { name?: string; address: string }[]; lastMessageAt: number } | null;
 }) {
   const t = useThread(threadId);
   const split = useSplit();
@@ -381,7 +392,33 @@ export function ThreadView({
     scroller.current?.scrollTo({ top: 0 });
   }, [threadId]);
 
-  if (t === undefined) return <div className="pane" aria-busy />;
+  if (t === undefined)
+    return (
+      <div className="pane" aria-busy>
+        <div className="ph">
+          {actions}
+          <span className="flex-1" />
+          <span className="mono d3">{position}</span>
+          <span className="k">J</span>
+          <span className="k">K</span>
+        </div>
+        {preview && (
+          <div className="scroll">
+            <div className="rd">
+              <h1 className="sub" data-selectable>
+                {preview.subject}
+              </h1>
+              <div className="cm" aria-hidden>
+                <span className="av">{initials(preview.participants[0] ?? { address: "?" })}</span>
+                <span className="nm">{preview.participants[0] ? who(preview.participants[0]) : ""}</span>
+                <span className="e1 flex-1">{preview.snippet}</span>
+                <span className="mono d3">{longTime(preview.lastMessageAt)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   if (t === null) return <div className="pane empty d3">This thread is gone.</div>;
 
   const last = t.messages[t.messages.length - 1];
@@ -507,4 +544,4 @@ export function ThreadView({
 export function lastMessageId(t: { messages: { id: Id<"messages"> }[] } | null | undefined) {
   return t?.messages[t.messages.length - 1]?.id ?? null;
 }
-export { useThread };
+export { useThread } from "../lib/threadData";

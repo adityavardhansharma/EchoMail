@@ -14,6 +14,7 @@ export function installDevBridge() {
       set: async (t) => (sessionStorage.setItem(KEY, t), false),
       clear: async () => (sessionStorage.removeItem(KEY), localStorage.removeItem("echomail-offline")),
       deviceId: async () => null,
+      initial: undefined,
     },
     mcpCommand: async () => ({ command: "node", args: ["<path to EchoMail>/out/main/mcp.js"] }),
     resend: { connect: async () => ({ ok: false, error: "Browser preview can't open the Resend sign-in. Paste an API key instead." }) },
@@ -28,6 +29,9 @@ export function installDevBridge() {
       saveAs: async (url) => (window.open(url, "_blank", "noopener"), { ok: true }),
       prepareDrag: async () => null,
       startDrag: () => {},
+      saveAttachment: async () => ({ ok: false, error: "unavailable" }),
+      prepareDragAttachment: async () => null,
+      prefetch: () => {},
     },
     print: {
       pdf: async (html) => (printInTab(html), { ok: true }),
@@ -74,9 +78,18 @@ export function installDevBridge() {
         }
       },
       clear: async () => localStorage.removeItem("echomail-offline"),
+      kv: {
+        available: async () => false,
+        get: async () => null,
+        put: async () => false,
+        del: async () => false,
+        list: async () => [],
+        clear: async () => false,
+      },
     },
     // No proxy in a plain browser: remote images load directly in the preview.
     imageProxy: "",
+    blobBase: "",
     onQuickAlias: () => () => {},
     mailFiles: {
       pickImport: async () => ({ error: "Import reads files on your computer, so it needs the desktop app." }),
