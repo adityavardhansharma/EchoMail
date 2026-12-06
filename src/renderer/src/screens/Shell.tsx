@@ -225,7 +225,24 @@ function Window() {
 
   // ---------- which list is showing ----------
   const address = route.view === "mail" && route.addressId ? addresses.find((a) => a.id === route.addressId) : undefined;
-  const viewMode: ViewMode = route.view === "mail" && route.box === "inbox" ? ((address?.viewMode as ViewMode | null) ?? settings?.viewMode ?? "classic") : "classic";
+  // The inbox layout decides the first list query (its kinds and page size). Remembered on this device so the first
+  // subscription is already the right one, instead of waiting for settings and then subscribing again.
+  const [savedMode] = useState(() => {
+    try {
+      return localStorage.getItem("echomail.viewMode") as ViewMode | null;
+    } catch {
+      return null;
+    }
+  });
+  const settingsMode = settings ? ((settings.viewMode as ViewMode | undefined) ?? "classic") : savedMode;
+  useEffect(() => {
+    try {
+      if (settings) localStorage.setItem("echomail.viewMode", (settings.viewMode as string | undefined) ?? "classic");
+    } catch {
+      /* per-device convenience only */
+    }
+  }, [settings]);
+  const viewMode: ViewMode = route.view === "mail" && route.box === "inbox" ? ((address?.viewMode as ViewMode | null) ?? settingsMode ?? "classic") : "classic";
   const specs = useMemo(() => specsFor(viewMode, splits), [viewMode, splits]);
   const spec = specs[Math.min(specIndex, specs.length - 1)];
   const isScreener = route.view === "mail" && route.box === "screener";
