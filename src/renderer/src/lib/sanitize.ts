@@ -127,7 +127,44 @@ function rewriteCssUrls(
 /** One DOMPurify per window: building it (its element and attribute tables, a parser) is the expensive part. */
 const purifiers = new WeakMap<object, ReturnType<typeof createDOMPurify>>();
 
+/**
+ * Results for recently shown (or pre-rendered) messages. Bodies never change, so going back to one, or opening one
+ * that was prepared ahead of time, is a lookup. Keyed by the HTML itself (a string's hash is computed once and
+ * kept, so no copy of a large body is made) and then by the options that shape the result. Bounded by bytes.
+ */
+const prepared = new Map<string, Map<string, Prepared>>();
+const PREPARED_BYTES = 24 * 1024 * 1024;
+let preparedBytes = 0;
+
+const optionsKey = (o: PrepareOptions) => JSON.stringify([o.allowRemote, o.proxy, o.inline, o.palette ?? null, o.darken ?? true]);
+
+/** Whether this message is already prepared with these options. */
+export function isPrepared(html: string, opts: PrepareOptions): boolean {
+  return !!prepared.get(html)?.has(optionsKey(opts));
+}
+
 export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared {
+  if (opts.window) return prepareUncached(html, opts); // tests and print use their own document
+  const key = optionsKey(opts);
+  let byOpts = prepared.get(html);
+  if (byOpts) {
+    prepared.delete(html);
+    prepared.set(html, byOpts); // most recent last
+  } else prepared.set(html, (byOpts = new Map()));
+  let out = byOpts.get(key);
+  if (!out) {
+    byOpts.set(key, (out = prepareUncached(html, opts)));
+    preparedBytes += out.doc.length * 2;
+    for (const [oldest, m] of prepared) {
+      if (preparedBytes <= PREPARED_BYTES || oldest === html) break;
+      for (const p of m.values()) preparedBytes -= p.doc.length * 2;
+      prepared.delete(oldest);
+    }
+  }
+  return out;
+}
+
+function prepareUncached(html: string, opts: PrepareOptions): Prepared {
   const win = opts.window ?? window;
   let purify = purifiers.get(win);
   if (!purify) purifiers.set(win, (purify = createDOMPurify(win as unknown as WindowLike)));
