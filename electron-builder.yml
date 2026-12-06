@@ -2,15 +2,21 @@ appId: com.echomail.app
 productName: EchoMail
 directories:
   output: dist
+# Everything the app runs is bundled into out/ (electron.vite.config.ts), so no node_modules ship at all.
 files:
   - out/**/*
+  - "!out/licenses/**"
+  - "!out/THIRD_PARTY_LICENSES.txt"
   - package.json
-  - "!node_modules/.cache/**"
+  - "!node_modules/**"
 asar: true
 publish: null
 # The native helper (helper/, Go): blob cache, image proxy, files, offline store, and the MCP server.
 # Built per platform by `node scripts/build-helper.mjs --dist <os>` into helper/bin/<os>-<arch>/.
 extraResources:
+  # Notices for the bundled JavaScript packages and the helper's Go modules (scripts/licenses.mjs).
+  - from: out/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
   - from: helper/bin/${os}-${arch}/
     to: bin/
     filter:

@@ -93,6 +93,7 @@ export function installDevBridge() {
     imageProxy: "",
     blobBase: "",
     onQuickAlias: () => () => {},
+    appPrefs: { get: async () => ({ keepRunning: false, openAtLogin: false, tray: false, platform: "browser" }), set: async () => false },
     mailFiles: {
       pickImport: async () => ({ error: "Import reads files on your computer, so it needs the desktop app." }),
       reopenImport: async () => null,

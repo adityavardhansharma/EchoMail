@@ -7,7 +7,7 @@
 //   always matches the running version. Replaced by rename, so an agent using the old copy isn't disturbed;
 // - ~/.local/bin/echomail links to the running AppImage, a launcher path that survives updates;
 // - EchoMail's own desktop entry is pointed at the running AppImage when the file it names is gone.
-// Packaged .deb / pacman installs live at a fixed path already and skip all of this.
+// Packaged .deb / pacman installs live at a fixed path already; stabilizeInstall clears what an AppImage left behind.
 import { app } from "electron";
 import { chmod, copyFile, lstat, mkdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -65,5 +65,37 @@ export async function stabilizeAppImage(helperBin: string | null): Promise<void>
     helperBin ? syncCopy(helperBin, stableHelperPath()).catch(() => undefined) : undefined,
     syncLauncher(appImage).catch(() => undefined),
     syncDesktopEntry(appImage).catch(() => undefined),
+  ]);
+}
+
+/** True when `p` is a path to an AppImage that no longer exists. */
+const goneAppImage = async (p: string) => /\.AppImage$/i.test(p) && !(await exists(p));
+
+/**
+ * After moving from the AppImage to a package (pacman, deb), the AppImage's leftovers point at a file that's gone:
+ * the per-user desktop entry (which hides the package's own entry of the same name) and ~/.local/bin/echomail.
+ * Removed only when they name a missing AppImage, so a user's own edits and a still-present AppImage are left alone.
+ */
+async function cleanAppImageLeftovers(): Promise<void> {
+  const entry = join(homedir(), ".local", "share", "applications", "echomail.desktop");
+  const text = await readFile(entry, "utf8").catch(() => null);
+  const m = text ? /^Exec=("?)([^"\s]+)\1/m.exec(text) : null;
+  if (m && (await goneAppImage(m[2]))) await rm(entry, { force: true });
+  const link = stableLauncherPath();
+  const cur = await lstat(link).catch(() => null);
+  if (cur?.isSymbolicLink() && (await goneAppImage(await readlink(link).catch(() => "")))) await rm(link, { force: true });
+}
+
+/**
+ * Runs once per launch, off the startup path, for every kind of install. The AppImage keeps its paths stable;
+ * any other install keeps the helper copy that agents' MCP configs may point at (from an earlier AppImage) current,
+ * and on Linux clears the AppImage's leftovers.
+ */
+export async function stabilizeInstall(helperBin: string | null): Promise<void> {
+  if (isAppImage()) return stabilizeAppImage(helperBin);
+  if (!app.isPackaged) return;
+  await Promise.all([
+    helperBin && (await exists(stableHelperPath())) ? syncCopy(helperBin, stableHelperPath()).catch(() => undefined) : undefined,
+    process.platform === "linux" ? cleanAppImageLeftovers().catch(() => undefined) : undefined,
   ]);
 }

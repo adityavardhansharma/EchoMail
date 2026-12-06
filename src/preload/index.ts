@@ -1,6 +1,6 @@
 // Sandboxed preload: the renderer's only door to the main process.
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, type ComposeEvent, type EchoBridge, type ExportItemWire, type ImportChunk, type ImportSource, type OAuthResult } from "../shared/ipc";
+import { IPC, type AppPrefsWire, type ComposeEvent, type EchoBridge, type ExportItemWire, type ImportChunk, type ImportSource, type OAuthResult } from "../shared/ipc";
 
 const bridge: EchoBridge = {
   platform: process.platform,
@@ -90,6 +90,10 @@ const bridge: EchoBridge = {
       load: (ns) => ipcRenderer.invoke(IPC.kvLoad, ns) as Promise<{ key: string; mtime: number; value: string }[]>,
       clear: (ns) => ipcRenderer.invoke(IPC.kvClear, ns) as Promise<boolean>,
     },
+  },
+  appPrefs: {
+    get: () => ipcRenderer.invoke(IPC.appPrefsGet) as Promise<AppPrefsWire>,
+    set: (patch) => ipcRenderer.invoke(IPC.appPrefsSet, patch) as Promise<boolean>,
   },
   onQuickAlias: (cb) => {
     const fn = () => cb();
