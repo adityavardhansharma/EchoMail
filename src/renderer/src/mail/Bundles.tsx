@@ -1,13 +1,14 @@
 // Bundles: mail from one newsletter or service shares a single inbox row, cleared together.
 // Grouping is by exact sender address only, so a bill never lands in a bundle of promotions.
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { plural, shortTime, who } from "../lib/format";
 import { useMail, type ThreadId, type ThreadRow } from "../lib/mail";
 import { Button, Kbd } from "../ui/kit";
-import { Glyph } from "./ThreadList";
+import { Glyph, rowStyle } from "./ThreadList";
+import { usePaneEntrance } from "../lib/motion";
 
 export type Bundle = { key: string; sender: string; name: string; kind: string; ids: ThreadId[]; rows: ThreadRow[]; unread: number; expanded: boolean };
 export type ListRow = ThreadRow & { matchSnippet?: string; bundle?: Bundle; inBundle?: boolean };
@@ -83,7 +84,7 @@ export const BundleRowView = memo(function BundleRowView({
   const cls = ["r", "bundle", b.unread && "u", cursor && "cur", open && "sel", b.expanded && "open"].filter(Boolean).join(" ");
   const subjects = b.rows.slice(0, 3).map((x) => x.subject);
   return (
-    <button id={`t-${r.id}`} role="option" aria-selected={open} aria-expanded={b.expanded} className={cls} style={{ position: "absolute", top, left: 0 }} onClick={(e) => onPick(index, e)}>
+    <button id={`t-${r.id}`} role="option" aria-selected={open} aria-expanded={b.expanded} className={cls} style={rowStyle(top)} onClick={(e) => onPick(index, e)}>
       <span className="stackg" aria-hidden>
         <Glyph kind={b.kind} />
         <Glyph kind={b.kind} />
@@ -103,8 +104,25 @@ export const BundleRowView = memo(function BundleRowView({
 });
 
 /** Reading pane for a bundle: what's in it, how much of it you read, and the actions that clear it. */
-export function BundlePane({ bundle, actions, onOpen, onToggle, onCleanup }: { bundle: Bundle; actions: React.ReactNode; onOpen: (id: ThreadId) => void; onToggle: () => void; onCleanup: () => void }) {
+export function BundlePane({
+  bundle,
+  actions,
+  onOpen,
+  onToggle,
+  onCleanup,
+  direction = 0,
+}: {
+  bundle: Bundle;
+  actions: React.ReactNode;
+  onOpen: (id: ThreadId) => void;
+  onToggle: () => void;
+  onCleanup: () => void;
+  /** Where it came from in the list: 1 from above (j), -1 from below (k), 0 elsewhere. */
+  direction?: -1 | 0 | 1;
+}) {
   const { token } = useMail();
+  const scroller = useRef<HTMLDivElement>(null);
+  usePaneEntrance(scroller, bundle.sender, direction);
   const s = useQuery(api.cleanup.sender, { sessionToken: token, address: bundle.sender });
   const readPct = s && s.count ? Math.round((s.read / s.count) * 100) : null;
   return (
@@ -114,7 +132,7 @@ export function BundlePane({ bundle, actions, onOpen, onToggle, onCleanup }: { b
         <span className="flex-1" />
         <span className="mono d3">bundle</span>
       </div>
-      <div className="scroll">
+      <div className="scroll" ref={scroller}>
         <div className="rd">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="tg">
