@@ -3,11 +3,12 @@
 //   node scripts/build-helper.mjs              this machine → helper/bin/echomail-helper (used by `pnpm dev`)
 //   node scripts/build-helper.mjs --dist mac   release builds → helper/bin/<os>-<arch>/ (electron-builder picks them up)
 // The Convex URL is baked in as the MCP server's default, the same way the app bakes it (see electron.vite.config.ts).
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const helper = join(root, "helper");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
