@@ -264,13 +264,8 @@ function Window() {
   // From the thread store (delta sync), not a subscription per list: switching folders, tabs or addresses is a
   // local filter, and new mail updates it without re-sending the list.
   const list = useThreadList(mailArgs === "skip" ? "skip" : { box: mailArgs.box, addressId: mailArgs.addressId, kinds: mailArgs.kinds });
-  // The first page of each list is kept for offline reading; while offline (and still loading) it stands in.
-  const firstPage = useMemo(() => list.results.slice(0, 200), [list.results]);
-  const cachedList = useCached(
-    `list:${route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : "none"}`,
-    mailArgs !== "skip" && list.status !== "LoadingFirstPage" ? firstPage : undefined,
-  );
-  const listRows = list.status === "LoadingFirstPage" && cachedList ? cachedList : list.results;
+  // The store is itself kept on disk, so lists show offline (and at start) without a second copy per list.
+  const listRows = list.results;
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
