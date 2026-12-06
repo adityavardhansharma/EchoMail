@@ -31,6 +31,7 @@ export type ThreadRow = ReturnType<typeof row>;
  * leaves out (a sender inbox hides it from the inbox; Sent lists threads you've written in).
  */
 export function syncRow(t: Doc<"threads">) {
-  return { ...row(t), hidden: !!t.hiddenFromInbox, sentAt: t.lastSentAt ?? 0 };
+  // Lists show at most three senders; a long thread's full list would ride along in every change and on disk.
+  return { ...row(t), participants: t.participants.slice(0, 4), hidden: !!t.hiddenFromInbox, sentAt: t.lastSentAt ?? 0 };
 }
 export type SyncRow = ReturnType<typeof syncRow>;
