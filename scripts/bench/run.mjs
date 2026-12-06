@@ -65,19 +65,28 @@ function convex(only) {
 }
 
 // ---------------- bundle ----------------
+/** JS a page loads at start: its entry script and the chunks it preloads, read from the built HTML. */
+function pageJs(dir, page) {
+  const html = join(dir, "out/renderer", `${page}.html`);
+  if (!existsSync(html)) return null;
+  const refs = [...readFileSync(html, "utf8").matchAll(/(?:src|href)="\.?\/?(assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+  return [...new Set(refs)].map((r) => join(dir, "out/renderer", r));
+}
 function bundleOf(dir) {
   const assets = join(dir, "out/renderer/assets");
   const files = readdirSync(assets).filter((f) => f.endsWith(".js"));
-  const size = (f) => statSync(join(assets, f)).size;
-  const gz = (f) => gzipSync(readFileSync(join(assets, f))).length;
-  const entry = files.find((f) => /^index-/.test(f));
+  const size = (p) => statSync(p).size;
+  const gz = (p) => gzipSync(readFileSync(p)).length;
+  const main = pageJs(dir, "index") ?? [];
+  // Before the compose page existed, the mail window also loaded Shell as a chunk right after start.
   const shell = files.find((f) => /^Shell-/.test(f));
-  const main = [entry, shell].filter(Boolean);
+  if (shell) main.push(join(assets, shell));
+  const compose = pageJs(dir, "compose") ?? pageJs(dir, "index") ?? [];
   return {
-    totalJs: files.reduce((s, f) => s + size(f), 0),
-    mainWindowJs: main.reduce((s, f) => s + size(f), 0),
-    mainWindowJsGzip: main.reduce((s, f) => s + gz(f), 0),
-    composeWindowJs: size(entry),
+    totalJs: files.reduce((s, f) => s + size(join(assets, f)), 0),
+    mainWindowJs: main.reduce((s, p) => s + size(p), 0),
+    mainWindowJsGzip: main.reduce((s, p) => s + gz(p), 0),
+    composeWindowJs: compose.reduce((s, p) => s + size(p), 0),
     chunks: files.length,
   };
 }
