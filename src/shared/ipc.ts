@@ -37,6 +37,9 @@ export type ComposeEvent =
   | { type: "sent"; threadId: string }
   | { type: "open"; draftId: string };
 
+/** `tray`: whether this desktop shows tray icons (without one, closing quits even when keepRunning is on). */
+export type AppPrefsWire = { keepRunning: boolean; openAtLogin: boolean; tray: boolean; platform: string };
+
 export interface EchoBridge {
   platform: string;
   device: string;
@@ -128,6 +131,11 @@ export interface EchoBridge {
       clear(ns: string): Promise<boolean>;
     };
   };
+  /** How this computer runs EchoMail: staying open when closed, opening at login. */
+  appPrefs: {
+    get(): Promise<AppPrefsWire>;
+    set(patch: Partial<Pick<AppPrefsWire, "keepRunning" | "openAtLogin">>): Promise<boolean>;
+  };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
@@ -184,4 +192,6 @@ export const IPC = {
   kvList: "kv:list",
   kvLoad: "kv:load",
   kvClear: "kv:clear",
+  appPrefsGet: "app:prefs-get",
+  appPrefsSet: "app:prefs-set",
 } as const;

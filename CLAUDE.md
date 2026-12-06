@@ -27,6 +27,8 @@ One-off data jobs after a deploy that adds them (each is idempotent and safe to 
 
 - Thread lists come from the client's thread store (`src/renderer/src/lib/syncStore.tsx`), kept current by delta sync (`convex/sync.ts`: a per-user change log written by a threads trigger). Don't add a per-list subscription; filter the store. A new list field must go in `syncRow` (`convex/lib/threadRow.ts`) and bump `STORE_VERSION`.
 - Received mail is written by the inbound queue's drain (`convex/inbound.ts`), in batches. Don't write to per-user documents from ingest actions directly.
+- Opening speed: closing the main window hides it (`src/main/lifecycle.ts`), so a reopen is instant; only Quit / Ctrl+Q exits. `pnpm bench:launch <installed command>` times a real launch (an AppImage adds ~3 s per cold start; pacman/deb installs don't).
+- The package ships no `node_modules`: main/preload/renderer bundle every dependency (`externalizeDeps: false`), so all packages are devDependencies. `pnpm build` also writes `out/THIRD_PARTY_LICENSES.txt` (scripts/licenses.mjs), shipped in resources. Tray icons are generated from `build/icon.svg` by `scripts/tray-icons.mjs`.
 - `pnpm bench` measures (needs the local backend with `ECHOMAIL_BENCH=1`; the app benchmark opens windows), `pnpm bench:check` compares results with `scripts/bench/budgets.json`. CI checks the HTML pipeline budget.
 
 ## Gotchas

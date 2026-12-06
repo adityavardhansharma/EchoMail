@@ -9,12 +9,13 @@ import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlin
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
 import { forgetCache, helper, helperJson, helperPath, helperPid, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
-import { isAppImage, stabilizeAppImage, stableHelperPath, stableLauncherPath } from "./appImage";
+import { isAppImage, stabilizeAppImage, stabilizeInstall, stableHelperPath, stableLauncherPath } from "./appImage";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 import { beginExportNative, finishExportNative, isNative, pickImportNative, readImportNative, reopenImportNative, writeExportNative } from "./mailFilesNative";
 import { printPaper, saveAsPdf } from "./print";
+import { getPrefs, initLifecycle, keepOnClose, openedAtLogin, quitShortcut, refreshOpenAtLogin, reveal, setPrefs } from "./lifecycle";
 import { benchEnabled, benchExtraPids, benchToken, bootMark, runBench } from "./bench";
 
 declare const __ECHOMAIL_CONVEX_URL__: string;
@@ -81,7 +82,7 @@ function announceComposeWindows() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.composeWindows, [...composeWindows.keys()]);
 }
 
-function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; page: Page; hash?: string }) {
+function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; page: Page; hash?: string; hidden?: boolean }) {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
@@ -101,7 +102,9 @@ function appWindow(opts: { width: number; height: number; minWidth: number; minH
     },
   });
   lockDown(win.webContents);
-  win.once("ready-to-show", () => win.show());
+  quitShortcut(win.webContents);
+  // Started at login: load everything now, show nothing until the app is opened.
+  if (!opts.hidden) win.once("ready-to-show", () => win.show());
   if (DEV_ORIGIN) void win.loadURL(`${DEV_ORIGIN}/${opts.page}.html${opts.hash ? `#${opts.hash}` : ""}`);
   else void win.loadFile(rendererFile(opts.page), opts.hash ? { hash: opts.hash } : undefined);
   return win;
@@ -118,9 +121,10 @@ function preconnectConvex() {
   }
 }
 
-function createWindow() {
-  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480, page: "index" });
+function createWindow(hidden = false) {
+  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480, page: "index", hidden });
   mainWindow = win;
+  keepOnClose(win);
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -195,8 +199,7 @@ function registerIpc() {
   on(IPC.composePopIn, (e, draftId: unknown) => {
     if (!isDraftId(draftId) || !mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send(IPC.composeEvent, { type: "open", draftId });
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    reveal(mainWindow);
     const w = winOf(e);
     if (w && w !== mainWindow) w.close();
   });
@@ -267,6 +270,15 @@ function registerIpc() {
   });
   handle(IPC.deviceId, () => getDeviceId());
   handle(IPC.mcpCommand, () => mcpCommand());
+  handle(IPC.appPrefsGet, () => getPrefs());
+  handle(IPC.appPrefsSet, (_e, patch: unknown) => {
+    if (!patch || typeof patch !== "object") return false;
+    const p = patch as Record<string, unknown>;
+    return setPrefs({
+      keepRunning: typeof p.keepRunning === "boolean" ? p.keepRunning : undefined,
+      openAtLogin: typeof p.openAtLogin === "boolean" ? p.openAtLogin : undefined,
+    });
+  });
 
   handle(IPC.resendConnect, () => connectResend(OAUTH_CLIENT_ID, (url) => shell.openExternal(url)));
 
@@ -283,11 +295,7 @@ function registerIpc() {
     const note = new Notification({ title: x.title.slice(0, 120), body: x.body.slice(0, 240), silent: false });
     const sender = e.sender;
     note.on("click", () => {
-      const w = BrowserWindow.fromWebContents(sender);
-      if (w) {
-        if (w.isMinimized()) w.restore();
-        w.focus();
-      }
+      reveal(BrowserWindow.fromWebContents(sender));
       if (!sender.isDestroyed()) sender.send(IPC.openThread, x.threadId);
     });
     note.show();
@@ -392,21 +400,23 @@ if (MCP_MODE && nativeMcp) {
 } else if (!app.requestSingleInstanceLock()) {
   // A second launch focuses the running app instead of starting another copy (and another helper, tray, shortcut).
   app.quit();
-} else app.whenReady().then(() => {
+} else {
+  initLifecycle();
+  app.whenReady().then(() => {
   if (benchEnabled() && benchToken()) setSession(benchToken()!);
   bootMark("whenReady");
   // The window first: its renderer process starts while the rest of main is set up. Everything below runs in this
   // same tick, so it's all in place before the page can send its first request.
-  const win = createWindow();
+  const win = createWindow(openedAtLogin());
   bootMark("windowCreated");
   if (benchEnabled()) {
     benchExtraPids(() => [helperPid()].filter((x): x is number => !!x));
     runBench(win);
   }
+  // Opening EchoMail again (launcher, dock, taskbar) shows the running window: no second copy, no cold start.
   app.on("second-instance", () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    else reveal(mainWindow);
   });
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
@@ -422,12 +432,15 @@ if (MCP_MODE && nativeMcp) {
   setImmediate(() => {
     initDragCleanup();
     setupQuickAlias(() => mainWindow);
-    void stabilizeAppImage(helperPath()); // Linux AppImage: keep the MCP, launcher and desktop paths current
+    void stabilizeInstall(helperPath()); // keep the MCP, launcher and desktop paths current for this install
+    refreshOpenAtLogin();
   });
   app.on("activate", () => {
-    if (!mainWindow) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    else reveal(mainWindow);
   });
-});
+  });
+}
 
 app.on("web-contents-created", (_e, contents) => lockDown(contents));
 

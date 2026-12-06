@@ -15,6 +15,7 @@ import { DataSection, TwoFactor } from "./Data";
 import { TeamSettings } from "./Team";
 import { UsageSection } from "./Usage";
 import { AgentsSection } from "./Agents";
+import type { AppPrefsWire } from "../../../shared/ipc";
 
 const SECTIONS = ["Views and features", "Writing", "Rules", "Senders and privacy", "Team", "Broadcasts", "Agents", "Usage and limits", "Account", "Data"] as const;
 type SectionName = (typeof SECTIONS)[number];
@@ -66,6 +67,43 @@ function OfflineRow() {
         )}
       </div>
     </Row>
+  );
+}
+
+/** Per device: staying open when the window closes (instant reopening), and opening at login. */
+function BackgroundRows() {
+  const { say } = useMail();
+  const [p, setP] = useState<AppPrefsWire | null>(null);
+  useEffect(() => {
+    let live = true;
+    void window.echo.appPrefs.get().then((v) => live && setP(v));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!p || p.platform === "browser") return null;
+  const where = p.platform === "darwin" ? "in the menu bar and Dock" : p.platform === "win32" ? "in the notification area" : "in the tray";
+  const set = (patch: Partial<Pick<AppPrefsWire, "keepRunning" | "openAtLogin">>, msg: string) =>
+    void window.echo.appPrefs.set(patch).then((ok) => {
+      if (ok) setP({ ...p, ...patch });
+      say(ok ? msg : "Couldn't change that on this computer");
+    });
+  return (
+    <>
+      <Row
+        title="Keep running when closed"
+        note={
+          p.tray || p.platform === "darwin"
+            ? `Closing the window keeps EchoMail ${where}, so it opens instantly and new mail still notifies you. Quit with ${p.platform === "darwin" ? "⌘Q" : "Ctrl+Q"} or from the ${p.platform === "darwin" ? "menu bar" : "tray"}.`
+            : "This desktop has no tray, so closing the window quits EchoMail. Add a tray (for example the AppIndicator extension on GNOME) to keep it running."
+        }
+      >
+        <Toggle on={p.keepRunning} onChange={(v) => set({ keepRunning: v }, v ? "EchoMail keeps running when you close it" : "Closing the window now quits EchoMail")} />
+      </Row>
+      <Row title="Open at login" note="Starts EchoMail in the background when you log in, so it's ready the first time you open it.">
+        <Toggle on={p.openAtLogin} onChange={(v) => set({ openAtLogin: v }, v ? "EchoMail opens at login" : "EchoMail no longer opens at login")} />
+      </Row>
+    </>
   );
 }
 
@@ -124,6 +162,7 @@ function Views() {
         <Toggle on={s.bundles !== false} onChange={(v) => void set({ bundles: v })} />
       </Row>
       <OfflineRow />
+      <BackgroundRows />
       <Row title="Undo send" note={s.undoSeconds ? `Messages wait ${s.undoSeconds} seconds before leaving, so Z can take them back.` : "Off: messages leave right away."}>
         <div className="seg">
           {[0, 5, 10, 20, 30].map((n) => (
