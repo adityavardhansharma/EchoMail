@@ -7,6 +7,7 @@ import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_genera
 import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { bodyOf, insertMessage, searchMessages } from "./lib/messages";
+import { row, type ThreadRow } from "./lib/threadRow";
 import { threadAccess } from "./lib/team";
 import { folder as folderV, inboundMessage, kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
@@ -42,31 +43,8 @@ export const SUBJECT_FALLBACK_MAX = 50;
 export const SUBJECT_FALLBACK_SPAN_MS = 30 * DAY;
 export const TRASH_DAYS = 30;
 
-/** What the list needs per row; kept small so long inboxes stay fast. */
-export function row(t: Doc<"threads">) {
-  return {
-    id: t._id,
-    subject: t.customSubject ?? t.subject,
-    /** The real subject when you renamed the thread for yourself. */
-    realSubject: t.customSubject ? t.subject : null,
-    bounced: !!t.bounced,
-    snippet: t.snippet,
-    participants: t.participants,
-    kind: t.kind,
-    folder: t.folder,
-    starred: t.starred,
-    unread: t.unread,
-    messageCount: t.messageCount,
-    attachmentCount: t.attachmentCount,
-    lastMessageAt: t.lastMessageAt,
-    addressId: t.addressId ?? null,
-    labels: t.labels ?? [],
-    noReply: !!t.noReply,
-    snoozedUntil: t.snoozedUntil ?? null,
-    highlight: t.highlight ?? null,
-  };
-}
-export type ThreadRow = ReturnType<typeof row>;
+export { row, type ThreadRow };
+
 
 function emptyPage() {
   return { page: [] as ThreadRow[], isDone: true, continueCursor: "" };
