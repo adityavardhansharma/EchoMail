@@ -1,7 +1,8 @@
 // Lists of contacts for broadcasts: manual adds, CSV import, hosted signup forms with double opt-in.
 // Confirm and unsubscribe links carry a signed contact id (lib/crypto signLink); nothing else about the contact is in the URL.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";

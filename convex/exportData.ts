@@ -3,6 +3,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internalQuery } from "./_generated/server";
+import { bodyOf } from "./lib/messages";
 
 export const page = internalQuery({
   args: { userId: v.id("users"), paginationOpts: paginationOptsValidator },
@@ -12,8 +13,9 @@ export const page = internalQuery({
     for (const m of res.page) {
       const t = await ctx.db.get(m.threadId);
       const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+      const body = await bodyOf(ctx, m);
       items.push({
-        message: m,
+        message: { ...m, text: body.text ?? undefined, html: body.html ?? undefined },
         labels: t?.labels ?? [],
         folder: t?.folder ?? m.folder,
         attachments: atts.filter((a) => a.status === "stored" && a.blob).map((a) => ({ filename: a.filename, contentType: a.contentType, contentId: a.contentId, inline: a.inline, blob: a.blob! })),

@@ -1,0 +1,32 @@
+X-Gmail-Labels: Inbox,Unread,Clients,"Q4, plans"
+From: =?UTF-8?Q?Mar=C3=ADa?= <maria@northwind.test>
+To: me@example.test, "Ops" <ops@example.test>
+Subject: Launch
+Date: Tue, 03 Nov 2026 10:00:00 +0000
+Message-ID: <abc@northwind.test>
+In-Reply-To: <root@example.test>
+References: <root@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="X"
+
+--X
+Content-Type: multipart/alternative; boundary="Y"
+
+--Y
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Caf=C3=A9 at 10 =
+sharp.
+--Y
+Content-Type: text/html; charset=utf-8
+
+<p>Café at 10</p>
+--Y--
+--X
+Content-Type: application/pdf; name="plan.pdf"
+Content-Disposition: attachment; filename="plan.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0x
+--X--

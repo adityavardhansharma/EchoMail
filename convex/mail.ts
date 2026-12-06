@@ -1,18 +1,21 @@
 // Mail data: the inbox list, threads, triage and search. Everything here is local to Convex:
 // no Resend calls, so the UI stays instant and Resend's rate limit is untouched.
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { addr, blobRef, folder as folderV, highlightV, inviteInfo, kind as kindV, unsubscribeInfo } from "./schema";
+import { bodyOf, insertMessage, searchMessages } from "./lib/messages";
+import { threadAccess } from "./lib/team";
+import { folder as folderV, inboundMessage, kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { domainOf, participantsKey, type Addr } from "./lib/mail";
 import { SPAM_THRESHOLD } from "./lib/inboundSignals";
 import { ruleMatches } from "./lib/rules";
 import { countDone, settingsFor } from "./settings";
 import { listEntries, setListEntry, touchContacts } from "./people";
-import { matchesSender } from "./senderInboxes";
+import { matchesSender, noteInbound } from "./senderInboxes";
 import { matchesOperators, parseSearch } from "./lib/searchQuery";
 import { deleteBlobInMutation } from "./lib/storage";
 
@@ -34,6 +37,9 @@ const ACTIVE = new Set(["inbox", "later", "aside", "snoozed"]);
 
 const DAY = 86_400_000;
 export const SUBJECT_FALLBACK_MS = 7 * DAY;
+/** A subject-only match never grows a thread past this many messages or this age. */
+export const SUBJECT_FALLBACK_MAX = 50;
+export const SUBJECT_FALLBACK_SPAN_MS = 30 * DAY;
 export const TRASH_DAYS = 30;
 
 /** What the list needs per row; kept small so long inboxes stay fast. */
@@ -120,6 +126,25 @@ export const counts = query({
   handler: async (ctx, { sessionToken }) => {
     const userId = await maybeUser(ctx, sessionToken);
     if (!userId) return null;
+    // Kept up to date by triggers (convex/functions.ts): one small doc instead of thousands of threads.
+    const c = await ctx.db.query("userCounters").withIndex("by_user", (i) => i.eq("userId", userId)).unique();
+    if (c && !c.building) {
+      return {
+        inbox: c.inboxUnread,
+        byAddress: c.byAddress,
+        byKind: { person: 0, newsletter: 0, record: 0, update: 0, ...c.byKind },
+        drafts: c.drafts,
+        scheduled: c.scheduled,
+        later: c.later,
+        aside: c.aside,
+        snoozed: c.snoozed,
+        screener: c.screener,
+        spam: c.spam,
+        labels: c.labels.map((l) => l.label),
+        inboxEmpty: c.inboxVisible <= 0,
+      };
+    }
+    // Not backfilled yet (see migrations.ts): count the slow way.
     const unread = await ctx.db
       .query("threads")
       .withIndex("by_unread", (i) => i.eq("userId", userId).eq("folder", "inbox").eq("unread", true))
@@ -175,7 +200,8 @@ export const thread = query({
 });
 
 /** A thread with its messages and files, for the reading pane. Shared inboxes reuse it for members. */
-export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
+export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bodies?: boolean } = {}) {
+  const withBodies = opts.bodies !== false;
   const userId = t.userId;
   {
     const all = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
@@ -189,6 +215,7 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
     const messages = await Promise.all(
       msgs.map(async (m) => {
         const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+        const body = withBodies ? await bodyOf(ctx, m) : { text: null, html: null };
         return {
           id: m._id,
           direction: m.direction,
@@ -201,9 +228,11 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
           subject: m.subject,
           date: m.date,
           snippet: m.snippet,
-          text: m.text ?? null,
-          html: m.html ?? null,
+          text: body.text,
+          html: body.html,
           bodyInStorage: !!m.bodyBlob,
+          /** False when this payload was built without bodies: fetch them with mail.body (they never change). */
+          bodyIncluded: withBodies,
           auth: m.auth ?? null,
           unread: m.unread,
           unsubscribe: m.unsubscribe ?? null,
@@ -234,6 +263,38 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">) {
   }
 }
 
+/**
+ * The reading pane without bodies: a few KB per message, so marking read, starring or a delivery update re-sends
+ * little. Bodies come from `body` (immutable, cached by the client forever).
+ */
+export const threadMeta = query({
+  args: { sessionToken: v.string(), threadId: v.id("threads") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const t = await ownedThread(ctx, userId, a.threadId);
+    if (!t) return null;
+    return threadPayload(ctx, t, { bodies: false });
+  },
+});
+
+/** One message's inline body. Never changes once written; big HTML is in storage (fetch via files.blobUrls). */
+export const body = query({
+  args: { sessionToken: v.string(), messageId: v.id("messages") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const m = await ctx.db.get(a.messageId);
+    if (!m) return null;
+    if (m.userId !== userId) {
+      // Shared inboxes: members read the owner's messages.
+      if (!(await threadAccess(ctx, userId, m.threadId))) return null;
+    }
+    const b = await bodyOf(ctx, m);
+    return { messageId: m._id, text: b.text, html: b.html, inStorage: !!m.bodyBlob };
+  },
+});
+
 /** For new-mail notifications: the newest inbound messages. */
 export const latestInbound = query({
   args: { sessionToken: v.string() },
@@ -242,9 +303,9 @@ export const latestInbound = query({
     if (!userId) return [];
     const recent = await ctx.db
       .query("messages")
-      .withIndex("by_user_date", (i) => i.eq("userId", userId))
+      .withIndex("by_user_direction_date", (i) => i.eq("userId", userId).eq("direction", "in"))
       .order("desc")
-      .filter((x) => x.and(x.eq(x.field("direction"), "in"), x.eq(x.field("reaction"), undefined)))
+      .filter((x) => x.eq(x.field("reaction"), undefined))
       .take(10);
     return recent.map((m) => ({ id: m._id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, addressId: m.addressId ?? null, folder: m.folder }));
   },
@@ -266,16 +327,7 @@ export const search = query({
     }
     let candidates: Doc<"messages">[];
     if (p.text) {
-      candidates = await ctx.db
-        .query("messages")
-        .withSearchIndex("search", (s) => {
-          let x = s.search("searchText", p.text).eq("userId", userId);
-          if (folderFilter) x = x.eq("folder", folderFilter);
-          if (addressId) x = x.eq("addressId", addressId);
-          if (p.hasAttachment) x = x.eq("hasAttachments", true);
-          return x;
-        })
-        .take(256);
+      candidates = await searchMessages(ctx, { userId, text: p.text, folder: folderFilter, addressId, hasAttachments: p.hasAttachment || undefined }, 160);
     } else {
       let q = ctx.db.query("messages").withIndex("by_user_date", (i) => i.eq("userId", userId)).order("desc");
       if (addressId) q = q.filter((x) => x.eq(x.field("addressId"), addressId));
@@ -551,49 +603,7 @@ export const markSeen = internalMutation({
   },
 });
 
-const attachmentIn = v.object({
-  filename: v.string(),
-  contentType: v.string(),
-  size: v.number(),
-  contentId: v.optional(v.string()),
-  inline: v.boolean(),
-  blob: v.optional(blobRef),
-  status: v.union(v.literal("stored"), v.literal("failed")),
-});
-
-const messageIn = {
-  userId: v.id("users"),
-  addressId: v.optional(v.id("addresses")),
-  recipientAddress: v.optional(v.string()),
-  resendId: v.string(),
-  messageId: v.string(),
-  inReplyTo: v.optional(v.string()),
-  references: v.array(v.string()),
-  from: addr,
-  to: v.array(addr),
-  cc: v.array(addr),
-  bcc: v.array(addr),
-  replyTo: v.array(addr),
-  subject: v.string(),
-  subjectKey: v.string(),
-  date: v.number(),
-  snippet: v.string(),
-  text: v.optional(v.string()),
-  html: v.optional(v.string()),
-  bodyBlob: v.optional(blobRef),
-  auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
-  searchText: v.string(),
-  kind: kindV,
-  attachments: v.array(attachmentIn),
-  listId: v.optional(v.string()),
-  unsubscribe: v.optional(unsubscribeInfo),
-  invite: v.optional(inviteInfo),
-  spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
-  aliasId: v.optional(v.id("aliases")),
-  forceKind: v.optional(kindV), // an alias set to deliver into a category (e.g. the Feed)
-  reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
-  highlight: v.optional(highlightV),
-};
+const messageIn = inboundMessage;
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
 export async function findThread(
@@ -615,7 +625,13 @@ export async function findThread(
     .withIndex("by_subject", (i) => i.eq("userId", m.userId).eq("subjectKey", m.subjectKey).gte("lastMessageAt", m.date - SUBJECT_FALLBACK_MS))
     .order("desc")
     .take(10);
-  return recent.find((t) => t.participantsKey === key && (t.addressId ?? null) === (m.addressId ?? null)) ?? null;
+  // Subject fallback only joins young, small threads: a daily newsletter with a fixed subject would otherwise
+  // join one thread forever and grow it past what can be read in one go.
+  return (
+    recent.find(
+      (t) => t.participantsKey === key && (t.addressId ?? null) === (m.addressId ?? null) && t.messageCount < SUBJECT_FALLBACK_MAX && m.date - t._creationTime < SUBJECT_FALLBACK_SPAN_MS,
+    ) ?? null
+  );
 }
 
 export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
@@ -623,146 +639,155 @@ export function mergeParticipants(existing: Addr[], add: Addr): Addr[] {
 }
 
 /** Idempotent: a message with this Resend id or Message-ID is stored once. Classifies new mail on the way in. */
+export type InboundResult = { stored: boolean; threadId: Id<"threads"> | null; folder?: string; forwardTo?: string[] };
+
+/**
+ * Writes one received message: dedupe, rules, threading, the message and its attachments, contacts. Used by
+ * insertInbound (one message) and by the inbound queue's drain (many in one transaction).
+ */
+export async function applyInbound(ctx: MutationCtx, m: ObjectType<typeof inboundMessage>): Promise<InboundResult> {
+  const dupe = await ctx.db.query("messages").withIndex("by_resend", (i) => i.eq("resendId", m.resendId)).first();
+  if (dupe) return { stored: false, threadId: dupe.threadId };
+  const sameId = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.messageId)).first();
+  if (sameId && sameId.direction === "in" && sameId.addressId === m.addressId) return { stored: false, threadId: sameId.threadId };
+
+  // A reaction to a message we have: store it quietly on that thread, without new-mail state or a notification.
+  if (m.reactionEmoji && m.inReplyTo) {
+    const target = (await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.inReplyTo!)).collect()).find((x) => !x.reaction);
+    const tt = target ? await ctx.db.get(target.threadId) : null;
+    if (target && tt) {
+      const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
+      await insertMessage(ctx, {
+        ...rest,
+        fromAddress: m.from.address.toLowerCase(),
+        fromDomain: domainOf(m.from.address),
+        threadId: tt._id,
+        direction: "in",
+        hasAttachments: false,
+        folder: tt.folder,
+        unread: false,
+        starred: tt.starred,
+        reaction: { emoji: reactionEmoji, targetId: target._id },
+      });
+      return { stored: true, threadId: tt._id, folder: tt.folder, forwardTo: [] };
+    }
+  }
+  const settings = await settingsFor(ctx, m.userId);
+  const sender = m.from.address.toLowerCase();
+  const entries = await listEntries(ctx, m.userId, sender);
+  const allowed = entries.find((e) => e.list === "allow");
+  const blocked = !allowed && entries.some((e) => e.list === "block");
+  const kind = m.forceKind ?? allowed?.kind ?? m.kind;
+  const visibleAtts = m.attachments.filter((a) => !a.inline);
+  const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
+
+  // Rules, in order. Later rules override earlier ones for "move".
+  const rules = (await ctx.db.query("rules").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((r) => r.enabled);
+  const hit = rules.filter((r) => ruleMatches(r.when, { ...m, hasAttachments: visibleAtts.length > 0 }));
+  for (const r of hit) await ctx.db.patch(r._id, { hits: r.hits + 1 });
+  const act = {
+    labels: hit.map((r) => r.then.label).filter((l): l is string => !!l),
+    moveTo: hit.map((r) => r.then.moveTo).filter(Boolean).pop(),
+    markRead: hit.some((r) => r.then.markRead),
+    star: hit.some((r) => r.then.star),
+    kind: hit.map((r) => r.then.kind).filter(Boolean).pop(),
+    forwardTo: hit.map((r) => r.then.forwardTo).filter((f): f is string => !!f),
+  };
+
+  let t = await findThread(ctx, m);
+  let threadId: Id<"threads">;
+  let folder: Doc<"threads">["folder"];
+  if (t) {
+    threadId = t._id;
+    const later = m.date >= t.lastMessageAt;
+    // A new reply brings a done, snoozed or set-aside thread back. Reply later, Screener, spam and trash keep it.
+    folder = t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside" ? "inbox" : t.folder;
+    if (act.moveTo && folder !== "trash" && folder !== "spam") folder = act.moveTo;
+    await ctx.db.patch(t._id, {
+      folder,
+      unread: !act.markRead,
+      participants: mergeParticipants(t.participants, m.from),
+      messageCount: t.messageCount + 1,
+      attachmentCount: t.attachmentCount + visibleAtts.length,
+      lastMessageAt: Math.max(t.lastMessageAt, m.date),
+      lastInboundAt: Math.max(t.lastInboundAt ?? 0, m.date),
+      ...(later ? { snippet: m.snippet, lastFromAddress: sender } : {}),
+      addressId: t.addressId ?? m.addressId,
+      snoozedUntil: undefined,
+      // A shared thread the team closed or was waiting on opens again.
+      ...(t.teamStatus === "done" || t.teamStatus === "pending" ? { teamStatus: "open" as const } : {}),
+      // An answer cancels the follow-up reminder.
+      followUpAt: undefined,
+      noReply: undefined,
+      ...(act.star ? { starred: true } : {}),
+      ...(act.kind ? { kind: act.kind } : {}),
+      ...(act.labels.length ? { labels: [...new Set([...(t.labels ?? []), ...act.labels])] } : {}),
+      ...(m.highlight ? { highlight: m.highlight } : {}),
+    });
+    if (folder !== t.folder) {
+      const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t!._id)).collect();
+      for (const x of msgs) await ctx.db.patch(x._id, { folder });
+    }
+    t = await ctx.db.get(t._id);
+  } else {
+    // New conversation: block list and spam score first, then the Screener, then rules.
+    const contact = await ctx.db.query("contacts").withIndex("by_user", (i) => i.eq("userId", m.userId).eq("address", sender)).unique();
+    const known = !!contact && (contact.sent > 0 || (contact.received > 0 && contact.createdAt < (settings.screenerSince ?? 0)));
+    const address = m.addressId ? await ctx.db.get(m.addressId) : null;
+    const screenerOn = address?.screener ?? settings.screener;
+    if (blocked || (!allowed && (m.spam?.score ?? 0) >= SPAM_THRESHOLD)) folder = "spam";
+    else if (screenerOn && !allowed && !known) folder = "screener";
+    else folder = act.moveTo ?? "inbox";
+    const hiders = (await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((x) => !x.keepInInbox);
+    threadId = await ctx.db.insert("threads", {
+      userId: m.userId,
+      addressId: m.addressId,
+      subject: m.subject || "(no subject)",
+      subjectKey: m.subjectKey,
+      participantsKey: participantsKey([m.from, ...m.to, ...m.cc]),
+      participants: [m.from],
+      snippet: m.snippet,
+      kind: act.kind ?? kind,
+      folder,
+      starred: act.star,
+      unread: !act.markRead,
+      messageCount: 1,
+      attachmentCount: visibleAtts.length,
+      lastMessageAt: m.date,
+      lastInboundAt: m.date,
+      lastFromAddress: sender,
+      ...(m.aliasId ? { aliasId: m.aliasId } : {}),
+      ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
+      ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
+      ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
+      ...(m.highlight ? { highlight: m.highlight } : {}),
+    });
+    t = await ctx.db.get(threadId);
+  }
+  const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
+  const messageDocId = await insertMessage(ctx, {
+    ...msg,
+    fromAddress: sender,
+    fromDomain: domainOf(sender),
+    threadId,
+    direction: "in",
+    hasAttachments: visibleAtts.length > 0,
+    folder: t!.folder,
+    unread: !act.markRead,
+    starred: t!.starred,
+  });
+  for (const a of attachments) await ctx.db.insert("attachments", { userId: m.userId, messageId: messageDocId, ...a, createdAt: Date.now() });
+  if (t!.folder !== "spam") await touchContacts(ctx, m.userId, [m.from], "received", m.date, mine);
+  await noteInbound(ctx, m.userId, sender, t!);
+  if (act.forwardTo.length && t!.folder !== "spam") {
+    await ctx.scheduler.runAfter(0, internal.mailActions.forwardByRule, { messageId: messageDocId, to: act.forwardTo });
+  }
+  return { stored: true, threadId, folder: t!.folder, forwardTo: act.forwardTo };
+}
+
 export const insertInbound = internalMutation({
   args: messageIn,
-  handler: async (ctx, m): Promise<{ stored: boolean; threadId: Id<"threads"> | null; folder?: string; forwardTo?: string[] }> => {
-    const dupe = await ctx.db.query("messages").withIndex("by_resend", (i) => i.eq("resendId", m.resendId)).first();
-    if (dupe) return { stored: false, threadId: dupe.threadId };
-    const sameId = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.messageId)).first();
-    if (sameId && sameId.direction === "in" && sameId.addressId === m.addressId) return { stored: false, threadId: sameId.threadId };
-
-    // A reaction to a message we have: store it quietly on that thread, without new-mail state or a notification.
-    if (m.reactionEmoji && m.inReplyTo) {
-      const target = (await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", m.userId).eq("messageId", m.inReplyTo!)).collect()).find((x) => !x.reaction);
-      const tt = target ? await ctx.db.get(target.threadId) : null;
-      if (target && tt) {
-        const { attachments: _a, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji, ...rest } = m;
-        await ctx.db.insert("messages", {
-          ...rest,
-          fromAddress: m.from.address.toLowerCase(),
-          fromDomain: domainOf(m.from.address),
-          threadId: tt._id,
-          direction: "in",
-          hasAttachments: false,
-          folder: tt.folder,
-          unread: false,
-          starred: tt.starred,
-          reaction: { emoji: reactionEmoji, targetId: target._id },
-        });
-        return { stored: true, threadId: tt._id, folder: tt.folder, forwardTo: [] };
-      }
-    }
-    const settings = await settingsFor(ctx, m.userId);
-    const sender = m.from.address.toLowerCase();
-    const entries = await listEntries(ctx, m.userId, sender);
-    const allowed = entries.find((e) => e.list === "allow");
-    const blocked = !allowed && entries.some((e) => e.list === "block");
-    const kind = m.forceKind ?? allowed?.kind ?? m.kind;
-    const visibleAtts = m.attachments.filter((a) => !a.inline);
-    const mine = new Set((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).map((a) => a.address));
-
-    // Rules, in order. Later rules override earlier ones for "move".
-    const rules = (await ctx.db.query("rules").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((r) => r.enabled);
-    const hit = rules.filter((r) => ruleMatches(r.when, { ...m, hasAttachments: visibleAtts.length > 0 }));
-    for (const r of hit) await ctx.db.patch(r._id, { hits: r.hits + 1 });
-    const act = {
-      labels: hit.map((r) => r.then.label).filter((l): l is string => !!l),
-      moveTo: hit.map((r) => r.then.moveTo).filter(Boolean).pop(),
-      markRead: hit.some((r) => r.then.markRead),
-      star: hit.some((r) => r.then.star),
-      kind: hit.map((r) => r.then.kind).filter(Boolean).pop(),
-      forwardTo: hit.map((r) => r.then.forwardTo).filter((f): f is string => !!f),
-    };
-
-    let t = await findThread(ctx, m);
-    let threadId: Id<"threads">;
-    let folder: Doc<"threads">["folder"];
-    if (t) {
-      threadId = t._id;
-      const later = m.date >= t.lastMessageAt;
-      // A new reply brings a done, snoozed or set-aside thread back. Reply later, Screener, spam and trash keep it.
-      folder = t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside" ? "inbox" : t.folder;
-      if (act.moveTo && folder !== "trash" && folder !== "spam") folder = act.moveTo;
-      await ctx.db.patch(t._id, {
-        folder,
-        unread: !act.markRead,
-        participants: mergeParticipants(t.participants, m.from),
-        messageCount: t.messageCount + 1,
-        attachmentCount: t.attachmentCount + visibleAtts.length,
-        lastMessageAt: Math.max(t.lastMessageAt, m.date),
-        lastInboundAt: Math.max(t.lastInboundAt ?? 0, m.date),
-        ...(later ? { snippet: m.snippet, lastFromAddress: sender } : {}),
-        addressId: t.addressId ?? m.addressId,
-        snoozedUntil: undefined,
-        // A shared thread the team closed or was waiting on opens again.
-        ...(t.teamStatus === "done" || t.teamStatus === "pending" ? { teamStatus: "open" as const } : {}),
-        // An answer cancels the follow-up reminder.
-        followUpAt: undefined,
-        noReply: undefined,
-        ...(act.star ? { starred: true } : {}),
-        ...(act.kind ? { kind: act.kind } : {}),
-        ...(act.labels.length ? { labels: [...new Set([...(t.labels ?? []), ...act.labels])] } : {}),
-        ...(m.highlight ? { highlight: m.highlight } : {}),
-      });
-      if (folder !== t.folder) {
-        const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t!._id)).collect();
-        for (const x of msgs) await ctx.db.patch(x._id, { folder });
-      }
-      t = await ctx.db.get(t._id);
-    } else {
-      // New conversation: block list and spam score first, then the Screener, then rules.
-      const contact = await ctx.db.query("contacts").withIndex("by_user", (i) => i.eq("userId", m.userId).eq("address", sender)).unique();
-      const known = !!contact && (contact.sent > 0 || (contact.received > 0 && contact.createdAt < (settings.screenerSince ?? 0)));
-      const address = m.addressId ? await ctx.db.get(m.addressId) : null;
-      const screenerOn = address?.screener ?? settings.screener;
-      if (blocked || (!allowed && (m.spam?.score ?? 0) >= SPAM_THRESHOLD)) folder = "spam";
-      else if (screenerOn && !allowed && !known) folder = "screener";
-      else folder = act.moveTo ?? "inbox";
-      const hiders = (await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", m.userId)).collect()).filter((x) => !x.keepInInbox);
-      threadId = await ctx.db.insert("threads", {
-        userId: m.userId,
-        addressId: m.addressId,
-        subject: m.subject || "(no subject)",
-        subjectKey: m.subjectKey,
-        participantsKey: participantsKey([m.from, ...m.to, ...m.cc]),
-        participants: [m.from],
-        snippet: m.snippet,
-        kind: act.kind ?? kind,
-        folder,
-        starred: act.star,
-        unread: !act.markRead,
-        messageCount: 1,
-        attachmentCount: visibleAtts.length,
-        lastMessageAt: m.date,
-        lastInboundAt: m.date,
-        lastFromAddress: sender,
-        ...(m.aliasId ? { aliasId: m.aliasId } : {}),
-        ...(act.labels.length ? { labels: [...new Set(act.labels)] } : {}),
-        ...(hiders.some((h) => matchesSender(h.match, sender)) ? { hiddenFromInbox: true } : {}),
-        ...(folder === "trash" ? { trashedAt: Date.now() } : {}),
-        ...(m.highlight ? { highlight: m.highlight } : {}),
-      });
-      t = await ctx.db.get(threadId);
-    }
-    const { attachments, kind: _k, subjectKey: _s, forceKind: _f, reactionEmoji: _r, ...msg } = m;
-    const messageDocId = await ctx.db.insert("messages", {
-      ...msg,
-      fromAddress: sender,
-      fromDomain: domainOf(sender),
-      threadId,
-      direction: "in",
-      hasAttachments: visibleAtts.length > 0,
-      folder: t!.folder,
-      unread: !act.markRead,
-      starred: t!.starred,
-    });
-    for (const a of attachments) await ctx.db.insert("attachments", { userId: m.userId, messageId: messageDocId, ...a, createdAt: Date.now() });
-    if (t!.folder !== "spam") await touchContacts(ctx, m.userId, [m.from], "received", m.date, mine);
-    if (act.forwardTo.length && t!.folder !== "spam") {
-      await ctx.scheduler.runAfter(0, internal.mailActions.forwardByRule, { messageId: messageDocId, to: act.forwardTo });
-    }
-    return { stored: true, threadId, folder: t!.folder, forwardTo: act.forwardTo };
-  },
+  handler: (ctx, m): Promise<InboundResult> => applyInbound(ctx, m),
 });
 
 /** One-off for data stored before Phase 2: indexable sender fields, thread senders and contacts. Run once: `npx convex run mail:backfillSenders`. */

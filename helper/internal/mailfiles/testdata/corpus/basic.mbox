@@ -1,0 +1,25 @@
+garbage before the first From line
+From a@x.test Thu Jan  1 00:00:00 2026
+Subject: one
+
+>From quoted
+>>From double
+From unquoted splits here
+body
+
+From b@x.test Fri Jan  2 00:00:00 2026
+Subject: two
+Date: Fri, 2 Jan 2026 00:00:00 +0000
+
+CRLF body
+>From quoted crlf
+
+From c@x.test Sat Jan  3 00:00:00 2026
+Subject: three
+
+bare cr line>From after cr
+
+From d@x.test Sun Jan  4 00:00:00 2026
+Subject: last, no newline at end
+
+end

@@ -22,7 +22,8 @@ type SessionApi = {
 const Ctx = createContext<SessionApi | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null | undefined>(undefined);
+  // The preload read the stored token while the page loaded, so the first frame can render the app.
+  const [token, setToken] = useState<string | null | undefined>(() => window.echo?.session?.initial);
   const [persisted, setPersisted] = useState(true);
   const me = useQuery(api.sessions.me, token ? { sessionToken: token } : "skip");
   const touch = useMutation(api.sessions.touch);
@@ -30,7 +31,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOutAll = useMutation(api.sessions.signOutEverywhere);
 
   useEffect(() => {
-    window.echo.session.get().then((t) => setToken(t ?? null));
+    if (window.echo.session.initial === undefined) window.echo.session.get().then((t) => setToken(t ?? null));
   }, []);
 
   useEffect(() => {

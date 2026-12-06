@@ -1,6 +1,7 @@
 // Phase 6: Settings › Agents. The signed-in person creates, limits, revokes and audits agent keys here.
 import { v } from "convex/values";
-import { action, internalMutation, mutation, query } from "./_generated/server";
+import { action, query } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { agentScope } from "./schema";

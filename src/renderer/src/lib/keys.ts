@@ -20,9 +20,11 @@ const inField = (t: EventTarget | null) => {
  * Global shortcuts with two-key sequences ("g i"). Ignored while typing, except keys
  * listed in `inFields` (like "mod+enter" or "Escape").
  */
-export function useKeys(map: KeyMap, opts: { enabled?: boolean; inFields?: string[] } = {}) {
+export function useKeys(map: KeyMap, opts: { enabled?: boolean; inFields?: string[]; onPrefix?: (key: string) => void } = {}) {
   const ref = useRef(map);
   ref.current = map;
+  const onPrefix = useRef(opts.onPrefix);
+  onPrefix.current = opts.onPrefix;
   const prefix = useRef<{ key: string; at: number } | null>(null);
   const inFieldsKey = (opts.inFields ?? []).join("|");
   useEffect(() => {
@@ -46,6 +48,7 @@ export function useKeys(map: KeyMap, opts: { enabled?: boolean; inFields?: strin
       if (Object.keys(m).some((k) => k.startsWith(`${name} `))) {
         prefix.current = { key: name, at: Date.now() };
         e.preventDefault();
+        onPrefix.current?.(name);
         return;
       }
       const fn = m[name];
@@ -57,4 +60,36 @@ export function useKeys(map: KeyMap, opts: { enabled?: boolean; inFields?: strin
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [opts.enabled, inFieldsKey]);
+}
+
+/**
+ * setInterval that stops while the window is hidden (minimized, on another workspace) and, when it shows
+ * again, runs `fn` at once and starts over. For clocks and presence heartbeats that only matter on screen.
+ */
+export function useVisibleInterval(fn: () => void, ms: number, active = true) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    if (!active) return;
+    let id: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      if (id === null && !document.hidden) id = setInterval(() => ref.current(), ms);
+    };
+    const stop = () => {
+      if (id !== null) clearInterval(id);
+      id = null;
+    };
+    const onVisibility = () => {
+      if (document.hidden) return stop();
+      if (id !== null) return;
+      ref.current();
+      start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [ms, active]);
 }

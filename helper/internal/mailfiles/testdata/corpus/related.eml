@@ -1,0 +1,34 @@
+From: Shop <shop@x.test>
+To: me@x.test
+Subject: Inline
+Date: 2026-11-05T08:00:00Z
+Message-ID: <rel@x.test>
+Content-Type: multipart/related; boundary=REL
+
+--REL
+Content-Type: text/html; charset=windows-1252
+Content-Transfer-Encoding: quoted-printable
+
+<p>Price: =80 5 =93quoted=94</p><img src=3D"cid:logo@x">
+--REL
+Content-Type: image/png
+Content-ID: <logo@x>
+Content-Disposition: inline
+Content-Transfer-Encoding: base64
+
+iVBORwABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0
+NTY3ODk6Ow==
+--REL
+Content-Type: image/gif
+Content-ID: <nodisp@x>
+Content-Transfer-Encoding: base64
+
+R0lGODlh
+--REL
+Content-Type: image/jpeg; name="photo.jpg"
+Content-ID: <photo@x>
+Content-Disposition: inline; filename="photo.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQ
+--REL--

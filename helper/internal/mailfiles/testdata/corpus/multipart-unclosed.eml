@@ -1,0 +1,12 @@
+Content-Type: multipart/alternative; boundary="u"
+
+--u
+Content-Type: text/plain
+
+first
+--u 	
+Content-Type: text/html
+
+<b>second</b>
+--unot a boundary
+--u

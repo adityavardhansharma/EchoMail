@@ -4,12 +4,18 @@ import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { MailProvider, useMail } from "../lib/mail";
+import { MailProvider, useEcho, useMail } from "../lib/mail";
 import { Compose } from "../mail/Compose";
 import { Kbd, TitleBar } from "../ui/kit";
 
+/** Only this re-renders when the echo changes, not the draft above it. */
+function EchoSay() {
+  const echo = useEcho();
+  return echo ? <span className="echo-say">{echo.text}</span> : <span>Saved as you type. The main window stays free.</span>;
+}
+
 function Inner({ draftId }: { draftId: Id<"drafts"> }) {
-  const { echo, token } = useMail();
+  const { token } = useMail();
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
   useEffect(() => {
     document.title = draft?.subject ? `${draft.subject} · EchoMail` : "New message · EchoMail";
@@ -36,7 +42,7 @@ function Inner({ draftId }: { draftId: Id<"drafts"> }) {
         </main>
       </div>
       <footer className="echo" role="status" aria-live="polite">
-        {echo ? <span className="echo-say">{echo.text}</span> : <span>Saved as you type. The main window stays free.</span>}
+        <EchoSay />
         <span className="flex-1" />
         {[
           [["Ctrl", "↵"], "send"],

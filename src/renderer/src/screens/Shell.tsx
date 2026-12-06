@@ -1,37 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useSession } from "../lib/session";
-import { MailProvider, useMail, type Box, type Folder, type ThreadRow } from "../lib/mail";
-import { useKeys } from "../lib/keys";
-import { useCached, useOffline } from "../lib/offline";
+import { lazyScreen, MailProvider, useEcho, useMail, type Box, type Folder, type ThreadRow } from "../lib/mail";
+import { useKeys, useVisibleInterval } from "../lib/keys";
+import { offlineBodies, useCached, useOffline, useOfflineStatus } from "../lib/offline";
 import { plural, shortTime, who } from "../lib/format";
 import { ConnectResend, type Grant } from "../ui/ConnectResend";
 import { Button, Kbd, TitleBar } from "../ui/kit";
 import { AccountMenu } from "../mail/AccountMenu";
 import { EmptyStage, NothingOpen, type StageShape } from "../mail/Empty";
 import { ThreadList } from "../mail/ThreadList";
-import { ThreadView, useThread, lastMessageId, type ReplyMode } from "../mail/ThreadView";
+import { ThreadView, lastMessageId, type ReplyMode } from "../mail/ThreadView";
+import { ThreadPrefetch, useThread } from "../lib/threadData";
 import { Compose } from "../mail/Compose";
-import { Domains } from "../mail/Domains";
 import { KeyMap, Palette, type Command } from "../mail/Overlays";
 import { KindPicker, LabelPicker, WhenPicker } from "../mail/Pickers";
 import { FeedView, groupSections, ModeTabs, SectionsList, specsFor, VIEW_LABEL, type Section, type ViewMode } from "../mail/Views";
 import { Screener } from "../mail/Screener";
 import { NewSenderInbox, SenderInboxHeader } from "../mail/SenderInbox";
-import { emptyRule, SettingsScreen, type RuleDraft, type SectionName } from "../mail/Settings";
-import { Onboarding } from "../mail/Onboarding";
-import { FilesScreen } from "../mail/Files";
-import { PrintSheet } from "../mail/PrintSheet";
+import type { RuleDraft, SectionName } from "../mail/Settings";
 import { MergePicker } from "../mail/ThreadTools";
-import { AliasesScreen, NewAliasSheet } from "../mail/Aliases";
-import { SharedInboxScreen, SHARED_HINTS } from "../mail/Team";
-import { ListsScreen } from "../mail/Lists";
-import { BroadcastsScreen } from "../mail/Broadcasts";
-import { ContactsScreen } from "../mail/Contacts";
-import { CleanupScreen, UnsubscribeButton } from "../mail/Cleanup";
-import { bundleRows, BundlePane, type ListRow } from "../mail/Bundles";
+import { bundleRows, BundlePane, UnsubscribeButton, type ListRow } from "../mail/Bundles";
+
+// Screens off the everyday path load on first use (and in idle time shortly after start), so the window opens on less code.
+const SettingsScreen = lazyScreen(() => import("../mail/Settings").then((m) => m.SettingsScreen));
+const Domains = lazyScreen(() => import("../mail/Domains").then((m) => m.Domains));
+const FilesScreen = lazyScreen(() => import("../mail/Files").then((m) => m.FilesScreen));
+const AliasesScreen = lazyScreen(() => import("../mail/Aliases").then((m) => m.AliasesScreen));
+const NewAliasSheet = lazyScreen(() => import("../mail/Aliases").then((m) => m.NewAliasSheet));
+const SharedInboxScreen = lazyScreen(() => import("../mail/Team").then((m) => m.SharedInboxScreen));
+const ListsScreen = lazyScreen(() => import("../mail/Lists").then((m) => m.ListsScreen));
+const BroadcastsScreen = lazyScreen(() => import("../mail/Broadcasts").then((m) => m.BroadcastsScreen));
+const ContactsScreen = lazyScreen(() => import("../mail/Contacts").then((m) => m.ContactsScreen));
+const CleanupScreen = lazyScreen(() => import("../mail/Cleanup").then((m) => m.CleanupScreen));
+const Onboarding = lazyScreen(() => import("../mail/Onboarding").then((m) => m.Onboarding));
+const PrintSheet = lazyScreen(() => import("../mail/PrintSheet").then((m) => m.PrintSheet));
+const LAZY = [SettingsScreen, Domains, FilesScreen, AliasesScreen, SharedInboxScreen, ListsScreen, BroadcastsScreen, ContactsScreen, CleanupScreen, PrintSheet];
+/** After a "g" the next key may open one of these. */
+const CHORD_SCREENS = [BroadcastsScreen, FilesScreen, ContactsScreen, CleanupScreen];
+
+const SHARED_HINTS: [string[], string][] = [
+  [["E"], "done"],
+  [["P"], "pending"],
+  [["I"], "take it"],
+  [["R"], "reply"],
+  [["Tab"], "next view"],
+];
+
+// Stable stand-ins while a query loads, so memoized values that depend on them don't recompute every render.
+const NONE: never[] = [];
 
 type Route =
   | { view: "mail"; box: Box; addressId?: Id<"addresses"> }
@@ -127,7 +147,7 @@ const readFolded = (): Set<string> => {
 function Window() {
   const { state, signOut, persisted } = useSession();
   const mail = useMail();
-  const { token, echo, say, move, star, setUnread, attempt, snooze, setKind, labels, spam, setCoach } = mail;
+  const { token, say, move, star, setUnread, attempt, snooze, setKind, labels, spam, setCoach, undoLast } = mail;
   const me = state.status === "signedIn" ? state.me : undefined;
 
   const [route, setRoute] = useState<Route>({ view: "mail", box: "inbox" });
@@ -138,7 +158,10 @@ function Window() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [focus, setFocus] = useState(false);
   const [focusDone, setFocusDone] = useState(0);
-  const [query, setQuery] = useState("");
+  // The search box owns what's typed (so typing doesn't re-render this whole window); here is only the settled query.
+  const query = useRef("");
+  const [querySeed, setQuerySeed] = useState({ q: "", n: 0 });
+  const [hasQuery, setHasQuery] = useState(false);
   const [debounced, setDebounced] = useState("");
   const [loadImagesKey, setLoadImagesKey] = useState(0);
   const [renameKey, setRenameKey] = useState(0);
@@ -161,21 +184,22 @@ function Window() {
       /* per-viewer convenience only */
     }
   }, [moreFolded]);
-  const [settingsAt, setSettingsAt] = useState<{ section?: SectionName; rule?: RuleDraft | null }>({});
+  const [settingsAt, setSettingsAt] = useState<{ section?: SectionName; rule?: Partial<RuleDraft> | null }>({});
   const [splitDraft, setSplitDraft] = useState({ name: "", query: "" });
   const searchInput = useRef<HTMLInputElement>(null);
 
   const offline = useOffline();
+  const offlineStatus = useOfflineStatus();
   const username = useCached("username", me?.username);
   const convex = useConvex();
   const settings = useCached("settings", useQuery(api.settings.get, { sessionToken: token }));
   const updateSettings = useMutation(api.settings.update);
   const counts = useCached("counts", useQuery(api.mail.counts, { sessionToken: token }));
   const addressList = useCached("addresses", useQuery(api.domains.addresses, { sessionToken: token }));
-  const addresses = addressList ?? [];
-  const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? [];
-  const splits = useQuery(api.splits.list, { sessionToken: token }) ?? [];
-  const aliasData = useQuery(api.aliases.list, { sessionToken: token });
+  const addresses = addressList ?? NONE;
+  const senderInboxes = useQuery(api.senderInboxes.list, { sessionToken: token }) ?? NONE;
+  const splits = useQuery(api.splits.list, { sessionToken: token }) ?? NONE;
+  const aliasesOn = useQuery(api.aliases.onCount, { sessionToken: token });
   const team = useQuery(api.shared.mine, { sessionToken: token });
   const heartbeat = useMutation(api.shared.heartbeat);
   const [replyThread, setReplyThread] = useState<Id<"threads"> | null>(null);
@@ -201,7 +225,24 @@ function Window() {
 
   // ---------- which list is showing ----------
   const address = route.view === "mail" && route.addressId ? addresses.find((a) => a.id === route.addressId) : undefined;
-  const viewMode: ViewMode = route.view === "mail" && route.box === "inbox" ? ((address?.viewMode as ViewMode | null) ?? settings?.viewMode ?? "classic") : "classic";
+  // The inbox layout decides the first list query (its kinds and page size). Remembered on this device so the first
+  // subscription is already the right one, instead of waiting for settings and then subscribing again.
+  const [savedMode] = useState(() => {
+    try {
+      return localStorage.getItem("echomail.viewMode") as ViewMode | null;
+    } catch {
+      return null;
+    }
+  });
+  const settingsMode = settings ? ((settings.viewMode as ViewMode | undefined) ?? "classic") : savedMode;
+  useEffect(() => {
+    try {
+      if (settings) localStorage.setItem("echomail.viewMode", (settings.viewMode as string | undefined) ?? "classic");
+    } catch {
+      /* per-device convenience only */
+    }
+  }, [settings]);
+  const viewMode: ViewMode = route.view === "mail" && route.box === "inbox" ? ((address?.viewMode as ViewMode | null) ?? settingsMode ?? "classic") : "classic";
   const specs = useMemo(() => specsFor(viewMode, splits), [viewMode, splits]);
   const spec = specs[Math.min(specIndex, specs.length - 1)];
   const isScreener = route.view === "mail" && route.box === "screener";
@@ -212,27 +253,32 @@ function Window() {
       : "skip";
   const list = usePaginatedQuery(api.mail.listThreads, mailArgs, { initialNumItems: viewMode === "sections" ? 200 : 60 });
   // The first page of each list is kept for offline reading; while offline (and still loading) it stands in.
+  const firstPage = useMemo(() => list.results.slice(0, 200), [list.results]);
   const cachedList = useCached(
     `list:${route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : "none"}`,
-    mailArgs !== "skip" && list.status !== "LoadingFirstPage" ? list.results.slice(0, 200) : undefined,
+    mailArgs !== "skip" && list.status !== "LoadingFirstPage" ? firstPage : undefined,
   );
   const listRows = list.status === "LoadingFirstPage" && cachedList ? cachedList : list.results;
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), 120);
-    return () => clearTimeout(t);
-  }, [query]);
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
-  const search = useQuery(api.mail.search, searchQ ? { sessionToken: token, q: searchQ } : "skip");
+  const searchLive = useQuery(api.mail.search, searchQ ? { sessionToken: token, q: searchQ } : "skip");
+  // While the next query loads, the last results stay up (same search screen or split), rather than a blank list.
+  const searchCtx = route.view === "search" ? "search" : `split:${spec.key}`;
+  const lastSearch = useRef<{ ctx: string; value: NonNullable<typeof searchLive> } | null>(null);
+  useEffect(() => {
+    if (searchLive) lastSearch.current = { ctx: searchCtx, value: searchLive };
+  }, [searchLive, searchCtx]);
+  const search = searchLive ?? (searchQ && lastSearch.current?.ctx === searchCtx ? lastSearch.current.value : undefined);
   const searchStarted = useRef(0);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   useEffect(() => {
     searchStarted.current = performance.now();
   }, [searchQ]);
   useEffect(() => {
-    if (search) setSearchMs(Math.round(performance.now() - searchStarted.current));
-  }, [search]);
+    if (searchLive) setSearchMs(Math.round(performance.now() - searchStarted.current));
+  }, [searchLive]);
+  const highlight = useMemo(() => (route.view === "search" ? searchWords(debounced) : NONE), [route.view, debounced]);
 
   const sections: Section[] = useMemo(() => (viewMode === "sections" ? groupSections(listRows) : []), [viewMode, listRows]);
   // Bundles fold newsletters and services in the inbox lists (not Sections, the Feed, search or sender inboxes).
@@ -250,6 +296,16 @@ function Window() {
   const openBundle = openRow?.bundle ?? null;
   const openId = openBundle ? null : (openRow?.id ?? null);
   const openThread = useThread(openId);
+  // The rows around the cursor, kept subscribed so j / k / e land on a thread that's already here.
+  const neighbors = useMemo(() => {
+    const ids: string[] = [];
+    for (const d of [1, -1, 2, -2]) {
+      const r = rows[cur + d];
+      if (r && !r.bundle) ids.push(r.id);
+    }
+    return ids as Id<"threads">[];
+  }, [rows, cur]);
+  const preview = openRow && !openRow.bundle ? { subject: openRow.subject, snippet: openRow.snippet, participants: openRow.participants, lastMessageAt: openRow.lastMessageAt } : null;
   const box: Box = route.view === "mail" ? route.box : "inbox";
   const isFeed = !!spec.feed && route.view === "mail";
 
@@ -274,16 +330,28 @@ function Window() {
       seen.current = new Set(latest.map((m) => m.id));
       return;
     }
+    // Mail arrives in batches (convex/inbound.ts): one notification per batch, however many messages it holds.
+    const fresh = [];
     for (const m of [...latest].reverse()) {
       if (seen.current.has(m.id)) continue;
       seen.current.add(m.id);
       if (m.folder === "spam" || m.folder === "screener" || m.folder === "archive" || m.folder === "trash") continue;
-      if (Date.now() - m.date < 15 * 60_000) window.echo.mail.notify({ title: who(m.from), body: m.subject || "(no subject)", threadId: m.threadId });
+      if (Date.now() - m.date < 15 * 60_000) fresh.push(m);
+    }
+    const newest = fresh[fresh.length - 1];
+    if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
+    else if (newest) {
+      const names = [...new Set(fresh.map((m) => who(m.from)))];
+      const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+      window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
     }
   }, [latest]);
   useEffect(() => {
     if (counts) window.echo.mail.setBadge(counts.inbox);
   }, [counts]);
+  // Registered once; reads the list through a ref instead of re-registering on every list change.
+  const listResults = useRef(list.results);
+  listResults.current = list.results;
   useEffect(
     () =>
       window.echo.mail.onOpenThread((id) => {
@@ -294,23 +362,23 @@ function Window() {
           return;
         }
         setRoute({ view: "mail", box: "inbox" });
-        const i = list.results.findIndex((r) => r.id === id);
+        const i = listResults.current.findIndex((r) => r.id === id);
         if (i >= 0) setCursor(i);
       }),
-    [list.results],
+    [],
   );
 
-  // A shared-inbox reply shows the team who is answering.
+  // A shared-inbox reply shows the team who is answering (every 10 s while the window shows).
   useEffect(() => {
     if (!composeId || !replyThread) return;
-    const beat = () => void heartbeat({ sessionToken: token, threadId: replyThread, state: "replying" }).catch(() => undefined);
-    beat();
-    const id = setInterval(beat, 10_000);
-    return () => {
-      clearInterval(id);
-      void heartbeat({ sessionToken: token, threadId: replyThread, state: "viewing" }).catch(() => undefined);
-    };
+    void heartbeat({ sessionToken: token, threadId: replyThread, state: "replying" }).catch(() => undefined);
+    return () => void heartbeat({ sessionToken: token, threadId: replyThread, state: "viewing" }).catch(() => undefined);
   }, [composeId, replyThread, heartbeat, token]);
+  useVisibleInterval(
+    () => replyThread && void heartbeat({ sessionToken: token, threadId: replyThread, state: "replying" }).catch(() => undefined),
+    10_000,
+    !!composeId && !!replyThread,
+  );
   useEffect(() => {
     if (!composeId) setReplyThread(null);
   }, [composeId]);
@@ -330,8 +398,17 @@ function Window() {
         if (!alive) return;
         prefetched.current.add(r.id);
         try {
-          const v = await convex.query(api.mail.thread, { sessionToken: token, threadId: r.id });
-          if (v) offline.rememberThread(r.id, v.lastMessageAt, v);
+          // Metadata in the thread store, bodies in their own (loaded only when read offline).
+          const v = await convex.query(api.mail.threadMeta, { sessionToken: token, threadId: r.id });
+          if (!v) continue;
+          offline.rememberThread(r.id, v.lastMessageAt, v);
+          for (const m of v.messages) {
+            if (m.bodyInStorage) window.echo.files.prefetch("body", [m.id]);
+            else {
+              const b = await convex.query(api.mail.body, { sessionToken: token, messageId: m.id });
+              if (b) offlineBodies.put(m.id, { text: b.text, html: b.html });
+            }
+          }
         } catch {
           /* next time */
         }
@@ -378,7 +455,8 @@ function Window() {
   }, []);
   const searchFor = useCallback(
     (q: string) => {
-      setQuery(q);
+      query.current = q;
+      setQuerySeed((s) => ({ q, n: s.n + 1 }));
       go({ view: "search" });
     },
     [go],
@@ -445,7 +523,7 @@ function Window() {
 
   const ruleFromMessage = () => {
     if (!senderAddress) return;
-    setSettingsAt({ section: "Rules", rule: { ...emptyRule(), from: senderAddress, name: `From ${senderAddress}` } });
+    setSettingsAt({ section: "Rules", rule: { from: senderAddress, name: `From ${senderAddress}` } });
     go({ view: "settings" });
   };
 
@@ -487,7 +565,8 @@ function Window() {
     [onQueued, say],
   );
 
-  const commands: Command[] = [
+  // The palette's list is built only while the palette is open.
+  const commands = (): Command[] => [
     { group: "Write", label: "Compose", keys: ["C"], run: () => void compose("new") },
     { group: "Write", label: "Compose in a new window", keys: ["Shift", "C"], run: () => void composeInWindow() },
     { group: "Write", label: "Pop out this draft", keys: ["Ctrl", "Shift", "O"], run: () => composeId && popOut(composeId), hidden: !composeId },
@@ -541,7 +620,7 @@ function Window() {
       label: `${VIEW_LABEL[v]} view`,
       run: () => void attempt(() => updateSettings({ sessionToken: token, viewMode: v })).then(() => say(`${VIEW_LABEL[v]} view`)),
     })),
-    { group: "View", label: "New split from a search", run: () => (setSplitDraft({ name: "", query: route.view === "search" ? query : "" }), setOverlay("split")) },
+    { group: "View", label: "New split from a search", run: () => (setSplitDraft({ name: "", query: route.view === "search" ? query.current : "" }), setOverlay("split")) },
     ...splits.map((s) => ({ group: "View", label: `Remove split ${s.name}`, run: () => void attempt(() => removeSplit({ sessionToken: token, id: s.id as Id<"splits"> })) })),
     { group: "Search", label: "Search mail", keys: ["/"], run: () => go({ view: "search" }) },
     { group: "Help", label: "Keyboard shortcuts", keys: ["?"], run: () => setOverlay("keys") },
@@ -581,7 +660,7 @@ function Window() {
       "mod+p": () => printable && setOverlay("print"),
       "g p": () => go({ view: "contacts" }),
       "g c": () => go({ view: "cleanup" }),
-      z: () => echo?.undo?.(),
+      z: () => undoLast(),
       ...(listView
         ? {
             ...numberKeys,
@@ -626,10 +705,14 @@ function Window() {
         : { Escape: () => route.view !== "domains" && route.view !== "aliases" && route.view !== "lists" && route.view !== "broadcasts" && route.view !== "cleanup" && route.view !== "files" && go({ view: "mail", box: "inbox" }) }),
     },
     // Onboarding takes the keyboard while it's showing.
-    { enabled: !composeId && overlay === null && !(settings && !settings.onboarded) },
+    {
+      enabled: !composeId && overlay === null && !(settings && !settings.onboarded),
+      // "g" then a letter: start loading the screen it may open.
+      onPrefix: (k) => k === "g" && CHORD_SCREENS.forEach((x) => x.preload()),
+    },
   );
   useKeys({ Escape: () => setOverlay(null) }, { enabled: overlay === "keys" || overlay === "reconnect" || overlay === "split", inFields: ["Escape"] });
-  useKeys({ "mod+s": () => (setSplitDraft({ name: "", query }), setOverlay("split")) }, { enabled: route.view === "search" && !!query, inFields: ["mod+s"] });
+  useKeys({ "mod+s": () => (setSplitDraft({ name: "", query: query.current }), setOverlay("split")) }, { enabled: route.view === "search" && hasQuery, inFields: ["mod+s"] });
 
   const onReconnect = useCallback(
     async (grant: Grant) => {
@@ -687,6 +770,7 @@ function Window() {
   const threadView = openId ? (
     <ThreadView
       threadId={openId}
+      preview={preview}
       position={`${cur + 1} / ${rows.length}${route.view === "mail" && list.status === "CanLoadMore" ? "+" : ""}`}
       onReply={(m, id) => void compose(m, id)}
       actions={threadActions}
@@ -749,6 +833,24 @@ function Window() {
     setComposeId(id);
     if (threadId) setReplyThread(threadId);
   };
+
+  // Stable props for the memoized list, so it re-renders only when what it shows changes.
+  const pickRow = useCallback((i: number) => {
+    setComposeId(null);
+    setCursor(i);
+  }, []);
+  const toTop = useCallback(() => setCursor(0), []);
+  const leaveSearch = useCallback(() => go({ view: "mail", box: "inbox" }), [go]);
+  const listLoadMore = list.loadMore;
+  const loadMore = useCallback(() => listLoadMore(100), [listLoadMore]);
+  const noMatches = (route.view === "search" || !!spec.query) && !!search && search.results.length === 0;
+  const nothingIn =
+    rows.length === 0 && list.status !== "LoadingFirstPage" ? (spec.kinds ? spec.label.toLowerCase() : route.view === "sender" ? "this inbox yet" : BOX_LABEL[box].toLowerCase()) : null;
+  const listFooter = useMemo(
+    () =>
+      noMatches ? <div className="p-6 d3">No mail matches. Try fewer words or another operator.</div> : nothingIn !== null ? <div className="p-6 d3">Nothing in {nothingIn}.</div> : null,
+    [noMatches, nothingIn],
+  );
 
   let body: React.ReactNode;
   if (composeId && (route.view === "shared" || route.view === "contacts" || route.view === "cleanup" || route.view === "lists" || route.view === "broadcasts" || route.view === "thread")) body = <div className="panes">{rightPane}</div>;
@@ -945,22 +1047,16 @@ function Window() {
       <div className="panes">
         <div className="pane list">
           {route.view === "search" ? (
-            <div className="ph h-[56px]">
-              <span className="mono d3 text-[15px]">/</span>
-              <input
-                ref={searchInput}
-                className="min-w-0 flex-1 border-0 bg-transparent text-[16px] font-semibold text-ink outline-none"
-                value={query}
-                placeholder="from:maya has:attachment launch"
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") (e.preventDefault(), query ? setQuery("") : go({ view: "mail", box: "inbox" }));
-                  else if (e.key === "ArrowDown" || e.key === "Enter") (e.preventDefault(), (e.target as HTMLInputElement).blur(), setCursor(0));
-                }}
-                aria-label="Search"
-              />
-              {search && <span className="mono d3">{`${search.results.length}${search.results.length >= 60 ? "+" : ""} · ${searchMs ?? 0} ms`}</span>}
-            </div>
+            <SearchBox
+              inputRef={searchInput}
+              current={query}
+              seed={querySeed}
+              onSettled={setDebounced}
+              onHasQuery={setHasQuery}
+              onLeave={leaveSearch}
+              onEnterList={toTop}
+              meta={search && <span className="mono d3">{`${search.results.length}${search.results.length >= 60 ? "+" : ""} · ${searchMs ?? 0} ms`}</span>}
+            />
           ) : route.view === "sender" && sender ? (
             <SenderInboxHeader inbox={sender} count={rows.length} onDeleted={() => go({ view: "mail", box: "inbox" })} />
           ) : viewMode !== "classic" && viewMode !== "sections" ? (
@@ -1016,19 +1112,10 @@ function Window() {
               rows={rows}
               cursor={cur}
               openId={composeId ? null : openId}
-              highlight={route.view === "search" ? searchWords(debounced) : []}
-              onPick={(i) => {
-                setComposeId(null);
-                setCursor(i);
-              }}
-              onEndReached={route.view === "mail" && list.status === "CanLoadMore" ? () => list.loadMore(100) : undefined}
-              footer={
-                (route.view === "search" || spec.query) && search && search.results.length === 0 ? (
-                  <div className="p-6 d3">No mail matches. Try fewer words or another operator.</div>
-                ) : rows.length === 0 && list.status !== "LoadingFirstPage" ? (
-                  <div className="p-6 d3">Nothing in {spec.kinds ? spec.label.toLowerCase() : route.view === "sender" ? "this inbox yet" : BOX_LABEL[box].toLowerCase()}.</div>
-                ) : null
-              }
+              highlight={highlight}
+              onPick={pickRow}
+              onEndReached={route.view === "mail" && list.status === "CanLoadMore" ? loadMore : undefined}
+              footer={listFooter}
             />
           )}
         </div>
@@ -1036,29 +1123,27 @@ function Window() {
       </div>
     );
 
-  // The everyday folders stay; the rest fold under More. A folded one still shows while open or when spam needs a look.
-  const boxItem = (box: Box, main: boolean, n?: number, promote = false) => ({
-    key: box,
-    label: BOX_LABEL[box],
-    main,
-    n,
-    promote,
-    on: route.view === "mail" && route.box === box && !route.addressId,
-    go: () => go({ view: "mail", box }),
-  });
-  const sideItems = [
-    boxItem("inbox", true, counts?.inbox),
-    boxItem("later", true, counts?.later),
-    boxItem("snoozed", true, counts?.snoozed),
-    ...(settings?.screener || counts?.screener ? [boxItem("screener", true, counts?.screener)] : []),
-    { key: "drafts", label: "Drafts", main: true, n: (counts?.drafts ?? 0) + (counts?.scheduled ?? 0), promote: false, on: route.view === "drafts", go: () => go({ view: "drafts" }) },
-    boxItem("sent", true),
-    boxItem("aside", false, counts?.aside),
-    boxItem("starred", false),
-    boxItem("archive", false),
-    boxItem("spam", false, counts?.spam, !!counts?.spam),
-    boxItem("trash", false),
-  ];
+  // The sidebar's handlers, stable for its whole life (they call the latest closures), so it can skip re-rendering.
+  const sideLatest = useRef({ go, compose, composeInWindow, signOut, searchFor, setOverlay, setSettingsAt, reorderSenders, token });
+  sideLatest.current = { go, compose, composeInWindow, signOut, searchFor, setOverlay, setSettingsAt, reorderSenders, token };
+  const sideActions = useMemo<SideActions>(
+    () => ({
+      go: (r) => sideLatest.current.go(r),
+      composeNew: (inWindow) => void (inWindow ? sideLatest.current.composeInWindow() : sideLatest.current.compose("new")),
+      reconnect: () => sideLatest.current.setOverlay("reconnect"),
+      signOut: () => void sideLatest.current.signOut(),
+      searchLabel: (l) => sideLatest.current.searchFor(`label:"${l}" in:all`),
+      openSettings: (section) => (sideLatest.current.setSettingsAt({ section }), sideLatest.current.go({ view: "settings" })),
+      reorderSenders: (ids) => void sideLatest.current.reorderSenders({ sessionToken: sideLatest.current.token, ids }),
+    }),
+    [],
+  );
+  // In idle time after the window opens, fetch the screens that load on demand, so they open without a gap.
+  useEffect(() => {
+    const t = setTimeout(() => LAZY.forEach((x) => x.preload()), 3000);
+    return () => clearTimeout(t);
+  }, []);
+
   const limit = useQuery(api.usage.status, { sessionToken: token });
   // Once a day, a desktop notification when Free's daily 100 is down to 5 (receiving stops at 0).
   useEffect(() => {
@@ -1113,102 +1198,20 @@ function Window() {
       <TitleBar crumb={focus ? "/ focus" : crumb} />
       <div className="flex min-h-0 pr-2">
         {!focus && (
-          <nav className="side" aria-label="Mailboxes">
-            <AccountMenu
-              name={username ?? "…"}
-              current={route.view}
-              aliases={aliasData?.on ?? 0}
-              resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
-              onGo={(view) => go({ view })}
-              onReconnect={() => setOverlay("reconnect")}
-              onSignOut={() => void signOut()}
-            />
-            <Button variant="primary" block keys={["C"]} title="Shift+click (or Shift+C) to write in its own window" onClick={(e) => void (e.shiftKey ? composeInWindow() : compose("new"))}>
-              Compose
-            </Button>
-            <div className="h-2 flex-none" />
-            {sideItems.filter((it) => it.main || !moreFolded || it.on || it.promote).map((it) => (
-              <button key={it.key} className={it.on ? "si on" : "si"} aria-current={it.on ? "page" : undefined} onClick={it.go}>
-                {it.label}
-                {!!it.n && <span className="n">{it.n}</span>}
-              </button>
-            ))}
-            <button className="si more" aria-expanded={!moreFolded} onClick={() => setMoreFolded((f) => !f)}>
-              <span className="mono d3 w-3">{moreFolded ? "▸" : "▾"}</span>
-              {moreFolded ? "More" : "Less"}
-            </button>
-            {/* With one address its inbox is just Inbox, so the group only appears from two on. */}
-            {addresses.length > 1 && <div className="side-label">Inboxes</div>}
-            {addresses.length > 1 && addresses.map((a) => {
-              const on = route.view === "mail" && route.addressId === a.id;
-              const n = counts?.byAddress[a.id] ?? 0;
-              return (
-                <button key={a.id} className={`si ad ${on ? "on" : ""}`} title={a.address} onClick={() => go({ view: "mail", box: "inbox", addressId: a.id })}>
-                  <span className="trunc">{a.address}</span>
-                  {n > 0 && <span className="n">{n}</span>}
-                </button>
-              );
-            })}
-            {senderInboxes.length > 0 && <div className="side-label">Senders</div>}
-            {senderInboxes.map((s, i) => (
-              <button
-                key={s.id}
-                draggable
-                className={route.view === "sender" && route.id === s.id ? "si on" : "si"}
-                onClick={() => go({ view: "sender", id: s.id })}
-                onDragStart={(e) => e.dataTransfer.setData("text/echomail-sender", String(i))}
-                onDragOver={(e) => e.dataTransfer.types.includes("text/echomail-sender") && e.preventDefault()}
-                onDrop={(e) => {
-                  const from = Number(e.dataTransfer.getData("text/echomail-sender"));
-                  if (!Number.isFinite(from) || from === i) return;
-                  const order = senderInboxes.map((x) => x.id);
-                  const [moved] = order.splice(from, 1);
-                  order.splice(i, 0, moved);
-                  void reorderSenders({ sessionToken: token, ids: order });
-                }}
-                title="Drag to reorder"
-              >
-                <span className="trunc">{s.name}</span>
-                {s.unread > 0 && <span className="n">{s.unread}</span>}
-              </button>
-            ))}
-            {!!counts?.labels.length && <div className="side-label">Labels</div>}
-            {counts?.labels.map((l) => (
-              <button key={l} className="si" onClick={() => searchFor(`label:"${l}" in:all`)}>
-                <span className="trunc">{l}</span>
-              </button>
-            ))}
-            {!!(team?.inboxes.length || team?.invites.length) && <div className="side-label">Team</div>}
-            {team?.inboxes.map((t) => {
-              const on = route.view === "shared" && route.addressId === t.addressId;
-              return (
-                <button key={t.addressId} className={`si ad ${on ? "on" : ""}`} title={`${t.address} · ${t.role === "owner" ? "you own it" : `shared by ${t.owner}`}`} onClick={() => go({ view: "shared", addressId: t.addressId })}>
-                  <span className="trunc">{t.address}</span>
-                  {t.open > 0 && <span className="n">{t.mine ? `${t.mine}/${t.open}` : t.open}</span>}
-                </button>
-              );
-            })}
-            {!!team?.invites.length && (
-              <button className="si" onClick={() => (setSettingsAt({ section: "Team" }), go({ view: "settings" }))}>
-                Invites
-                <span className="n">{team.invites.length}</span>
-              </button>
-            )}
-            <div className="side-gap" />
-            <button className={route.view === "files" ? "si on" : "si"} onClick={() => go({ view: "files" })}>
-              Files
-            </button>
-            <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => go({ view: "contacts" })}>
-              Contacts
-            </button>
-            <button className={route.view === "cleanup" ? "si on" : "si"} onClick={() => go({ view: "cleanup" })}>
-              Cleanup
-            </button>
-            <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => go({ view: "broadcasts" })}>
-              Broadcasts
-            </button>
-            <span className="flex-1" />
-          </nav>
+          <Sidebar
+            username={username}
+            route={route}
+            aliasesOn={aliasesOn ?? 0}
+            resend={needsReconnect ? "reconnect" : me?.resend?.kind === "apiKey" ? "API key" : "connected"}
+            counts={counts}
+            showScreener={!!settings?.screener}
+            moreFolded={moreFolded}
+            setMoreFolded={setMoreFolded}
+            addresses={addresses}
+            senderInboxes={senderInboxes}
+            team={team}
+            act={sideActions}
+          />
         )}
         <main className={`sheet relative flex min-w-0 flex-1 flex-col ${focus ? "ml-2" : ""}`}>
           {needsReconnect && (
@@ -1232,6 +1235,7 @@ function Window() {
               <div className="pane">
                 <ThreadView
                   threadId={openId}
+                  preview={preview}
                   position={`${cur + 1} / ${rows.length}`}
                   onReply={(m, id) => void compose(m, id)}
                   actions={
@@ -1258,42 +1262,38 @@ function Window() {
               </div>
             )
           ) : (
-            body
+            // Screens that load on demand render nothing until their chunk is in (usually preloaded already): no spinner.
+            <Suspense fallback={null}>{body}</Suspense>
           )}
         </main>
       </div>
+      <ThreadPrefetch ids={neighbors} />
       <footer className="echo" role="status" aria-live="polite">
         {!offline.online && (
           <span className="echo-mode offline" title={offline.reading ? "Reading what this computer kept. Changes sync when the connection is back." : "Turn on Offline reading in Settings to keep recent mail on this computer."}>
             Offline
             <span className="font-normal text-ink-soft">
-              {offline.reading && offline.savedAt ? ` · mail saved ${shortTime(offline.savedAt)}` : offline.reading ? "" : " · offline reading is off"}
+              {offline.reading && offlineStatus.savedAt ? ` · mail saved ${shortTime(offlineStatus.savedAt)}` : offline.reading ? "" : " · offline reading is off"}
               {offline.outbox.length ? ` · ${offline.outbox.length} in the outbox` : ""}
             </span>
           </span>
         )}
-        {echo ? (
-          <span className="echo-say" key={echo.at}>
-            {echo.text}
-            {echo.undo && (
-              <span className="d3">
-                {" · "}
-                <span className="k">Z</span> undo
+        <EchoLine
+          idle={
+            focus ? (
+              <span>
+                {focusDone} done · {counts?.later ?? 0} left for later
               </span>
-            )}
-          </span>
-        ) : focus ? (
-          <span>
-            {focusDone} done · {counts?.later ?? 0} left for later
-          </span>
-        ) : (
-          listView &&
-          rows.length > 0 && (
-            <span>
-              {isFeed ? "issue" : "thread"} {cur + 1} of {rows.length}
-            </span>
-          )
-        )}
+            ) : (
+              listView &&
+              rows.length > 0 && (
+                <span>
+                  {isFeed ? "issue" : "thread"} {cur + 1} of {rows.length}
+                </span>
+              )
+            )
+          }
+        />
         <span className="flex-1" />
         {limit && (
           <button
@@ -1313,7 +1313,7 @@ function Window() {
           </span>
         ))}
       </footer>
-      {overlay === "palette" && <Palette commands={commands} onClose={() => setOverlay(null)} />}
+      {overlay === "palette" && <Palette commands={commands()} onClose={() => setOverlay(null)} />}
       {overlay === "keys" && <KeyMap onClose={() => setOverlay(null)} />}
       {overlay === "snooze" && openRow && (
         <WhenPicker title="Snooze until" onClose={() => setOverlay(null)} onPick={(at, label) => (bump(), void snooze(ids, at, fromFolder, label))} />
@@ -1325,8 +1325,10 @@ function Window() {
       {overlay === "sender" && senderAddress && (
         <NewSenderInbox address={senderAddress} onClose={() => setOverlay(null)} onCreated={(id) => (setOverlay(null), go({ view: "sender", id }))} />
       )}
-      {overlay === "alias" && <NewAliasSheet onClose={() => setOverlay(null)} />}
-      {overlay === "print" && printableId && <PrintSheet threadId={printableId} onClose={() => setOverlay(null)} />}
+      <Suspense fallback={null}>
+        {overlay === "alias" && <NewAliasSheet onClose={() => setOverlay(null)} />}
+        {overlay === "print" && printableId && <PrintSheet threadId={printableId} onClose={() => setOverlay(null)} />}
+      </Suspense>
       {overlay === "merge" && openId && openThread && <MergePicker threadId={openId} subject={openThread.subject} onClose={() => setOverlay(null)} onMerged={() => setFollow(openId)} />}
       {overlay === "split" && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setOverlay(null)}>
@@ -1374,14 +1376,16 @@ function Window() {
           </div>
         </div>
       )}
-      {settings && !settings.onboarded && (
-        <Onboarding
-          onDone={() => {
-            void updateSettings({ sessionToken: token, onboarded: true });
-            say("Lessons done. Press ? any time for the full keyboard map");
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {settings && !settings.onboarded && (
+          <Onboarding
+            onDone={() => {
+              void updateSettings({ sessionToken: token, onboarded: true });
+              say("Lessons done. Press ? any time for the full keyboard map");
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
@@ -1392,4 +1396,240 @@ function BundleUnsubscribe({ sender }: { sender: string }) {
   const { token } = useMail();
   const s = useQuery(api.cleanup.sender, { sessionToken: token, address: sender });
   return <UnsubscribeButton target={s?.unsubscribe ?? null} data="bundle" />;
+}
+
+type SideActions = {
+  go(r: Route): void;
+  composeNew(inWindow: boolean): void;
+  reconnect(): void;
+  signOut(): void;
+  searchLabel(label: string): void;
+  openSettings(section: SectionName): void;
+  reorderSenders(ids: Id<"senderInboxes">[]): void;
+};
+type Counts = FunctionReturnType<typeof api.mail.counts>;
+
+/** Folders, inboxes, senders, labels and team. Memoized: moving through the list doesn't touch it. */
+const Sidebar = memo(function Sidebar({
+  username,
+  route,
+  aliasesOn,
+  resend,
+  counts,
+  showScreener,
+  moreFolded,
+  setMoreFolded,
+  addresses,
+  senderInboxes,
+  team,
+  act,
+}: {
+  username: string | undefined;
+  route: Route;
+  aliasesOn: number;
+  resend: "connected" | "API key" | "reconnect";
+  counts: Counts | undefined;
+  showScreener: boolean;
+  moreFolded: boolean;
+  setMoreFolded: React.Dispatch<React.SetStateAction<boolean>>;
+  addresses: FunctionReturnType<typeof api.domains.addresses>;
+  senderInboxes: FunctionReturnType<typeof api.senderInboxes.list>;
+  team: FunctionReturnType<typeof api.shared.mine> | undefined;
+  act: SideActions;
+}) {
+  // The everyday folders stay; the rest fold under More. A folded one still shows while open or when spam needs a look.
+  const boxItem = (box: Box, main: boolean, n?: number, promote = false) => ({
+    key: box,
+    label: BOX_LABEL[box],
+    main,
+    n,
+    promote,
+    on: route.view === "mail" && route.box === box && !route.addressId,
+    go: () => act.go({ view: "mail", box }),
+  });
+  const sideItems = [
+    boxItem("inbox", true, counts?.inbox),
+    boxItem("later", true, counts?.later),
+    boxItem("snoozed", true, counts?.snoozed),
+    ...(showScreener || counts?.screener ? [boxItem("screener", true, counts?.screener)] : []),
+    { key: "drafts", label: "Drafts", main: true, n: (counts?.drafts ?? 0) + (counts?.scheduled ?? 0), promote: false, on: route.view === "drafts", go: () => act.go({ view: "drafts" }) },
+    boxItem("sent", true),
+    boxItem("aside", false, counts?.aside),
+    boxItem("starred", false),
+    boxItem("archive", false),
+    boxItem("spam", false, counts?.spam, !!counts?.spam),
+    boxItem("trash", false),
+  ];
+  const onGo = (view: "domains" | "aliases" | "settings") => act.go({ view });
+  return (
+    <nav className="side" aria-label="Mailboxes">
+        <AccountMenu
+          name={username ?? "…"}
+          current={route.view}
+          aliases={aliasesOn}
+          resend={resend}
+          onGo={onGo}
+          onReconnect={act.reconnect}
+          onSignOut={act.signOut}
+        />
+        <Button variant="primary" block keys={["C"]} title="Shift+click (or Shift+C) to write in its own window" onClick={(e) => act.composeNew(e.shiftKey)}>
+          Compose
+        </Button>
+        <div className="h-2 flex-none" />
+        {sideItems.filter((it) => it.main || !moreFolded || it.on || it.promote).map((it) => (
+          <button key={it.key} className={it.on ? "si on" : "si"} aria-current={it.on ? "page" : undefined} onClick={it.go}>
+            {it.label}
+            {!!it.n && <span className="n">{it.n}</span>}
+          </button>
+        ))}
+        <button className="si more" aria-expanded={!moreFolded} onClick={() => setMoreFolded((f) => !f)}>
+          <span className="mono d3 w-3">{moreFolded ? "▸" : "▾"}</span>
+          {moreFolded ? "More" : "Less"}
+        </button>
+        {/* With one address its inbox is just Inbox, so the group only appears from two on. */}
+        {addresses.length > 1 && <div className="side-label">Inboxes</div>}
+        {addresses.length > 1 && addresses.map((a) => {
+          const on = route.view === "mail" && route.addressId === a.id;
+          const n = counts?.byAddress[a.id] ?? 0;
+          return (
+            <button key={a.id} className={`si ad ${on ? "on" : ""}`} title={a.address} onClick={() => act.go({ view: "mail", box: "inbox", addressId: a.id })}>
+              <span className="trunc">{a.address}</span>
+              {n > 0 && <span className="n">{n}</span>}
+            </button>
+          );
+        })}
+        {senderInboxes.length > 0 && <div className="side-label">Senders</div>}
+        {senderInboxes.map((s, i) => (
+          <button
+            key={s.id}
+            draggable
+            className={route.view === "sender" && route.id === s.id ? "si on" : "si"}
+            onClick={() => act.go({ view: "sender", id: s.id })}
+            onDragStart={(e) => e.dataTransfer.setData("text/echomail-sender", String(i))}
+            onDragOver={(e) => e.dataTransfer.types.includes("text/echomail-sender") && e.preventDefault()}
+            onDrop={(e) => {
+              const from = Number(e.dataTransfer.getData("text/echomail-sender"));
+              if (!Number.isFinite(from) || from === i) return;
+              const order = senderInboxes.map((x) => x.id);
+              const [moved] = order.splice(from, 1);
+              order.splice(i, 0, moved);
+              act.reorderSenders(order);
+            }}
+            title="Drag to reorder"
+          >
+            <span className="trunc">{s.name}</span>
+            {s.unread > 0 && <span className="n">{s.unread}</span>}
+          </button>
+        ))}
+        {!!counts?.labels.length && <div className="side-label">Labels</div>}
+        {counts?.labels.map((l) => (
+          <button key={l} className="si" onClick={() => act.searchLabel(l)}>
+            <span className="trunc">{l}</span>
+          </button>
+        ))}
+        {!!(team?.inboxes.length || team?.invites.length) && <div className="side-label">Team</div>}
+        {team?.inboxes.map((t) => {
+          const on = route.view === "shared" && route.addressId === t.addressId;
+          return (
+            <button key={t.addressId} className={`si ad ${on ? "on" : ""}`} title={`${t.address} · ${t.role === "owner" ? "you own it" : `shared by ${t.owner}`}`} onClick={() => act.go({ view: "shared", addressId: t.addressId })}>
+              <span className="trunc">{t.address}</span>
+              {t.open > 0 && <span className="n">{t.mine ? `${t.mine}/${t.open}` : t.open}</span>}
+            </button>
+          );
+        })}
+        {!!team?.invites.length && (
+          <button className="si" onClick={() => act.openSettings("Team")}>
+            Invites
+            <span className="n">{team.invites.length}</span>
+          </button>
+        )}
+        <div className="side-gap" />
+        <button className={route.view === "files" ? "si on" : "si"} onClick={() => act.go({ view: "files" })} onMouseEnter={FilesScreen.preload}>
+          Files
+        </button>
+        <button className={route.view === "contacts" ? "si on" : "si"} onClick={() => act.go({ view: "contacts" })} onMouseEnter={ContactsScreen.preload}>
+          Contacts
+        </button>
+        <button className={route.view === "cleanup" ? "si on" : "si"} onClick={() => act.go({ view: "cleanup" })} onMouseEnter={CleanupScreen.preload}>
+          Cleanup
+        </button>
+        <button className={route.view === "broadcasts" || route.view === "lists" ? "si on" : "si"} onClick={() => act.go({ view: "broadcasts" })} onMouseEnter={BroadcastsScreen.preload}>
+          Broadcasts
+        </button>
+        <span className="flex-1" />
+      </nav>
+  );
+});
+
+/** The sentence on the echo line. The only part of the window that re-renders when something is said. */
+function EchoLine({ idle }: { idle: ReactNode }) {
+  const echo = useEcho();
+  if (!echo) return <>{idle}</>;
+  return (
+    <span className="echo-say" key={echo.at}>
+      {echo.text}
+      {echo.undo && (
+        <span className="d3">
+          {" · "}
+          <span className="k">Z</span> undo
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The search field. It keeps what's typed to itself, so a keystroke re-renders only this; the window hears about
+ * the query once it settles (120 ms). `current` mirrors the text for the window's shortcuts; `seed` sets it from outside.
+ */
+function SearchBox({
+  inputRef,
+  current,
+  seed,
+  onSettled,
+  onHasQuery,
+  onLeave,
+  onEnterList,
+  meta,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  current: React.MutableRefObject<string>;
+  seed: { q: string; n: number };
+  onSettled: (q: string) => void;
+  onHasQuery: (has: boolean) => void;
+  onLeave: () => void;
+  onEnterList: () => void;
+  meta: ReactNode;
+}) {
+  const [query, setQuery] = useState(() => current.current);
+  const seen = useRef(seed.n);
+  useEffect(() => {
+    if (seen.current === seed.n) return;
+    seen.current = seed.n;
+    setQuery(seed.q);
+  }, [seed]);
+  useEffect(() => {
+    current.current = query;
+    onHasQuery(!!query);
+    const t = setTimeout(() => onSettled(query.trim()), 120);
+    return () => clearTimeout(t);
+  }, [query, current, onHasQuery, onSettled]);
+  return (
+    <div className="ph h-[56px]">
+      <span className="mono d3 text-[15px]">/</span>
+      <input
+        ref={inputRef}
+        className="min-w-0 flex-1 border-0 bg-transparent text-[16px] font-semibold text-ink outline-none"
+        value={query}
+        placeholder="from:maya has:attachment launch"
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") (e.preventDefault(), query ? setQuery("") : onLeave());
+          else if (e.key === "ArrowDown" || e.key === "Enter") (e.preventDefault(), (e.target as HTMLInputElement).blur(), onEnterList());
+        }}
+        aria-label="Search"
+      />
+      {meta}
+    </div>
+  );
 }

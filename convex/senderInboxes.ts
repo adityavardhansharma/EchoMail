@@ -1,7 +1,9 @@
 // Sender inboxes: any sender (exact address or whole domain) as its own inbox in the sidebar.
 // A saved filter over messages indexed by sender address and sender domain — no Resend calls.
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { isSharedProvider } from "./lib/inboundSignals";
@@ -56,12 +58,18 @@ export const list = query({
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return [];
     const all = await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
-    const out = [];
-    for (const s of all) {
-      const ts = await threadsFor(ctx, userId, s.match, 500);
-      out.push({ id: s._id, name: s.name, match: s.match, keepInInbox: s.keepInInbox, includeReplies: s.includeReplies, unread: ts.filter((t) => t.unread && t.folder === "inbox").length });
-    }
-    return out;
+    // Stored counts: this reads the inboxes and nothing else, however much mail they hold. An inbox from before
+    // counts were stored is counted the old way until backfillCounts has run.
+    return await Promise.all(
+      all.map(async (s) => ({
+        id: s._id,
+        name: s.name,
+        match: s.match,
+        keepInInbox: s.keepInInbox,
+        includeReplies: s.includeReplies,
+        unread: s.unread ?? (await threadsFor(ctx, userId, s.match, 500)).filter((t) => t.unread && t.folder === "inbox").length,
+      })),
+    );
   },
 });
 
@@ -125,6 +133,49 @@ export const threads = query({
   },
 });
 
+/** How many threads an inbox indexes (and counts). More than anyone reads through in a sender view. */
+const INDEX_MAX = 2000;
+
+/**
+ * Brings an inbox's thread list (senderInboxThreads) in line with its match, and sets its unread number from it.
+ * Runs when an inbox is made or its senders change; new mail keeps both current after that (noteInbound).
+ */
+export async function indexInbox(ctx: MutationCtx, s: Doc<"senderInboxes">): Promise<void> {
+  const threads = await threadsFor(ctx, s.userId, s.match, INDEX_MAX);
+  const want = new Set<string>(threads.map((t) => t._id));
+  const have = await ctx.db.query("senderInboxThreads").withIndex("by_inbox", (i) => i.eq("inboxId", s._id)).take(INDEX_MAX * 2);
+  const had = new Set<string>();
+  for (const m of have) {
+    if (want.has(m.threadId)) had.add(m.threadId);
+    else await ctx.db.delete(m._id);
+  }
+  for (const t of threads) if (!had.has(t._id)) await ctx.db.insert("senderInboxThreads", { userId: s.userId, inboxId: s._id, threadId: t._id });
+  await ctx.db.patch(s._id, { unread: threads.filter((t) => t.unread && t.folder === "inbox").length });
+}
+
+/** A message from `sender` landed in this thread: add the thread to every sender inbox that matches. */
+export async function noteInbound(ctx: MutationCtx, userId: Id<"users">, sender: string, thread: Doc<"threads">): Promise<void> {
+  const inboxes = (await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).filter((s) => matchesSender(s.match, sender));
+  if (!inboxes.length) return;
+  const member = new Set((await ctx.db.query("senderInboxThreads").withIndex("by_thread", (i) => i.eq("threadId", thread._id)).collect()).map((m) => m.inboxId));
+  for (const s of inboxes) {
+    if (member.has(s._id)) continue; // already counted; the threads trigger follows its unread state
+    await ctx.db.insert("senderInboxThreads", { userId, inboxId: s._id, threadId: thread._id });
+    if (s.unread !== undefined && thread.unread && thread.folder === "inbox") await ctx.db.patch(s._id, { unread: s.unread + 1 });
+  }
+}
+
+/** One-off for inboxes made before counts were stored: `npx convex run senderInboxes:backfillCounts`. */
+export const backfillCounts = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const todo = (await ctx.db.query("senderInboxes").collect()).filter((s) => s.unread === undefined).slice(0, 5);
+    for (const s of todo) await indexInbox(ctx, s);
+    if (todo.length === 5) await ctx.scheduler.runAfter(0, internal.senderInboxes.backfillCounts, {});
+    return todo.length;
+  },
+});
+
 async function applyHidden(ctx: MutationCtx, userId: Id<"users">, match: Match[], hidden: boolean) {
   for (const t of await threadsFor(ctx, userId, match, 5000)) if (!!t.hiddenFromInbox !== hidden) await ctx.db.patch(t._id, { hiddenFromInbox: hidden || undefined });
 }
@@ -150,6 +201,7 @@ export const create = mutation({
     if (all.length >= 50) fail("Fifty sender inboxes is the limit.");
     const id = await ctx.db.insert("senderInboxes", { userId, name, match, keepInInbox: a.keepInInbox, includeReplies: a.includeReplies, order: all.length + 1, createdAt: Date.now() });
     if (!a.keepInInbox) await applyHidden(ctx, userId, match, true); // retroactive
+    await indexInbox(ctx, (await ctx.db.get(id))!);
     return id;
   },
 });
@@ -168,6 +220,7 @@ export const update = mutation({
       ...(patch.includeReplies !== undefined ? { includeReplies: patch.includeReplies } : {}),
     });
     await recomputeHidden(ctx, userId, [...s.match, ...match]);
+    if (patch.match) await indexInbox(ctx, (await ctx.db.get(id))!);
   },
 });
 
@@ -179,6 +232,7 @@ export const remove = mutation({
     const s = await ctx.db.get(a.id);
     if (!s || s.userId !== userId) return;
     await ctx.db.delete(s._id);
+    for (const m of await ctx.db.query("senderInboxThreads").withIndex("by_inbox", (i) => i.eq("inboxId", s._id)).collect()) await ctx.db.delete(m._id);
     await recomputeHidden(ctx, userId, s.match);
   },
 });

@@ -1,0 +1,4 @@
+Subject: =?x-unknown?Q?caf=C3=A9?= =?replacement?Q?a?= =?us-ascii?Q?caf=E9?= =?"latin1"?Q?caf=E9?= =?ISO-8859-1*fr?Q?caf=E9?=
+Content-Type: text/plain; charset="bogus"
+
+cafÃ© ÿþ bytes

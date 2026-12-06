@@ -50,7 +50,11 @@ export interface EchoBridge {
     set(token: string): Promise<boolean>;
     clear(): Promise<void>;
     deviceId(): Promise<string | null>;
+    /** The stored token, read before the first render (undefined when unknown: then use get()). */
+    initial: string | null | undefined;
   };
+  /** Turns the spellchecker on (off at launch, so reading-only sessions never load it). */
+  spellcheckOn(): void;
   /** How an AI agent app should start EchoMail's MCP server on this machine. */
   mcpCommand(): Promise<{ command: string; args: string[] }>;
   resend: {
@@ -72,6 +76,12 @@ export interface EchoBridge {
     /** Downloads ahead of a drag; returns a token for startDrag. */
     prepareDrag(url: string, filename: string): Promise<string | null>;
     startDrag(token: string): void;
+    /** Asks where to save, then streams the attachment there from the local cache (downloading it once). */
+    saveAttachment(id: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string }>;
+    /** Like prepareDrag, by attachment id through the local cache. */
+    prepareDragAttachment(id: string, filename: string): Promise<string | null>;
+    /** Warms the local cache (bodies in storage, attachments) in the background. */
+    prefetch(kind: "att" | "body", ids: string[]): void;
   };
   /** Phase 4: import and export, done locally. */
   mailFiles: {
@@ -106,11 +116,22 @@ export interface EchoBridge {
     /** False when there's no OS keychain to encrypt with: then nothing is kept. */
     write(json: string): Promise<boolean>;
     clear(): Promise<void>;
+    /** Per-item encrypted store (the native helper). null when it isn't available: fall back to read/write. */
+    kv: {
+      available(): Promise<boolean>;
+      get(ns: string, key: string): Promise<string | null>;
+      put(ns: string, key: string, value: string): Promise<boolean>;
+      del(ns: string, key: string): Promise<boolean>;
+      list(ns: string): Promise<{ key: string; size: number; mtime: number }[]>;
+      clear(ns: string): Promise<boolean>;
+    };
   };
   /** Ctrl+Shift+A from anywhere, or New alias in the tray menu. */
   onQuickAlias(cb: () => void): () => void;
   /** URL scheme that proxies remote images (no cookies, no referrer). */
   imageProxy: string;
+  /** Prefix for immutable mail content from the local cache: `${blobBase}att/<id>`, `${blobBase}body/<messageId>`. */
+  blobBase: string;
 }
 
 export const IPC = {
@@ -149,4 +170,15 @@ export const IPC = {
   cacheRead: "offline:read",
   cacheWrite: "offline:write",
   cacheClear: "offline:clear",
+  sessionInitial: "session:initial",
+  spellcheckOn: "spellcheck:on",
+  saveAttachment: "files:save-attachment",
+  prepareDragAttachment: "files:prepare-drag-attachment",
+  prefetch: "files:prefetch",
+  kvAvailable: "kv:available",
+  kvGet: "kv:get",
+  kvPut: "kv:put",
+  kvDel: "kv:del",
+  kvList: "kv:list",
+  kvClear: "kv:clear",
 } as const;

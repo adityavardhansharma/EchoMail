@@ -1,0 +1,18 @@
+{
+  "at": "2026-12-05T01:07:26.723Z",
+  "electron --mcp (0.3.x packaged path)": {
+    "initializeMs": 365,
+    "pssMB": 195.2,
+    "processes": 6
+  },
+  "node out/main/mcp.js": {
+    "initializeMs": 221.2,
+    "pssMB": 77.3,
+    "processes": 1
+  },
+  "echomail-helper mcp (Go)": {
+    "initializeMs": 19.5,
+    "pssMB": 19.7,
+    "processes": 1
+  }
+}

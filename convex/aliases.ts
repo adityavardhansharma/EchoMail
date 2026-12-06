@@ -1,7 +1,8 @@
 // Aliases: private addresses that deliver to an inbox and/or verified outside mailboxes,
 // reverse aliases for replying from outside, and catch-all on a domain.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { kind as kindV } from "./schema";
@@ -98,6 +99,16 @@ export const list = query({
       on: all.filter((x) => x.status === "on").length,
       off: all.filter((x) => x.status === "off").length,
     };
+  },
+});
+
+/** How many aliases are on, for the sidebar: one index range, without loading every alias and its domain. */
+export const onCount = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return 0;
+    return (await ctx.db.query("aliases").withIndex("by_user_status", (i) => i.eq("userId", userId).eq("status", "on")).take(MAX_ALIASES)).length;
   },
 });
 
@@ -422,15 +433,18 @@ export const route = internalMutation({
 });
 
 /** Counts a delivery and checks for a leak. */
+/** Alias stats for one received message (and leak detection). Shared by recordInbound and the inbound queue. */
+export async function applyAliasInbound(ctx: MutationCtx, a: { aliasId: Id<"aliases">; sender: string; forwarded: number }): Promise<void> {
+  const al = await ctx.db.get(a.aliasId);
+  if (!al) return;
+  const now = Date.now();
+  const l = checkLeak({ trusted: al.trusted, leak: al.leak ?? null, senderAddress: a.sender, at: now });
+  await ctx.db.patch(al._id, { received: al.received + 1, forwarded: al.forwarded + a.forwarded, lastAt: now, trusted: l.trusted, leak: l.leak ?? undefined });
+}
+
 export const recordInbound = internalMutation({
   args: { aliasId: v.id("aliases"), sender: v.string(), forwarded: v.number() },
-  handler: async (ctx, a) => {
-    const al = await ctx.db.get(a.aliasId);
-    if (!al) return;
-    const now = Date.now();
-    const l = checkLeak({ trusted: al.trusted, leak: al.leak ?? null, senderAddress: a.sender, at: now });
-    await ctx.db.patch(al._id, { received: al.received + 1, forwarded: al.forwarded + a.forwarded, lastAt: now, trusted: l.trusted, leak: l.leak ?? undefined });
-  },
+  handler: (ctx, a) => applyAliasInbound(ctx, a),
 });
 
 export const recordCount = internalMutation({

@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ago, initials, longTime, plural, shortTime } from "../lib/format";
-import { useKeys } from "../lib/keys";
+import { useKeys, useVisibleInterval } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote, Kbd } from "../ui/kit";
 import { MessageCard, type ReplyMode } from "./ThreadView";
@@ -30,16 +30,12 @@ function SharedThread({ threadId, onReply, onStatus }: { threadId: Id<"threads">
   const [note, setNote] = useState("");
   const [picking, setPicking] = useState(false);
 
-  // Presence: say we're here every 10 s, and that we left.
+  // Presence: say we're here every 10 s while the window shows, and that we left.
   useEffect(() => {
-    const beat = () => void heartbeat({ sessionToken: token, threadId, state: "viewing" }).catch(() => undefined);
-    beat();
-    const id = setInterval(beat, 10_000);
-    return () => {
-      clearInterval(id);
-      void heartbeat({ sessionToken: token, threadId, state: "gone" }).catch(() => undefined);
-    };
+    void heartbeat({ sessionToken: token, threadId, state: "viewing" }).catch(() => undefined);
+    return () => void heartbeat({ sessionToken: token, threadId, state: "gone" }).catch(() => undefined);
   }, [heartbeat, threadId, token]);
+  useVisibleInterval(() => void heartbeat({ sessionToken: token, threadId, state: "viewing" }).catch(() => undefined), 10_000);
 
   if (t === undefined) return <div className="pane" aria-busy />;
   if (t === null) return <div className="pane empty d3">This thread is gone, or you're no longer on this inbox.</div>;
@@ -252,14 +248,6 @@ export function SharedInboxScreen({ addressId, onCompose }: { addressId: Id<"add
     </div>
   );
 }
-
-export const SHARED_HINTS: [string[], string][] = [
-  [["E"], "done"],
-  [["P"], "pending"],
-  [["I"], "take it"],
-  [["R"], "reply"],
-  [["Tab"], "next view"],
-];
 
 /** Settings › Team: who's on each of my addresses, and invites waiting for me. */
 export function TeamSettings() {

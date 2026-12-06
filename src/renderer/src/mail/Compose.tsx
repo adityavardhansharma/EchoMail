@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -19,7 +19,25 @@ function RecipientInput({ value, onChange, label, inputRef }: { value: string; o
   const [focused, setFocused] = useState(false);
   const [hi, setHi] = useState(0);
   const lastPart = value.split(/[,;]/).pop()!.trim();
-  const people = useQuery(api.people.suggest, focused && lastPart.length >= 1 && !lastPart.includes("@") ? { sessionToken: token, q: lastPart } : focused && lastPart.length >= 2 ? { sessionToken: token, q: lastPart } : "skip") ?? [];
+  // Ask for suggestions once typing pauses (150 ms), not on every keystroke.
+  const [q, setQ] = useState(lastPart);
+  useEffect(() => {
+    const t = setTimeout(() => setQ(lastPart), 150);
+    return () => clearTimeout(t);
+  }, [lastPart]);
+  const live = useQuery(api.people.suggest, focused && q.length >= 1 && !q.includes("@") ? { sessionToken: token, q } : focused && q.length >= 2 ? { sessionToken: token, q } : "skip");
+  // While the next answer loads, keep the last one (narrowed to what's typed) instead of closing the menu.
+  const lastPeople = useRef<NonNullable<typeof live>>([]);
+  useEffect(() => {
+    if (live) lastPeople.current = live;
+  }, [live]);
+  const asking = focused && lastPart.length >= 1;
+  const people = useMemo(() => {
+    if (live && q === lastPart) return live;
+    if (!asking) return live ?? [];
+    const needle = lastPart.toLowerCase();
+    return (live ?? lastPeople.current).filter((p) => p.address.toLowerCase().includes(needle) || !!p.name?.toLowerCase().includes(needle));
+  }, [live, q, lastPart, asking]);
   const shown = people.filter((p) => !value.toLowerCase().includes(`${p.address}`) || lastPart === p.address).slice(0, 6);
   useEffect(() => setHi(0), [lastPart]);
   const pick = (p: { address: string; name: string | null }) => {
@@ -108,6 +126,18 @@ function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | 
     </div>
   );
 }
+/** Same count as splitting the trimmed body on whitespace, without building the array, and a beat behind typing. */
+const WordCount = memo(function WordCount({ body }: { body: string }) {
+  const later = useDeferredValue(body);
+  const words = useMemo(() => {
+    let n = 0;
+    const re = /\S+/g;
+    while (re.exec(later)) n++;
+    return n;
+  }, [later]);
+  return <span className="compose-words mono d3">{`${words} words`}</span>;
+});
+
 const TITLES = { new: "New message", reply: "Reply", replyAll: "Reply all", forward: "Forward" } as const;
 const MAX_TOTAL = 30 * 1024 * 1024;
 
@@ -188,6 +218,7 @@ export function Compose({
 }) {
   const { token, say } = useMail();
   const offline = useOffline();
+  useEffect(() => window.echo.spellcheckOn?.(), []); // the checker loads with the first draft, not at launch
   const draft = useQuery(api.drafts.get, { sessionToken: token, draftId });
   const save = useMutation(api.drafts.save);
   const discard = useMutation(api.drafts.discard);
@@ -409,7 +440,6 @@ export function Compose({
       </div>
     );
 
-  const words = f.body.trim() ? f.body.trim().split(/\s+/).length : 0;
   return (
     <div
       className={`pane ${dropping ? "dropping" : ""}`}
@@ -541,7 +571,7 @@ export function Compose({
           <span className={`sw ${f.followUpDays ? "on" : ""}`} />
           {f.followUpDays ? `back in ${f.followUpDays}d if no reply` : "remind if no reply"}
         </button>
-        <span className="compose-words mono d3">{`${words} words`}</span>
+        <WordCount body={f.body} />
         <Button
           variant="ghost"
           onClick={async () => {

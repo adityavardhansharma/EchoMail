@@ -1,0 +1,412 @@
+{
+ "max2": [
+  {
+   "ok": true,
+   "messages": [
+    "Launch",
+    "Launch"
+   ],
+   "failed": 0,
+   "nextOffset": 2,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    ""
+   ],
+   "failed": 0,
+   "nextOffset": 4,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    ""
+   ],
+   "failed": 0,
+   "nextOffset": 6,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "s folded more",
+    "cr From: x@y.test"
+   ],
+   "failed": 0,
+   "nextOffset": 8,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "你好，世界。這是測試。",
+    "“Smart” quot"
+   ],
+   "failed": 0,
+   "nextOffset": 10,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "日本語のメールです。",
+    "안녕하세요 세계"
+   ],
+   "failed": 0,
+   "nextOffset": 12,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "你好€ 𠀀 测试",
+    "你好，世界。这是一封测试"
+   ],
+   "failed": 0,
+   "nextOffset": 14,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "件名テスト",
+    "Привет, мир!"
+   ],
+   "failed": 0,
+   "nextOffset": 16,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "Ça coûte cin",
+    "caf� �nbsp"
+   ],
+   "failed": 0,
+   "nextOffset": 18,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "raw UTF-8 ✓ subject with tabs",
+    "こんにちは世界、テストで"
+   ],
+   "failed": 0,
+   "nextOffset": 20,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "caféacaf�cafécafé",
+    "UTF-16 text"
+   ],
+   "failed": 0,
+   "nextOffset": 22,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    "date 0"
+   ],
+   "failed": 0,
+   "nextOffset": 24,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 1",
+    "date 2"
+   ],
+   "failed": 0,
+   "nextOffset": 26,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 3",
+    "date 4"
+   ],
+   "failed": 0,
+   "nextOffset": 28,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 5",
+    "date 6"
+   ],
+   "failed": 0,
+   "nextOffset": 30,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 7",
+    "date 8"
+   ],
+   "failed": 0,
+   "nextOffset": 32,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 9",
+    "date 10"
+   ],
+   "failed": 0,
+   "nextOffset": 34,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 11",
+    "date 12"
+   ],
+   "failed": 0,
+   "nextOffset": 36,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 13",
+    "date 14"
+   ],
+   "failed": 0,
+   "nextOffset": 38,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 15",
+    "date 16"
+   ],
+   "failed": 0,
+   "nextOffset": 40,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 17",
+    "date 18"
+   ],
+   "failed": 0,
+   "nextOffset": 42,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 19",
+    "date 20"
+   ],
+   "failed": 0,
+   "nextOffset": 44,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 21",
+    "date 22"
+   ],
+   "failed": 0,
+   "nextOffset": 46,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 23",
+    "date 24"
+   ],
+   "failed": 0,
+   "nextOffset": 48,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 25",
+    "date 26"
+   ],
+   "failed": 0,
+   "nextOffset": 50,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 27",
+    "date 28"
+   ],
+   "failed": 0,
+   "nextOffset": 52,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 29",
+    "date 30"
+   ],
+   "failed": 0,
+   "nextOffset": 54,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 31",
+    "date 32"
+   ],
+   "failed": 0,
+   "nextOffset": 56,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "date 33",
+    "date 34"
+   ],
+   "failed": 0,
+   "nextOffset": 58,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    "only headers"
+   ],
+   "failed": 0,
+   "nextOffset": 60,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "Hello wörld again and more",
+    ""
+   ],
+   "failed": 0,
+   "nextOffset": 62,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    "Fwd: things"
+   ],
+   "failed": 0,
+   "nextOffset": 64,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "",
+    "plain"
+   ],
+   "failed": 0,
+   "nextOffset": 66,
+   "done": false
+  },
+  {
+   "ok": true,
+   "messages": [
+    "Inline"
+   ],
+   "failed": 0,
+   "nextOffset": 67,
+   "done": true
+  }
+ ],
+ "paths": [
+  "testdata/corpus/alt-crlf.eml",
+  "testdata/corpus/alt-lf.eml",
+  "testdata/corpus/b64-broken.eml",
+  "testdata/corpus/b64-odd.eml",
+  "testdata/corpus/b64-padbits.eml",
+  "testdata/corpus/body-only.eml",
+  "testdata/corpus/continuation-first.eml",
+  "testdata/corpus/cr-only.eml",
+  "testdata/corpus/cs-big5.eml",
+  "testdata/corpus/cs-cp1252.eml",
+  "testdata/corpus/cs-eucjp.eml",
+  "testdata/corpus/cs-euckr.eml",
+  "testdata/corpus/cs-gb18030.eml",
+  "testdata/corpus/cs-gb2312.eml",
+  "testdata/corpus/cs-iso2022jp.eml",
+  "testdata/corpus/cs-koi8r.eml",
+  "testdata/corpus/cs-latin1-qp.eml",
+  "testdata/corpus/cs-latin1-raw-header.eml",
+  "testdata/corpus/cs-raw-headers.eml",
+  "testdata/corpus/cs-sjis.eml",
+  "testdata/corpus/cs-unknown.eml",
+  "testdata/corpus/cs-utf16.eml",
+  "testdata/corpus/ct-empty.eml",
+  "testdata/corpus/date-00.eml",
+  "testdata/corpus/date-01.eml",
+  "testdata/corpus/date-02.eml",
+  "testdata/corpus/date-03.eml",
+  "testdata/corpus/date-04.eml",
+  "testdata/corpus/date-05.eml",
+  "testdata/corpus/date-06.eml",
+  "testdata/corpus/date-07.eml",
+  "testdata/corpus/date-08.eml",
+  "testdata/corpus/date-09.eml",
+  "testdata/corpus/date-10.eml",
+  "testdata/corpus/date-11.eml",
+  "testdata/corpus/date-12.eml",
+  "testdata/corpus/date-13.eml",
+  "testdata/corpus/date-14.eml",
+  "testdata/corpus/date-15.eml",
+  "testdata/corpus/date-16.eml",
+  "testdata/corpus/date-17.eml",
+  "testdata/corpus/date-18.eml",
+  "testdata/corpus/date-19.eml",
+  "testdata/corpus/date-20.eml",
+  "testdata/corpus/date-21.eml",
+  "testdata/corpus/date-22.eml",
+  "testdata/corpus/date-23.eml",
+  "testdata/corpus/date-24.eml",
+  "testdata/corpus/date-25.eml",
+  "testdata/corpus/date-26.eml",
+  "testdata/corpus/date-27.eml",
+  "testdata/corpus/date-28.eml",
+  "testdata/corpus/date-29.eml",
+  "testdata/corpus/date-30.eml",
+  "testdata/corpus/date-31.eml",
+  "testdata/corpus/date-32.eml",
+  "testdata/corpus/date-33.eml",
+  "testdata/corpus/date-34.eml",
+  "testdata/corpus/empty.eml",
+  "testdata/corpus/headers-only.eml",
+  "testdata/corpus/mixed.eml",
+  "testdata/corpus/multipart-noboundary.eml",
+  "testdata/corpus/multipart-unclosed.eml",
+  "testdata/corpus/nested-rfc822.eml",
+  "testdata/corpus/no-blank-line.eml",
+  "testdata/corpus/no-ct.eml",
+  "testdata/corpus/related.eml"
+ ]
+}

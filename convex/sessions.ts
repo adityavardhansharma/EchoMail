@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Doc } from "./_generated/dataModel";
 import { sha256Hex } from "./lib/crypto";
 
@@ -64,7 +65,8 @@ export const touch = mutation({
     const found = await userFromSession(ctx, sessionToken);
     if (!found) return false;
     const now = Date.now();
-    if (now - found.session.lastSeenAt > DAY) {
+    // Every query reads the session doc, so writing it re-runs all of them: extend at most every 30 days.
+    if (found.session.expiresAt - now < (SESSION_DAYS - 30) * DAY) {
       await ctx.db.patch(found.session._id, { lastSeenAt: now, expiresAt: now + SESSION_DAYS * DAY });
     }
     return true;

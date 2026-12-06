@@ -12,69 +12,14 @@ import { Button, Kbd } from "../ui/kit";
 import { EmptyStage, NothingOpen } from "./Empty";
 import { KindPicker } from "./Pickers";
 import { NewSenderInbox } from "./SenderInbox";
+import { HOW_NOTE, UnsubscribeButton, useUnsubscribe, type How } from "./Bundles";
+
+// Unsubscribing lives with Bundles (the inbox shows it on a bundle), so this screen can load on demand.
+export { UnsubscribeButton, useUnsubscribe };
 import { Glyph } from "./ThreadList";
 
 type Overview = NonNullable<FunctionReturnType<typeof api.cleanup.overview>>;
 type SenderStat = Overview["senders"][number];
-type How = "one-click" | "email" | "page";
-
-const HOW_LABEL: Record<How, string> = { "one-click": "one click", email: "by email", page: "on their site" };
-const HOW_NOTE: Record<How, string> = {
-  "one-click": "Instant. Uses the sender's one-click link; nothing is sent from your address.",
-  email: "Sends a short unsubscribe email from your address to the list.",
-  page: "This sender only offers a web page, so it opens in your browser.",
-};
-
-/** Runs one unsubscribe and says what happened. `confirmEmail` skips the per-sender question (batch already asked). */
-export function useUnsubscribe() {
-  const { token, say } = useMail();
-  const unsubscribe = useAction(api.mailActions.unsubscribe);
-  return useCallback(
-    async (messageId: Id<"messages">, opts: { confirmEmail?: boolean; quiet?: boolean } = {}): Promise<"done" | "opened" | "skipped" | "failed"> => {
-      let r = await unsubscribe({ sessionToken: token, messageId, ...(opts.confirmEmail ? { confirmed: true } : {}) });
-      if (r.ok && r.how === "confirm") {
-        if (!window.confirm(`Send an unsubscribe email to ${r.to}?`)) return "skipped";
-        r = await unsubscribe({ sessionToken: token, messageId, confirmed: true });
-      }
-      if (!r.ok) {
-        if (!opts.quiet) say(r.error);
-        return "failed";
-      }
-      if (r.how === "open") {
-        window.echo.openExternal(r.url);
-        if (!opts.quiet) say("Opened the sender's unsubscribe page in your browser");
-        return "opened";
-      }
-      if (!opts.quiet) say(r.how === "one-click" ? "Unsubscribed" : "Unsubscribe request sent");
-      return "done";
-    },
-    [say, token, unsubscribe],
-  );
-}
-
-/** Unsubscribe with its method spelled out, so nobody wonders what clicking does. */
-export function UnsubscribeButton({ target, data }: { target: { messageId: Id<"messages">; how: How } | null; data?: string }) {
-  const run = useUnsubscribe();
-  const [busy, setBusy] = useState(false);
-  if (!target) return null;
-  return (
-    <Button
-      className="s"
-      keys={["U"]}
-      busy={busy}
-      data-unsubscribe-target={data}
-      title={HOW_NOTE[target.how]}
-      onClick={async () => {
-        setBusy(true);
-        await run(target.messageId);
-        setBusy(false);
-      }}
-    >
-      Unsubscribe <span className="d3 font-normal">· {HOW_LABEL[target.how]}</span>
-    </Button>
-  );
-}
-
 function Weeks({ weeks, tall = false }: { weeks: number[]; tall?: boolean }) {
   const max = Math.max(1, ...weeks);
   return (

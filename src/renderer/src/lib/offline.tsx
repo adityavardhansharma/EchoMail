@@ -23,10 +23,6 @@ type OfflineApi = {
   /** Per-device setting: keep recent mail on this computer for reading offline. */
   reading: boolean;
   setReading(on: boolean): Promise<void>;
-  /** When the snapshot was last written (0 = nothing kept). */
-  savedAt: number;
-  /** Threads in the snapshot. */
-  kept: number;
   remember(key: string, value: unknown): void;
   recall<T>(key: string): T | undefined;
   rememberThread(id: string, lastMessageAt: number, value: unknown): void;
@@ -64,18 +60,136 @@ export function trimSnapshot(s: Snapshot, now = Date.now()): Snapshot {
   return { ...s, threads: Object.fromEntries(threads) };
 }
 
+/** Keys and namespaces in the native helper's encrypted store. */
+const NS = { values: "offline.values", threads: "offline.threads", bodies: "offline.bodies", outbox: "offline.outbox" } as const;
+const kvKey = (k: string) => k.replace(/[^A-Za-z0-9._:-]/g, (c) => `-${c.charCodeAt(0).toString(16)}`).slice(0, 200);
+
+/**
+ * Where kept mail lives. With the native helper: one encrypted entry per item, written only when it changed.
+ * Without it: the single encrypted snapshot of older versions.
+ */
+type Store = {
+  /** What was kept. Without `mail`, only the outbox (offline reading is off: the rest would be thrown away). */
+  load(mail: boolean): Promise<Snapshot>;
+  value(key: string, v: unknown): void;
+  thread(id: string, at: number, v: unknown): void;
+  dropThread(id: string): void;
+  outbox(list: OutboxItem[]): void;
+  clearMail(): Promise<void>;
+};
+
+function kvStore(): Store {
+  const kv = window.echo.offline.kv;
+  const written = new Map<string, string>(); // what's on disk, so equal values aren't rewritten
+  const pending = new Map<string, { ns: string; key: string; json: string }>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    const batch = [...pending.values()];
+    pending.clear();
+    for (const w of batch) void kv.put(w.ns, w.key, w.json);
+  };
+  const put = (ns: string, key: string, v: unknown) => {
+    const json = JSON.stringify(v);
+    const id = `${ns}/${key}`;
+    if (written.get(id) === json) return;
+    written.set(id, json);
+    pending.set(id, { ns, key, json });
+    timer ??= setTimeout(flush, SAVE_DELAY_MS);
+  };
+  return {
+    async load(mail) {
+      const snap = empty();
+      if (!mail) {
+        const outbox = await kv.get(NS.outbox, "list");
+        if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
+        return snap;
+      }
+      const [values, threads, outbox] = await Promise.all([kv.list(NS.values), kv.list(NS.threads), kv.get(NS.outbox, "list")]);
+      await Promise.all([
+        ...values.map(async (e) => {
+          const raw = await kv.get(NS.values, e.key);
+          if (raw) (written.set(`${NS.values}/${e.key}`, raw), (snap.values[e.key] = JSON.parse(raw)));
+        }),
+        ...threads.map(async (e) => {
+          const raw = await kv.get(NS.threads, e.key);
+          if (raw) (written.set(`${NS.threads}/${e.key}`, raw), (snap.threads[e.key] = JSON.parse(raw) as { at: number; value: unknown }));
+        }),
+      ]);
+      if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
+      snap.savedAt = Math.max(0, ...threads.map((t) => t.mtime));
+      return snap;
+    },
+    value: (key, v) => put(NS.values, kvKey(key), v),
+    thread: (id, at, v) => put(NS.threads, kvKey(id), { at, value: v }),
+    dropThread(id) {
+      written.delete(`${NS.threads}/${kvKey(id)}`);
+      pending.delete(`${NS.threads}/${kvKey(id)}`);
+      void kv.del(NS.threads, kvKey(id));
+    },
+    outbox: (list) => put(NS.outbox, "list", list),
+    async clearMail() {
+      for (const k of [...written.keys()]) if (!k.startsWith(`${NS.outbox}/`)) written.delete(k);
+      for (const k of [...pending.keys()]) if (!k.startsWith(`${NS.outbox}/`)) pending.delete(k);
+      await Promise.all([kv.clear(NS.values), kv.clear(NS.threads), kv.clear(NS.bodies)]);
+    },
+  };
+}
+
+function snapshotStore(get: () => Snapshot, reading: () => boolean): Store {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = "";
+  const persist = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      const s = reading() ? trimSnapshot({ ...get(), savedAt: Date.now() }) : { ...empty(), outbox: get().outbox };
+      const json = JSON.stringify({ ...s, savedAt: 0 });
+      if (json === last) return; // nothing changed since the last write
+      last = json;
+      void window.echo.offline.write(JSON.stringify(s));
+    }, SAVE_DELAY_MS);
+  };
+  return {
+    async load() {
+      const raw = await window.echo.offline.read();
+      if (!raw) return empty();
+      const s = JSON.parse(raw) as Snapshot;
+      return s.v === 1 ? s : empty();
+    },
+    value: persist,
+    thread: persist,
+    dropThread: persist,
+    outbox: persist,
+    async clearMail() {
+      await window.echo.offline.write(JSON.stringify({ ...empty(), outbox: get().outbox }));
+    },
+  };
+}
+
+/** Bodies kept for offline reading (the native helper's store only). */
+export const offlineBodies = {
+  get: async (messageId: string): Promise<{ text: string | null; html: string | null } | null> => {
+    const raw = await window.echo.offline.kv.get(NS.bodies, kvKey(messageId)).catch(() => null);
+    return raw ? (JSON.parse(raw) as { text: string | null; html: string | null }) : null;
+  },
+  put: (messageId: string, body: { text: string | null; html: string | null }) => void window.echo.offline.kv.put(NS.bodies, kvKey(messageId), JSON.stringify(body)),
+};
+
+type Status = { savedAt: number; kept: number };
+const StatusCtx = createContext<Status>({ savedAt: 0, kept: 0 });
+
 export function OfflineProvider({ children }: { children: ReactNode }) {
   const convex = useConvex();
   const [connected, setConnected] = useState(true);
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [since, setSince] = useState<number | null>(null);
   const [reading, setReadingState] = useState(readSetting);
+  const readingRef = useRef(reading);
+  readingRef.current = reading;
   const snap = useRef<Snapshot>(empty());
-  const [savedAt, setSavedAt] = useState(0);
-  const [kept, setKept] = useState(0);
+  const [status, setStatus] = useState<Status>({ savedAt: 0, kept: 0 });
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loaded = useRef(false);
+  const store = useRef<Store | null>(null);
 
   // Connection: the Convex socket, plus the OS's own idea of being online. Short blips don't count.
   useEffect(() => {
@@ -104,76 +218,85 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
   // Load what was kept (the outbox always; mail only with the setting on).
   useEffect(() => {
-    void window.echo.offline.read().then((raw) => {
-      loaded.current = true;
-      if (!raw) return;
+    let alive = true;
+    const run = async () => {
+      const native = await window.echo.offline.kv.available().catch(() => false);
+      const s: Store = native ? kvStore() : snapshotStore(() => snap.current, () => readingRef.current);
       try {
-        const s = JSON.parse(raw) as Snapshot;
-        if (s.v !== 1) return;
-        snap.current = readSetting() ? s : { ...empty(), outbox: s.outbox ?? [] };
-        setSavedAt(readSetting() ? s.savedAt : 0);
-        setKept(Object.keys(snap.current.threads).length);
-        setOutbox(s.outbox ?? []);
+        const loaded = await s.load(readingRef.current);
+        if (!alive) return;
+        snap.current = readingRef.current ? loaded : { ...empty(), outbox: loaded.outbox ?? [] };
+        setStatus({ savedAt: readingRef.current ? loaded.savedAt : 0, kept: Object.keys(snap.current.threads).length });
+        setOutbox(loaded.outbox ?? []);
       } catch {
-        /* unreadable snapshot: start fresh */
+        /* unreadable: start fresh */
       }
-    });
+      store.current = s;
+    };
+    // With offline reading on, kept mail may be what the first frames show: load it now. Otherwise only the outbox
+    // is waiting, and it can wait until the inbox is on screen.
+    if (readingRef.current) {
+      void run();
+      return () => {
+        alive = false;
+      };
+    }
+    const idle = requestIdleCallback(() => void run(), { timeout: 2000 });
+    return () => {
+      alive = false;
+      cancelIdleCallback(idle);
+    };
   }, []);
 
-  const persist = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      if (!loaded.current) return;
-      const s = reading ? trimSnapshot({ ...snap.current, savedAt: Date.now() }) : { ...empty(), outbox: snap.current.outbox };
-      snap.current = s;
-      void window.echo.offline.write(JSON.stringify(s)).then((ok) => {
-        if (ok && reading) setSavedAt(s.savedAt);
-        setKept(Object.keys(s.threads).length);
-      });
-    }, SAVE_DELAY_MS);
-  }, [reading]);
+  /** Keeps the kept threads within KEEP_THREADS / KEEP_DAYS, dropping the oldest. */
+  const trim = useCallback(() => {
+    const before = snap.current.threads;
+    const after = trimSnapshot(snap.current).threads;
+    for (const id of Object.keys(before)) if (!(id in after)) store.current?.dropThread(id);
+    snap.current.threads = after;
+  }, []);
 
   const remember = useCallback(
     (key: string, value: unknown) => {
-      if (!reading || !online || value === undefined) return;
+      if (!reading || !online || value === undefined || !store.current) return;
+      if (snap.current.values[key] === value) return; // same object as last time: nothing new
       snap.current.values[key] = value;
-      persist();
+      store.current.value(key, value);
     },
-    [reading, online, persist],
+    [reading, online],
   );
   const rememberThread = useCallback(
     (id: string, at: number, value: unknown) => {
-      if (!reading || !online || !value) return;
+      if (!reading || !online || !value || !store.current) return;
+      if (snap.current.threads[id]?.value === value) return;
+      const isNew = !(id in snap.current.threads);
       snap.current.threads[id] = { at, value };
-      persist();
+      store.current.thread(id, at, value);
+      if (isNew) {
+        trim();
+        setStatus({ savedAt: Date.now(), kept: Object.keys(snap.current.threads).length });
+      }
     },
-    [reading, online, persist],
+    [reading, online, trim],
   );
   const recall = useCallback(<T,>(key: string) => (reading ? (snap.current.values[key] as T | undefined) : undefined), [reading]);
   const recallThread = useCallback(<T,>(id: string) => (reading ? (snap.current.threads[id]?.value as T | undefined) : undefined), [reading]);
   const hasThread = useCallback((id: string) => !!snap.current.threads[id], []);
 
-  const queue = useCallback(
-    (item: OutboxItem) => {
-      snap.current.outbox = [...snap.current.outbox.filter((x) => x.draftId !== item.draftId), item];
-      setOutbox(snap.current.outbox);
-      persist();
-    },
-    [persist],
-  );
-  const unqueue = useCallback(
-    (draftId: string) => {
-      snap.current.outbox = snap.current.outbox.filter((x) => x.draftId !== draftId);
-      setOutbox(snap.current.outbox);
-      persist();
-    },
-    [persist],
-  );
+  const queue = useCallback((item: OutboxItem) => {
+    snap.current.outbox = [...snap.current.outbox.filter((x) => x.draftId !== item.draftId), item];
+    setOutbox(snap.current.outbox);
+    store.current?.outbox(snap.current.outbox);
+  }, []);
+  const unqueue = useCallback((draftId: string) => {
+    snap.current.outbox = snap.current.outbox.filter((x) => x.draftId !== draftId);
+    setOutbox(snap.current.outbox);
+    store.current?.outbox(snap.current.outbox);
+  }, []);
   const clear = useCallback(async () => {
     snap.current = { ...empty(), outbox: snap.current.outbox };
-    setSavedAt(0);
-    setKept(0);
-    await window.echo.offline.write(JSON.stringify(snap.current));
+    setStatus({ savedAt: 0, kept: 0 });
+    await store.current?.clearMail();
   }, []);
   const setReading = useCallback(
     async (on: boolean) => {
@@ -190,10 +313,19 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ online, since, reading, setReading, savedAt, kept, remember, recall, rememberThread, recallThread, hasThread, outbox, queue, unqueue, clear }),
-    [online, since, reading, setReading, savedAt, kept, remember, recall, rememberThread, recallThread, hasThread, outbox, queue, unqueue, clear],
+    () => ({ online, since, reading, setReading, remember, recall, rememberThread, recallThread, hasThread, outbox, queue, unqueue, clear }),
+    [online, since, reading, setReading, remember, recall, rememberThread, recallThread, hasThread, outbox, queue, unqueue, clear],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <StatusCtx.Provider value={status}>{children}</StatusCtx.Provider>
+    </Ctx.Provider>
+  );
+}
+
+/** How much is kept and when it was last saved; only the settings screen needs this. */
+export function useOfflineStatus(): Status {
+  return useContext(StatusCtx);
 }
 
 export function useOffline(): OfflineApi {

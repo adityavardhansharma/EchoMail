@@ -1,6 +1,7 @@
 // Domains as Resend reports them, plus the addresses (inboxes) on each.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalQuery, query } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dnsRecord, viewMode } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
@@ -54,9 +55,12 @@ export const addresses = query({
     const userId = await maybeUser(ctx, sessionToken);
     if (!userId) return [];
     const all = await ctx.db.query("addresses").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    // Each domain read once, all at the same time (addresses share a few domains).
+    const ids = [...new Set(all.map((a) => a.domainId))];
+    const docs = new Map((await Promise.all(ids.map((id) => ctx.db.get(id)))).map((d, i) => [ids[i], d]));
     const out = [];
     for (const a of all) {
-      const d = await ctx.db.get(a.domainId);
+      const d = docs.get(a.domainId);
       out.push({
         id: a._id,
         address: a.address,

@@ -1,11 +1,13 @@
 import { canSend } from "./lib/domainState";
 import { v } from "convex/values";
-import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { internalQuery, type QueryCtx } from "./_generated/server";
+import { bodyOf } from "./lib/messages";
+import { internalMutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { teamAccess } from "./lib/team";
 
 /** Own files, or files on mail in a shared inbox the user belongs to. */
-async function canRead(ctx: QueryCtx, userId: Id<"users">, ownerId: Id<"users">, messageId: Id<"messages"> | undefined): Promise<boolean> {
+export async function canRead(ctx: QueryCtx, userId: Id<"users">, ownerId: Id<"users">, messageId: Id<"messages"> | undefined): Promise<boolean> {
   if (ownerId === userId) return true;
   const m: Doc<"messages"> | null = messageId ? await ctx.db.get(messageId) : null;
   return !!m && !!(await teamAccess(ctx, userId, m.addressId));
@@ -45,8 +47,9 @@ export const messageForAction = internalQuery({
       if (d && canSend(d)) sendable.push({ id: x._id, address: x.address, displayName: x.displayName ?? null });
     }
     const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
+    const body = await bodyOf(ctx, m);
     return {
-      message: m,
+      message: { ...m, text: body.text ?? undefined, html: body.html ?? undefined },
       from: sendable[0] ?? null,
       attachments: atts.filter((x) => !x.inline && x.status === "stored").map((x) => ({ filename: x.filename, contentType: x.contentType, blob: x.blob ?? null })),
     };

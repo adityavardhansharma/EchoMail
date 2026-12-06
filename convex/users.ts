@@ -1,7 +1,8 @@
 // Internal data access for accounts, Resend connections and lockouts.
 // Only actions call these; nothing here is reachable from the app directly.
 import { v } from "convex/values";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalQuery } from "./_generated/server";
+import { internalMutation } from "./functions";
 import { encrypted } from "./schema";
 import { WEBHOOK_EVENTS_VERSION } from "./lib/resend";
 

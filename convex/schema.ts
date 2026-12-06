@@ -104,6 +104,52 @@ export const broadcastBlock = v.object({
   label: v.optional(v.string()),
 });
 
+export const inboundAttachment = v.object({
+  filename: v.string(),
+  contentType: v.string(),
+  size: v.number(),
+  contentId: v.optional(v.string()),
+  inline: v.boolean(),
+  blob: v.optional(blobRef),
+  status: v.union(v.literal("stored"), v.literal("failed")),
+});
+
+/** A received message as ingest hands it to the database (insertInbound, and the inbound queue). */
+export const inboundMessage = {
+  userId: v.id("users"),
+  addressId: v.optional(v.id("addresses")),
+  recipientAddress: v.optional(v.string()),
+  resendId: v.string(),
+  messageId: v.string(),
+  inReplyTo: v.optional(v.string()),
+  references: v.array(v.string()),
+  from: addr,
+  to: v.array(addr),
+  cc: v.array(addr),
+  bcc: v.array(addr),
+  replyTo: v.array(addr),
+  subject: v.string(),
+  subjectKey: v.string(),
+  date: v.number(),
+  snippet: v.string(),
+  text: v.optional(v.string()),
+  html: v.optional(v.string()),
+  bodyBlob: v.optional(blobRef),
+  auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
+  searchText: v.string(),
+  kind,
+  attachments: v.array(inboundAttachment),
+  listId: v.optional(v.string()),
+  unsubscribe: v.optional(unsubscribeInfo),
+  invite: v.optional(inviteInfo),
+  spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
+  aliasId: v.optional(v.id("aliases")),
+  forceKind: v.optional(kind), // an alias set to deliver into a category (e.g. the Feed)
+  reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
+  highlight: v.optional(highlightV),
+};
+
+
 export default defineSchema({
   users: defineTable({
     username: v.string(), // lowercase, unique
@@ -140,7 +186,8 @@ export default defineSchema({
     agentKeyId: v.optional(v.id("agentKeys")), // a short-lived session the agent gateway opened for one call
   })
     .index("by_token", ["tokenHash"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_expires", ["expiresAt"]),
 
   recoveryCodes: defineTable({
     userId: v.id("users"),
@@ -340,7 +387,9 @@ export default defineSchema({
     spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
     aliasId: v.optional(v.id("aliases")),
     auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
-    searchText: v.string(),
+    // Legacy: new messages keep searchable text in `searchDocs` and bodies in `messageBodies`, so this doc stays
+    // small (it is rewritten on every read/star/move). Old rows keep it until the backfill moves it.
+    searchText: v.optional(v.string()),
     hasAttachments: v.boolean(),
     // Denormalized from the thread so search can filter on them.
     folder,
@@ -360,7 +409,64 @@ export default defineSchema({
     .index("by_user_date", ["userId", "date"])
     .index("by_from", ["userId", "fromAddress", "date"])
     .index("by_from_domain", ["userId", "fromDomain", "date"])
+    .index("by_user_direction_date", ["userId", "direction", "date"])
     .searchIndex("search", { searchField: "searchText", filterFields: ["userId", "folder", "addressId", "hasAttachments"] }),
+
+  // A message's body, written once and never patched: subscriptions on it never re-run, and the client caches it
+  // forever by message id. Big HTML still lives in storage (messages.bodyBlob).
+  messageBodies: defineTable({
+    userId: v.id("users"),
+    messageId: v.id("messages"),
+    text: v.optional(v.string()),
+    html: v.optional(v.string()),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_user", ["userId"]),
+
+  // Full-text search, one row per message. Only its filter fields ever change (folder, thread, inbox).
+  searchDocs: defineTable({
+    userId: v.id("users"),
+    messageId: v.id("messages"),
+    threadId: v.id("threads"),
+    date: v.number(),
+    folder,
+    addressId: v.optional(v.id("addresses")),
+    hasAttachments: v.boolean(),
+    searchText: v.string(),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_user", ["userId"])
+    .searchIndex("search", { searchField: "searchText", filterFields: ["userId", "folder", "addressId", "hasAttachments"] }),
+
+  // Sidebar counts, kept up to date by triggers on threads and drafts (convex/functions.ts) instead of scanning.
+  userCounters: defineTable({
+    userId: v.id("users"),
+    inboxUnread: v.number(), // visible inbox threads that are unread
+    inboxVisible: v.number(), // visible inbox threads
+    byAddress: v.record(v.string(), v.number()), // unread visible inbox threads per address id
+    byKind: v.record(v.string(), v.number()), // unread visible inbox threads per kind
+    later: v.number(),
+    aside: v.number(),
+    snoozed: v.number(),
+    screener: v.number(),
+    spam: v.number(),
+    labels: v.array(v.object({ label: v.string(), n: v.number() })), // labels on inbox threads
+    drafts: v.number(),
+    scheduled: v.number(),
+    building: v.optional(v.boolean()), // a recount is in progress: counts.ts keeps scanning until it's done
+  }).index("by_user", ["userId"]),
+
+  // Progress of long-running data jobs (migrations.ts), so they resume and so triggers know what's been counted.
+  migrationState: defineTable({
+    name: v.string(),
+    phase: v.string(),
+    start: v.number(), // rows created at or after this aren't scanned: triggers count them as they happen
+    threadsUpTo: v.number(), // _creationTime of the last thread counted
+    draftsUpTo: v.number(),
+    cursor: v.union(v.string(), v.null()),
+    processed: v.number(),
+    updatedAt: v.number(),
+  }).index("by_name", ["name"]),
 
   attachments: defineTable({
     userId: v.id("users"),
@@ -383,6 +489,15 @@ export default defineSchema({
     .index("by_copied", ["copiedFrom"]),
 
   /** Every received email id we've handled (stored or dropped), so webhooks and reconciliation never double up. */
+  // Received mail waiting to be written. Ingest actions add rows (no shared documents, so no write conflicts);
+  // one drain per user applies them in batches: one counters update and one round of query updates per batch.
+  inboundQueue: defineTable({
+    userId: v.id("users"),
+    message: v.object(inboundMessage),
+    forwarded: v.number(), // alias stats, applied with the message
+    attempts: v.number(),
+    enqueuedAt: v.number(),
+  }).index("by_user", ["userId", "enqueuedAt"]),
   inboundSeen: defineTable({
     resendId: v.string(),
     userId: v.id("users"),
@@ -390,6 +505,7 @@ export default defineSchema({
     at: v.number(),
   })
     .index("by_resend", ["resendId"])
+    .index("by_at", ["at"])
     .index("by_user", ["userId"]),
 
   drafts: defineTable({
@@ -488,7 +604,19 @@ export default defineSchema({
     includeReplies: v.boolean(),
     order: v.number(),
     createdAt: v.number(),
+    // Unread threads in the inbox from these senders, kept current (convex/functions.ts) instead of counted by a
+    // scan on every read. Unset until the inbox has been indexed into senderInboxThreads.
+    unread: v.optional(v.number()),
   }).index("by_user", ["userId", "order"]),
+
+  /** Which threads belong to which sender inbox (any message in the thread from a matching sender). */
+  senderInboxThreads: defineTable({
+    userId: v.id("users"),
+    inboxId: v.id("senderInboxes"),
+    threadId: v.id("threads"),
+  })
+    .index("by_inbox", ["inboxId", "threadId"])
+    .index("by_thread", ["threadId"]),
 
   /** Custom splits for the Split view: a name and a search query. */
   splits: defineTable({
@@ -525,6 +653,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_user", ["userId", "createdAt"])
+    .index("by_user_status", ["userId", "status"])
     .index("by_address", ["address"])
     .index("by_disable_token", ["disableToken"])
     .index("by_disable_hash", ["disableTokenHash"]),
@@ -765,5 +894,7 @@ export default defineSchema({
     tokenHash: v.string(),
     fingerprint: v.string(), // sha256 of the selector and action it was issued for
     expiresAt: v.number(),
-  }).index("by_token", ["tokenHash"]),
+  })
+    .index("by_token", ["tokenHash"])
+    .index("by_expires", ["expiresAt"]),
 });

@@ -1,7 +1,8 @@
 // Resend usage, stored from the headers on its API responses. Shown only in Settings › Usage and limits,
 // and in the echo line once it passes the user's warning line.
 import { v } from "convex/values";
-import { internalMutation, query } from "./_generated/server";
+import { query } from "./_generated/server";
+import { internalMutation } from "./functions";
 import { maybeUser } from "./lib/auth";
 import { dayKey, FREE, monthKey, planOf, untilUtcMidnight, warning } from "./lib/usage";
 
@@ -37,7 +38,13 @@ export const record = internalMutation({
           : undefined,
       at: now,
     };
-    if (prev) await ctx.db.patch(prev._id, next);
+    if (prev) {
+      // Most calls report the same numbers: don't rewrite (and re-run every usage subscriber) for nothing.
+      const { _id, _creationTime, connectionId: _c, userId: _u, at: prevAt, ...old } = prev;
+      const { at: _a, ...fresh } = next;
+      if (JSON.stringify(old) === JSON.stringify(Object.fromEntries(Object.entries(fresh).filter(([, x]) => x !== undefined))) && now - prevAt < 3_600_000) return;
+      await ctx.db.patch(prev._id, next);
+    }
     else await ctx.db.insert("usage", { connectionId, userId: conn.userId, ...next });
   },
 });

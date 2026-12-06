@@ -3,14 +3,20 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
-import { clearSession, getDeviceId, getSession, setSession } from "./sessionStore";
+import { clearSession, getDeviceId, getSession, sessionToken, setSession } from "./sessionStore";
+import { spawn } from "node:child_process";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
-import { initDragCleanup, isStorageUrl, prepareDrag, saveAs, startDrag } from "./files";
+import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
+import { helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 import { printPaper, saveAsPdf } from "./print";
+import { benchEnabled, benchToken, runBench } from "./bench";
+
+declare const __ECHOMAIL_CONVEX_URL__: string;
 
 // Hyprland / Sway / minimal Linux desktops aren't recognized by Chromium's OSCrypt,
 // so tell Electron to use the Freedesktop Secret Service (gnome-keyring / libsecret).
@@ -25,13 +31,16 @@ if (!MCP_MODE) registerImageScheme();
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
-const APP_URL = isDev
-  ? new URL(process.env.ELECTRON_RENDERER_URL as string).origin
-  : pathToFileURL(join(import.meta.dirname, "../renderer/index.html")).toString();
+/** The app's pages: the mail window (index) and a pop-out draft (compose). From Vite's server in dev. */
+type Page = "index" | "compose";
+const rendererFile = (page: Page) => join(import.meta.dirname, `../renderer/${page}.html`);
+const DEV_ORIGIN = isDev ? new URL(process.env.ELECTRON_RENDERER_URL as string).origin : null;
+const APP_PAGES = new Set((["index", "compose"] as const).map((p) => pathToFileURL(rendererFile(p)).toString()));
 
 function isAppUrl(url: string): boolean {
   try {
-    return isDev ? new URL(url).origin === APP_URL : url.split("#")[0].split("?")[0] === APP_URL;
+    if (DEV_ORIGIN) return new URL(url).origin === DEV_ORIGIN;
+    return APP_PAGES.has(url.split("#")[0].split("?")[0]);
   } catch {
     return false;
   }
@@ -71,7 +80,7 @@ function announceComposeWindows() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.composeWindows, [...composeWindows.keys()]);
 }
 
-function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; hash?: string }) {
+function appWindow(opts: { width: number; height: number; minWidth: number; minHeight: number; page: Page; hash?: string }) {
   const win = new BrowserWindow({
     width: opts.width,
     height: opts.height,
@@ -87,18 +96,29 @@ function appWindow(opts: { width: number; height: number; minWidth: number; minH
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      spellcheck: true,
+      spellcheck: true, // the checker itself stays off until a draft opens (IPC.spellcheckOn)
     },
   });
   lockDown(win.webContents);
   win.once("ready-to-show", () => win.show());
-  if (isDev) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL as string}${opts.hash ? `#${opts.hash}` : ""}`);
-  else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"), opts.hash ? { hash: opts.hash } : undefined);
+  if (DEV_ORIGIN) void win.loadURL(`${DEV_ORIGIN}/${opts.page}.html${opts.hash ? `#${opts.hash}` : ""}`);
+  else void win.loadFile(rendererFile(opts.page), opts.hash ? { hash: opts.hash } : undefined);
   return win;
 }
 
+/** DNS, TCP and TLS to the backend while the page loads, so the app's WebSocket doesn't start cold. */
+function preconnectConvex() {
+  const url = typeof __ECHOMAIL_CONVEX_URL__ === "string" ? __ECHOMAIL_CONVEX_URL__ : "";
+  if (!/^https?:\/\//.test(url)) return;
+  try {
+    session.defaultSession.preconnect({ url, numSockets: 1 });
+  } catch {
+    /* only a head start */
+  }
+}
+
 function createWindow() {
-  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480 });
+  const win = appWindow({ width: 1280, height: 800, minWidth: 480, minHeight: 480, page: "index" });
   mainWindow = win;
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
@@ -115,7 +135,7 @@ function popOutCompose(draftId: string) {
     open.focus();
     return;
   }
-  const win = appWindow({ width: 760, height: 720, minWidth: 520, minHeight: 460, hash: `compose=${draftId}` });
+  const win = appWindow({ width: 760, height: 720, minWidth: 520, minHeight: 460, page: "compose", hash: `compose=${draftId}` });
   if (mainWindow && !mainWindow.isDestroyed()) {
     const b = mainWindow.getBounds();
     win.setPosition(b.x + Math.max(40, b.width - 800), b.y + 60);
@@ -128,8 +148,29 @@ function popOutCompose(draftId: string) {
   announceComposeWindows();
 }
 
-/** How an agent app starts the MCP server: the installed app with --mcp, or Node on the built script in development. */
+/**
+ * How an agent app starts the MCP server: the native helper (≈15 MB, instant) when it's there, else the installed
+ * app with --mcp, or Node on the built script in development.
+ */
 function mcpCommand(): { command: string; args: string[] } {
+  const bin = helperPath();
+  if (bin) {
+    // An AppImage runs from a temporary mount that changes every launch: copy the helper somewhere stable.
+    if (process.env.APPIMAGE) {
+      const dir = join(app.getPath("userData"), "bin");
+      const stable = join(dir, "echomail-helper");
+      try {
+        if (!existsSync(stable) || statSync(stable).size !== statSync(bin).size || statSync(stable).mtimeMs < statSync(bin).mtimeMs) {
+          mkdirSync(dir, { recursive: true });
+          copyFileSync(bin, stable);
+          chmodSync(stable, 0o755);
+        }
+        return { command: stable, args: ["mcp"] };
+      } catch {
+        /* fall back to the AppImage itself below */
+      }
+    } else return { command: bin, args: ["mcp"] };
+  }
   if (!app.isPackaged) return { command: "node", args: [join(app.getAppPath(), "out/main/mcp.js")] };
   // An AppImage runs from a temporary mount; the stable path is the .AppImage file itself.
   return { command: process.env.APPIMAGE || process.execPath, args: ["--mcp"] };
@@ -172,12 +213,58 @@ function registerIpc() {
   });
 
   handle(IPC.sessionGet, () => getSession());
+  on(IPC.spellcheckOn, () => {
+    if (!session.defaultSession.isSpellCheckerEnabled()) session.defaultSession.setSpellCheckerEnabled(true);
+  });
+  ipcMain.on(IPC.sessionInitial, (e) => {
+    e.returnValue = trusted(e) ? getSession() : undefined;
+  });
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
   // Signing out also forgets the mail kept for offline reading.
-  handle(IPC.sessionClear, () => (clearSession(), clearOfflineCache()));
+  handle(IPC.sessionClear, async () => {
+    clearSession();
+    clearOfflineCache();
+    await helperRequest("DELETE", "/v1/cache"); // cached mail and files go with the session
+  });
   handle(IPC.cacheRead, () => readOfflineCache());
   handle(IPC.cacheWrite, (_e, json: unknown) => (typeof json === "string" ? writeOfflineCache(json) : false));
   handle(IPC.cacheClear, () => clearOfflineCache());
+  const name = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(x);
+  handle(IPC.kvAvailable, async () => !!(await helper()));
+  handle(IPC.kvGet, async (_e, ns: unknown, key: unknown) => {
+    if (!name(ns) || !name(key)) return null;
+    const r = await helperRequest("GET", `/v1/kv/${ns}/${key}`);
+    if (!r || r.status !== 200) {
+      r?.body.resume();
+      return null;
+    }
+    const chunks: Buffer[] = [];
+    for await (const c of r.body) chunks.push(c as Buffer);
+    return Buffer.concat(chunks).toString("utf8");
+  });
+  handle(IPC.kvPut, async (_e, ns: unknown, key: unknown, value: unknown) => {
+    if (!name(ns) || !name(key) || typeof value !== "string" || value.length > 16 * 1024 * 1024) return false;
+    const r = await helperRequest("PUT", `/v1/kv/${ns}/${key}`, { body: Buffer.from(value, "utf8") });
+    r?.body.resume();
+    return !!r && r.status < 300;
+  });
+  handle(IPC.kvDel, async (_e, ns: unknown, key: unknown) => {
+    if (!name(ns) || !name(key)) return false;
+    const r = await helperRequest("DELETE", `/v1/kv/${ns}/${key}`);
+    r?.body.resume();
+    return !!r && r.status < 300;
+  });
+  handle(IPC.kvList, async (_e, ns: unknown) => {
+    if (!name(ns)) return [];
+    const r = await helperJson<{ keys?: { key: string; size: number; mtime: number }[] }>("GET", `/v1/kv/${ns}`);
+    return r?.value?.keys ?? [];
+  });
+  handle(IPC.kvClear, async (_e, ns: unknown) => {
+    if (!name(ns)) return false;
+    const r = await helperRequest("DELETE", `/v1/kv/${ns}`);
+    r?.body.resume();
+    return !!r && r.status < 300;
+  });
   handle(IPC.deviceId, () => getDeviceId());
   handle(IPC.mcpCommand, () => mcpCommand());
 
@@ -220,6 +307,17 @@ function registerIpc() {
       return null;
     }
   });
+  const attId = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(x);
+  handle(IPC.saveAttachment, async (e, id: unknown, filename: unknown) => {
+    if (!attId(id) || typeof filename !== "string") return { ok: false, error: "Bad request." };
+    return (await saveAttachment(winOf(e), id as string, filename)) ?? { ok: false, error: "unavailable" };
+  });
+  handle(IPC.prepareDragAttachment, (_e, id: unknown, filename: unknown) => (attId(id) && typeof filename === "string" ? prepareDragAttachment(id as string, filename) : null));
+  on(IPC.prefetch, (_e, kind: unknown, ids: unknown) => {
+    if ((kind !== "att" && kind !== "body") || !Array.isArray(ids)) return;
+    const list = ids.filter(attId).slice(0, 50);
+    if (list.length) void helperRequest("POST", "/v1/blob/prefetch", { session: sessionToken(), json: { kind, ids: list } }).then((r) => r?.body.resume());
+  });
   on(IPC.startDrag, (e, token: unknown) => {
     if (typeof token === "string") startDrag(e.sender, token);
   });
@@ -251,7 +349,15 @@ function registerIpc() {
   handle(IPC.printPaper, (_e, html: unknown) => (typeof html === "string" ? printPaper(html) : { ok: false, error: "Bad request." }));
 }
 
-if (MCP_MODE) {
+// --no-helper-mcp keeps the old in-Electron server (used by the benchmark to compare).
+const nativeMcp = MCP_MODE && !process.argv.includes("--no-helper-mcp") ? helperPath() : null;
+if (MCP_MODE && nativeMcp) {
+  // `EchoMail --mcp` from older agent configs: become the native helper instead of keeping Chromium alive.
+  const execve = (process as unknown as { execve?: (file: string, args: string[], env: NodeJS.ProcessEnv) => never }).execve;
+  if (execve && process.platform !== "win32") execve(nativeMcp, [nativeMcp, "mcp"], process.env);
+  const p = spawn(nativeMcp, ["mcp"], { stdio: "inherit", windowsHide: true });
+  p.on("exit", (code) => app.exit(code ?? 0));
+} else if (MCP_MODE) {
   app.dock?.hide();
   app.disableHardwareAcceleration();
   app
@@ -263,14 +369,35 @@ if (MCP_MODE) {
       console.error(e instanceof Error ? e.message : String(e));
       app.exit(1);
     });
+} else if (!app.requestSingleInstanceLock()) {
+  // A second launch focuses the running app instead of starting another copy (and another helper, tray, shortcut).
+  app.quit();
 } else app.whenReady().then(() => {
+  if (benchEnabled() && benchToken()) setSession(benchToken()!);
+  // The window first: its renderer process starts while the rest of main is set up. Everything below runs in this
+  // same tick, so it's all in place before the page can send its first request.
+  const win = createWindow();
+  if (benchEnabled()) runBench(win);
+  app.on("second-instance", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
   // Deny every permission request (camera, notifications prompt, geolocation…) unless we add one deliberately.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  initDragCleanup();
+  // No dictionary download or Hunspell until someone writes: most launches are for reading.
+  session.defaultSession.setSpellCheckerEnabled(false);
   handleImageScheme();
   registerIpc();
-  createWindow();
-  setupQuickAlias(() => mainWindow);
+  getSession(); // read the token while the renderer process starts, so the preload gets it without waiting
+  preconnectConvex();
+  // Not needed for the first frame: last run's drag files, the tray and global shortcut. The native helper starts
+  // once the page has loaded (or earlier, the first time something asks for it).
+  win.webContents.once("did-finish-load", () => setImmediate(initHelper));
+  setImmediate(() => {
+    initDragCleanup();
+    setupQuickAlias(() => mainWindow);
+  });
   app.on("activate", () => {
     if (!mainWindow) createWindow();
   });

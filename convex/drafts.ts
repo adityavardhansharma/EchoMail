@@ -1,8 +1,10 @@
 // Drafts: compose, reply, reply all, forward. Autosaved as you type; sent by sendActions.send.
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { bodyOf, insertMessage } from "./lib/messages";
 import { addr, blobRef } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { canSend } from "./lib/domainState";
@@ -123,7 +125,7 @@ export const start = mutation({
 
     const fromAddressId = m.addressId ?? mine.find((x) => x.address === m.recipientAddress)?._id ?? mine[0]?._id;
     const fromLabel = m.from.name ? `${m.from.name} <${m.from.address}>` : m.from.address;
-    const original = m.text ?? m.snippet;
+    const original = (await bodyOf(ctx, m)).text ?? m.snippet;
     let to = "";
     let cc = "";
     let subject = replySubject(m.subject);
@@ -464,7 +466,7 @@ export const insertSent = internalMutation({
       if (al) await ctx.db.patch(al._id, { sent: al.sent + 1, lastAt: now });
     }
     const { draftId: _d, followUpDays: _f, sentBy, ...rest } = m;
-    const msgId = await ctx.db.insert("messages", {
+    const msgId = await insertMessage(ctx, {
       ...rest,
       threadId,
       direction: "out",

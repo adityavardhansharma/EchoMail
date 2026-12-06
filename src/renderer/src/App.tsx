@@ -4,13 +4,10 @@ import { useKey } from "./ui/kit";
 import { CreateAccount } from "./screens/CreateAccount";
 import { RecoveryCodes } from "./screens/RecoveryCodes";
 import { ResetPassword } from "./screens/ResetPassword";
-import { Shell } from "./screens/Shell";
 import { SignIn } from "./screens/SignIn";
-import { ComposeWindow } from "./screens/ComposeWindow";
-import { composeDraftFromHash } from "../../shared/compose";
-
-/** Set when this window was opened to hold one draft (pop-out compose). */
-const popOutDraft = composeDraftFromHash(window.location.hash);
+// Part of this window's bundle, not a chunk fetched after the app starts: the inbox subscribes on the first
+// render. Pop-out compose windows have their own entry (compose.tsx) and never load it.
+import { Shell } from "./screens/Shell";
 
 type AuthView = "signin" | "create" | "reset";
 
@@ -22,7 +19,6 @@ export function App() {
   useKey("Escape", () => setView("signin"), { inFields: true, enabled: state.status === "signedOut" && view !== "signin" });
 
   if (state.status === "loading") return <div className="app" />;
-  if (popOutDraft) return <ComposeWindow draftId={popOutDraft} signedIn={state.status === "signedIn"} />;
 
   if (state.status === "signedIn") {
     if (freshCodes) return <RecoveryCodes codes={freshCodes} done={() => setFreshCodes(null)} />;

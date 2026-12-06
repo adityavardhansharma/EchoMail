@@ -15,7 +15,17 @@ const bridge: EchoBridge = {
     set: (token) => ipcRenderer.invoke(IPC.sessionSet, token) as Promise<boolean>,
     clear: () => ipcRenderer.invoke(IPC.sessionClear) as Promise<void>,
     deviceId: () => ipcRenderer.invoke(IPC.deviceId) as Promise<string | null>,
+    // Read while the page loads (the main process already has it in memory), so the first frame isn't blank.
+    initial: (() => {
+      try {
+        const t = ipcRenderer.sendSync(IPC.sessionInitial) as unknown;
+        return typeof t === "string" || t === null ? t : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
   },
+  spellcheckOn: () => ipcRenderer.send(IPC.spellcheckOn),
   mcpCommand: () => ipcRenderer.invoke(IPC.mcpCommand) as Promise<{ command: string; args: string[] }>,
   resend: {
     connect: () => ipcRenderer.invoke(IPC.resendConnect) as Promise<OAuthResult>,
@@ -35,6 +45,9 @@ const bridge: EchoBridge = {
     saveAs: (url, filename) => ipcRenderer.invoke(IPC.saveAs, url, filename) as Promise<{ ok: boolean; error?: string; path?: string }>,
     prepareDrag: (url, filename) => ipcRenderer.invoke(IPC.prepareDrag, url, filename) as Promise<string | null>,
     startDrag: (token) => ipcRenderer.send(IPC.startDrag, token),
+    saveAttachment: (id, filename) => ipcRenderer.invoke(IPC.saveAttachment, id, filename) as Promise<{ ok: boolean; error?: string; path?: string }>,
+    prepareDragAttachment: (id, filename) => ipcRenderer.invoke(IPC.prepareDragAttachment, id, filename) as Promise<string | null>,
+    prefetch: (kind, ids) => ipcRenderer.send(IPC.prefetch, kind, ids),
   },
   mailFiles: {
     pickImport: () => ipcRenderer.invoke(IPC.pickImport) as Promise<ImportSource | { error: string } | null>,
@@ -68,6 +81,14 @@ const bridge: EchoBridge = {
     read: () => ipcRenderer.invoke(IPC.cacheRead) as Promise<string | null>,
     write: (json) => ipcRenderer.invoke(IPC.cacheWrite, json) as Promise<boolean>,
     clear: () => ipcRenderer.invoke(IPC.cacheClear) as Promise<void>,
+    kv: {
+      available: () => ipcRenderer.invoke(IPC.kvAvailable) as Promise<boolean>,
+      get: (ns, key) => ipcRenderer.invoke(IPC.kvGet, ns, key) as Promise<string | null>,
+      put: (ns, key, value) => ipcRenderer.invoke(IPC.kvPut, ns, key, value) as Promise<boolean>,
+      del: (ns, key) => ipcRenderer.invoke(IPC.kvDel, ns, key) as Promise<boolean>,
+      list: (ns) => ipcRenderer.invoke(IPC.kvList, ns) as Promise<{ key: string; size: number; mtime: number }[]>,
+      clear: (ns) => ipcRenderer.invoke(IPC.kvClear, ns) as Promise<boolean>,
+    },
   },
   onQuickAlias: (cb) => {
     const fn = () => cb();
@@ -75,6 +96,7 @@ const bridge: EchoBridge = {
     return () => ipcRenderer.off(IPC.quickAlias, fn);
   },
   imageProxy: "echoimg://proxy/?u=",
+  blobBase: "echoblob://",
 };
 
 contextBridge.exposeInMainWorld("echo", bridge);

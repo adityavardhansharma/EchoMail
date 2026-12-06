@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { shortTime, who } from "../lib/format";
 import type { ThreadRow } from "../lib/mail";
 import { BundleRowView, type ListRow } from "./Bundles";
@@ -11,9 +11,21 @@ export function Glyph({ kind }: { kind: string }) {
   return <i className={`g ${kind}`} aria-hidden />;
 }
 
+/** One RegExp per highlight list (the list itself is memoized by the caller), not one per field per render. */
+const highlightRes = new WeakMap<string[], RegExp>();
+function highlightRe(words: string[]): RegExp {
+  let re = highlightRes.get(words);
+  if (!re) {
+    re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "ig");
+    highlightRes.set(words, re);
+  }
+  return re;
+}
+
 export function Highlight({ text, words }: { text: string; words: string[] }) {
   if (!words.length) return <>{text}</>;
-  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "ig");
+  // split() ignores lastIndex, so sharing the global RegExp is safe.
+  const re = highlightRe(words);
   return (
     <>
       {text.split(re).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
@@ -26,25 +38,29 @@ export function names(r: ThreadRow): string {
   return ps.join(", ") || "(unknown)";
 }
 
-/** One list row: shape = category, quiet cursor bar, lifted when open. */
-export function RowView({
-  r,
-  cursor,
-  open,
-  highlight = [],
-  onClick,
-  style,
-}: {
+const NO_WORDS: string[] = [];
+
+/** Absolute placement inside the virtual list, from a number so memoized rows can compare props. */
+export const rowStyle = (top: number | undefined): React.CSSProperties | undefined => (top === undefined ? undefined : { position: "absolute", top, left: 0 });
+
+type RowProps = {
   r: ListRow;
   cursor: boolean;
   open: boolean;
   highlight?: string[];
-  onClick: (e: React.MouseEvent) => void;
-  style?: React.CSSProperties;
-}) {
+  /** Either a click handler, or `onPick` with this row's `index` (stable, so the row can skip re-rendering). */
+  onClick?: (e: React.MouseEvent) => void;
+  index?: number;
+  onPick?: (index: number, e: React.MouseEvent) => void;
+  /** Offset in the virtual list; rows outside one leave it out. */
+  top?: number;
+};
+
+/** One list row: shape = category, quiet cursor bar, lifted when open. */
+export const RowView = memo(function RowView({ r, cursor, open, highlight = NO_WORDS, onClick, index = 0, onPick, top }: RowProps) {
   const cls = ["r", r.unread && "u", cursor && "cur", open && "sel", r.inBundle && "in-bundle"].filter(Boolean).join(" ");
   return (
-    <button id={`t-${r.id}`} role="option" aria-selected={open} className={cls} style={style} onClick={onClick}>
+    <button id={`t-${r.id}`} role="option" aria-selected={open} className={cls} style={rowStyle(top)} onClick={onClick ?? ((e) => onPick?.(index, e))}>
       <Glyph kind={r.kind} />
       <div className="a">
         <span className="f">
@@ -73,21 +89,22 @@ export function RowView({
       </div>
     </button>
   );
-}
+});
 
 /** Fixed-height rows, only the visible window rendered, so 50,000 threads scroll like 50. */
-export function ThreadList({
+export const ThreadList = memo(function ThreadList({
   rows,
   cursor,
   openId,
   onPick,
   onEndReached,
-  highlight = [],
+  highlight = NO_WORDS,
   footer,
 }: {
   rows: ListRow[];
   cursor: number;
   openId: string | null;
+  /** Keep this stable (useCallback): rows skip re-rendering when nothing about them changed. */
   onPick: (index: number, e: React.MouseEvent) => void;
   onEndReached?: () => void;
   highlight?: string[];
@@ -96,6 +113,21 @@ export function ThreadList({
   const box = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [height, setHeight] = useState(800);
+  // Scroll events can fire several times a frame; read scrollTop once per frame.
+  const frame = useRef<number | null>(null);
+  const onScroll = useCallback(() => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (box.current) setTop(box.current.scrollTop);
+    });
+  }, []);
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -122,35 +154,16 @@ export function ThreadList({
   }, [last, rows.length, onEndReached]);
 
   return (
-    <div ref={box} className="scroll" onScroll={(e) => setTop(e.currentTarget.scrollTop)} role="listbox" aria-label="Threads" aria-activedescendant={rows[cursor] ? `t-${rows[cursor].id}` : undefined}>
+    <div ref={box} className="scroll" onScroll={onScroll} role="listbox" aria-label="Threads" aria-activedescendant={rows[cursor] ? `t-${rows[cursor].id}` : undefined}>
       <div style={{ height: rows.length * ROW_H + 12, position: "relative" }}>
         {rows.slice(first, last).map((r, i) => {
           const idx = first + i;
           if (r.bundle)
-            return (
-              <BundleRowView
-                key={r.id}
-                r={r}
-                cursor={idx === cursor}
-                open={idx === cursor && openId === null}
-                style={{ position: "absolute", top: idx * ROW_H + 6, left: 0 }}
-                onClick={(e) => onPick(idx, e)}
-              />
-            );
-          return (
-            <RowView
-              key={r.id}
-              r={r}
-              cursor={idx === cursor}
-              open={r.id === openId}
-              highlight={highlight}
-              style={{ position: "absolute", top: idx * ROW_H + 6, left: 0 }}
-              onClick={(e) => onPick(idx, e)}
-            />
-          );
+            return <BundleRowView key={r.id} r={r} cursor={idx === cursor} open={idx === cursor && openId === null} top={idx * ROW_H + 6} index={idx} onPick={onPick} />;
+          return <RowView key={r.id} r={r} cursor={idx === cursor} open={r.id === openId} highlight={highlight} top={idx * ROW_H + 6} index={idx} onPick={onPick} />;
         })}
       </div>
       {footer}
     </div>
   );
-}
+});

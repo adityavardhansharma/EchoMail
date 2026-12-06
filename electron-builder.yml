@@ -8,6 +8,13 @@ files:
   - "!node_modules/.cache/**"
 asar: true
 publish: null
+# The native helper (helper/, Go): blob cache, image proxy, files, offline store, and the MCP server.
+# Built per platform by `node scripts/build-helper.mjs --dist <os>` into helper/bin/<os>-<arch>/.
+extraResources:
+  - from: helper/bin/${os}-${arch}/
+    to: bin/
+    filter:
+      - "echomail-helper*"
 
 electronFuses:
   runAsNode: false
@@ -24,6 +31,9 @@ electronFuses:
 
 mac:
   hardenedRuntime: true
+  # Signed (and notarized) with the app when a certificate is configured.
+  binaries:
+    - Contents/Resources/bin/echomail-helper
   category: public.app-category.productivity
   target:
     - target: dmg

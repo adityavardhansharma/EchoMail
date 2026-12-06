@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ago, shortTime } from "../lib/format";
-import { KEEP_DAYS, KEEP_THREADS, useOffline } from "../lib/offline";
+import { KEEP_DAYS, KEEP_THREADS, useOffline, useOfflineStatus } from "../lib/offline";
 import { useKeys } from "../lib/keys";
 import { errorText, useMail, type Kind } from "../lib/mail";
 import { useSession } from "../lib/session";
@@ -45,7 +45,7 @@ function Row({ title, note, children }: { title: string; note?: string; children
 
 /** Per device: recent mail kept on this computer for reading without a connection. Off by default. */
 function OfflineRow() {
-  const o = useOffline();
+  const o = { ...useOffline(), ...useOfflineStatus() };
   const { say } = useMail();
   return (
     <Row
@@ -514,8 +514,10 @@ function BroadcastSettings() {
   );
 }
 
-export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconnect: () => void; initial?: SectionName; rulePrefill?: RuleDraft | null }) {
+export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconnect: () => void; initial?: SectionName; rulePrefill?: Partial<RuleDraft> | null }) {
   const [section, setSection] = useState<SectionName>(initial ?? "Views and features");
+  // A prefill names only what it knows (from, name); the rest starts empty.
+  const prefill = useMemo(() => (rulePrefill ? { ...emptyRule(), ...rulePrefill } : null), [rulePrefill]);
   useEffect(() => initial && setSection(initial), [initial]);
   const keys: Record<string, () => void> = {};
   SECTIONS.forEach((s, i) => (keys[String(i + 1)] = () => setSection(s)));
@@ -539,7 +541,7 @@ export function SettingsScreen({ onReconnect, initial, rulePrefill }: { onReconn
             <h1 className="m-0 mb-5 text-[26px] leading-[30px] font-semibold tracking-[-0.03em]">{section}</h1>
             {section === "Views and features" && <Views />}
             {section === "Writing" && <Writing />}
-            {section === "Rules" && <Rules prefill={rulePrefill ?? null} />}
+            {section === "Rules" && <Rules prefill={prefill} />}
             {section === "Senders and privacy" && <Senders />}
             {section === "Team" && <TeamSettings />}
             {section === "Broadcasts" && <BroadcastSettings />}

@@ -1,7 +1,7 @@
 // Print and Save as PDF: the renderer hands over a finished, sanitized document; it's laid out in a hidden,
 // script-free window and either sent to the system print dialog or written to a PDF where the user chooses.
 import { app, BrowserWindow, dialog } from "electron";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeFileName } from "../shared/fileName";
 
@@ -14,9 +14,19 @@ async function layOut(html: string): Promise<BrowserWindow> {
     height: 1100,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, webSecurity: true, spellcheck: false },
   });
-  await w.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, "utf8").toString("base64")}`);
-  // Give proxied images a moment to arrive; the document has no scripts to wait on.
-  await new Promise((r) => setTimeout(r, 400));
+  // A temp file, not a data: URL (those are capped at 2 MB and cost a base64 copy of the whole document).
+  const dir = await mkdtemp(join(app.getPath("temp"), "echomail-print-"));
+  const file = join(dir, "print.html");
+  try {
+    await writeFile(file, html, { mode: 0o600 });
+    // did-finish-load waits for the document and its images (proxied ones included); there are no scripts.
+    await w.loadFile(file);
+  } catch (e) {
+    w.destroy();
+    throw e;
+  } finally {
+    void rm(dir, { recursive: true, force: true });
+  }
   return w;
 }
 

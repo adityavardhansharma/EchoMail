@@ -1,8 +1,10 @@
 // Import from .mbox / .eml. The desktop app parses files locally and uploads files to storage itself;
 // these mutations only store messages, dedupe by Message-ID and rebuild threads. No Resend calls, no quota.
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { query, type MutationCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
+import { insertMessage } from "./lib/messages";
 import { addr, blobRef } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { ownsUploadKey, usingR2 } from "./lib/storage";
@@ -160,7 +162,7 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
     });
     t = await ctx.db.get(threadId);
   }
-  const msgId = await ctx.db.insert("messages", {
+  const msgId = await insertMessage(ctx, {
     userId,
     threadId,
     addressId,

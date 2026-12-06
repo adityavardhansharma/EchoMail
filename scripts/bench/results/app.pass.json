@@ -1,0 +1,807 @@
+{
+  "at": "2026-12-06T04:26:26.653Z",
+  "before": {
+    "runs": 5,
+    "firstPaintMs": 260,
+    "inboxRowsMs": 419,
+    "jkMedianMs": 6.2,
+    "jkP90Ms": 7.2,
+    "totalWorkingSetMB": 635.8,
+    "totalPssMB": 306.8,
+    "boot.whenReady": 114,
+    "boot.windowCreated": 170,
+    "boot.sessionInitialAnswered": 197,
+    "boot.jsStart": 212,
+    "boot.shellRender": 263,
+    "boot.wsConnected": 260,
+    "boot.firstList": 375,
+    "boot.helperReady": 185,
+    "idleCpuPercent": 0,
+    "rendererHeapMB": 9.5
+  },
+  "after": {
+    "runs": 5,
+    "firstPaintMs": 305,
+    "inboxRowsMs": 365,
+    "jkMedianMs": 6.3,
+    "jkP90Ms": 7.9,
+    "totalWorkingSetMB": 639.4,
+    "totalPssMB": 308.1,
+    "boot.whenReady": 156,
+    "boot.windowCreated": 172,
+    "boot.sessionInitialAnswered": 190,
+    "boot.jsStart": 204,
+    "boot.shellRender": 244,
+    "boot.wsConnected": 306,
+    "boot.firstList": 358,
+    "boot.helperReady": 262,
+    "idleCpuPercent": 0,
+    "rendererHeapMB": 9.5
+  },
+  "raw": {
+    "before": [
+      {
+        "loadedMs": 251,
+        "firstPaintMs": 264,
+        "inboxRowsMs": 408,
+        "boot": {
+          "whenReady": 124,
+          "windowCreated": 170,
+          "helperReady": 187,
+          "sessionInitialAnswered": 200,
+          "jsStart": 218,
+          "wsConnected": 273,
+          "shellRender": 279,
+          "firstList": 385
+        },
+        "jkMs": [
+          7.2,
+          5.5,
+          6.3,
+          5.3,
+          6.2,
+          5.5,
+          5.7,
+          6.2,
+          6.2,
+          7.3,
+          5.1,
+          5.7,
+          6.7,
+          4.9,
+          5.9,
+          5.1,
+          5.1,
+          4.9,
+          5.8,
+          5.3
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 103.5,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 3,
+            "workingSetMB": 215.6,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 73.5,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 2,
+            "workingSetMB": 192.5,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.6,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 86.6,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 85.5,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 141.1,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 635.7,
+        "helperPssMB": 14.9,
+        "totalPssMB": 306.7,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 242,
+        "firstPaintMs": 249,
+        "inboxRowsMs": 382,
+        "boot": {
+          "whenReady": 114,
+          "windowCreated": 164,
+          "helperReady": 178,
+          "sessionInitialAnswered": 191,
+          "jsStart": 208,
+          "wsConnected": 254,
+          "shellRender": 259,
+          "firstList": 375
+        },
+        "jkMs": [
+          8.3,
+          6.9,
+          6,
+          5.8,
+          6.6,
+          6.2,
+          6.2,
+          6.4,
+          4.1,
+          7,
+          5.6,
+          4.9,
+          5.9,
+          5.4,
+          6,
+          6.3,
+          5,
+          6.3,
+          5.6,
+          6.2
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 103.3,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 214.2,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 72.9,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 191.3,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.3,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 86.9,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 85.6,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 140.9,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 633.3,
+        "helperPssMB": 14.9,
+        "totalPssMB": 306,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 234,
+        "firstPaintMs": 246,
+        "inboxRowsMs": 419,
+        "boot": {
+          "whenReady": 110,
+          "windowCreated": 160,
+          "helperReady": 175,
+          "sessionInitialAnswered": 187,
+          "jsStart": 202,
+          "wsConnected": 246,
+          "shellRender": 250,
+          "firstList": 364
+        },
+        "jkMs": [
+          8.1,
+          6.3,
+          6.2,
+          6.3,
+          6.8,
+          6.5,
+          6.1,
+          8.2,
+          6.8,
+          6.6,
+          5.9,
+          6.5,
+          6.8,
+          5.7,
+          6,
+          5.9,
+          6,
+          6.6,
+          6.1,
+          6
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 103.3,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 215.3,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.3,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 193.2,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.9,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 86.9,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 84.7,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 141,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 636.4,
+        "helperPssMB": 14.9,
+        "totalPssMB": 306.8,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 249,
+        "firstPaintMs": 260,
+        "inboxRowsMs": 433,
+        "boot": {
+          "whenReady": 124,
+          "windowCreated": 170,
+          "helperReady": 185,
+          "sessionInitialAnswered": 197,
+          "jsStart": 212,
+          "wsConnected": 260,
+          "shellRender": 263,
+          "firstList": 369
+        },
+        "jkMs": [
+          8.2,
+          6.4,
+          6.9,
+          3.6,
+          6.6,
+          6.5,
+          6.1,
+          7.8,
+          8.2,
+          6.9,
+          6.4,
+          6.3,
+          6.5,
+          5.6,
+          5.6,
+          6.3,
+          6.1,
+          6.3,
+          6.7,
+          5.8
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 103.8,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 214.9,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 193,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.1,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 86.6,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 87.3,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 142.7,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 637.2,
+        "helperPssMB": 14.9,
+        "totalPssMB": 309.2,
+        "idleCpuPercent": 0,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 288,
+        "firstPaintMs": 288,
+        "inboxRowsMs": 472,
+        "boot": {
+          "whenReady": 110,
+          "windowCreated": 210,
+          "helperReady": 225,
+          "sessionInitialAnswered": 239,
+          "jsStart": 255,
+          "wsConnected": 309,
+          "shellRender": 315,
+          "firstList": 432
+        },
+        "jkMs": [
+          8.1,
+          7,
+          6.5,
+          6.3,
+          6.5,
+          6.3,
+          6.1,
+          8.7,
+          6.7,
+          6.6,
+          6.2,
+          7.2,
+          6.1,
+          5.7,
+          6,
+          5.9,
+          5.8,
+          5.7,
+          7,
+          5.9
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 102.7,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 213.7,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.3,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 193.5,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 28.9,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 86,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 141.5,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 635.8,
+        "helperPssMB": 14.9,
+        "totalPssMB": 306.9,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      }
+    ],
+    "after": [
+      {
+        "loadedMs": 241,
+        "firstPaintMs": 305,
+        "inboxRowsMs": 365,
+        "boot": {
+          "whenReady": 156,
+          "windowCreated": 172,
+          "sessionInitialAnswered": 190,
+          "helperReady": 262,
+          "jsStart": 204,
+          "shellRender": 244,
+          "wsConnected": 306,
+          "firstList": 354
+        },
+        "jkMs": [
+          8.4,
+          7.1,
+          7.5,
+          7.6,
+          14.1,
+          5.5,
+          6.3,
+          7.2,
+          6.4,
+          7.4,
+          6.1,
+          5.9,
+          6.3,
+          5,
+          6.1,
+          5.3,
+          5.7,
+          6,
+          6.2,
+          5.5
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 105.1,
+            "cpuPercent": 0.02,
+            "wakeupsPerSec": 6,
+            "workingSetMB": 217.4,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 193.5,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87.8,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 86.8,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 143,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 641.7,
+        "helperPssMB": 14.7,
+        "totalPssMB": 310.5,
+        "idleCpuPercent": 0.02,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 225,
+        "firstPaintMs": 305,
+        "inboxRowsMs": 348,
+        "boot": {
+          "whenReady": 137,
+          "windowCreated": 154,
+          "sessionInitialAnswered": 172,
+          "helperReady": 248,
+          "jsStart": 188,
+          "shellRender": 228,
+          "wsConnected": 305,
+          "firstList": 343
+        },
+        "jkMs": [
+          7.2,
+          7.1,
+          6.7,
+          6.1,
+          6.6,
+          6.2,
+          5.9,
+          8.4,
+          7,
+          6.2,
+          5.8,
+          6.2,
+          6.3,
+          6,
+          4.9,
+          5.4,
+          5.1,
+          5.7,
+          6.3,
+          6
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 103.2,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 215.4,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.8,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 193,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.5,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87.7,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 85.6,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 142.1,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 638.2,
+        "helperPssMB": 14.7,
+        "totalPssMB": 308.1,
+        "idleCpuPercent": 0.02,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 260,
+        "firstPaintMs": 336,
+        "inboxRowsMs": 439,
+        "boot": {
+          "whenReady": 177,
+          "windowCreated": 192,
+          "sessionInitialAnswered": 209,
+          "helperReady": 281,
+          "jsStart": 225,
+          "shellRender": 263,
+          "wsConnected": 351,
+          "firstList": 401
+        },
+        "jkMs": [
+          7.6,
+          6.7,
+          6.6,
+          6.3,
+          4.6,
+          8.3,
+          7,
+          7.5,
+          6.5,
+          14,
+          6.2,
+          6.9,
+          5.5,
+          6.9,
+          5.7,
+          5.2,
+          5.9,
+          5.2,
+          5.6,
+          6
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 104.4,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 216.4,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 75.2,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 194.5,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.7,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87.5,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 87.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 143.4,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 641.8,
+        "helperPssMB": 12.7,
+        "totalPssMB": 309.6,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 307,
+        "firstPaintMs": 308,
+        "inboxRowsMs": 439,
+        "boot": {
+          "whenReady": 205,
+          "windowCreated": 220,
+          "sessionInitialAnswered": 272,
+          "helperReady": 328,
+          "jsStart": 299,
+          "shellRender": 310,
+          "wsConnected": 370,
+          "firstList": 433
+        },
+        "jkMs": [
+          7.9,
+          7.3,
+          6.8,
+          7.5,
+          8.8,
+          6.4,
+          6.4,
+          7.9,
+          7.4,
+          6.9,
+          6.3,
+          5.9,
+          5.4,
+          5.8,
+          5.8,
+          5.8,
+          5.8,
+          6.5,
+          6.5,
+          6.4
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 102.5,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 214.3,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 192.3,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.6,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87.5,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 84.9,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 141.2,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 635.4,
+        "helperPssMB": 12.6,
+        "totalPssMB": 304.2,
+        "idleCpuPercent": 0.01,
+        "rendererHeapMB": 9.5
+      },
+      {
+        "loadedMs": 226,
+        "firstPaintMs": 295,
+        "inboxRowsMs": 365,
+        "boot": {
+          "whenReady": 139,
+          "windowCreated": 157,
+          "sessionInitialAnswered": 175,
+          "helperReady": 249,
+          "jsStart": 190,
+          "shellRender": 229,
+          "wsConnected": 295,
+          "firstList": 358
+        },
+        "jkMs": [
+          10.7,
+          6.4,
+          7.4,
+          6.3,
+          6.4,
+          6.3,
+          6.6,
+          8.9,
+          6.9,
+          6.2,
+          6.3,
+          5.7,
+          6,
+          6.1,
+          5.7,
+          6.3,
+          5.8,
+          6,
+          6.4,
+          3.6
+        ],
+        "processes": [
+          {
+            "type": "Browser",
+            "pssMB": 105.2,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 1,
+            "workingSetMB": 216.6,
+            "privateMB": null
+          },
+          {
+            "type": "GPU",
+            "pssMB": 74.4,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 193.3,
+            "privateMB": null
+          },
+          {
+            "type": "Utility",
+            "pssMB": 29.6,
+            "cpuPercent": 0,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 87.6,
+            "privateMB": null
+          },
+          {
+            "type": "Tab",
+            "pssMB": 85.9,
+            "cpuPercent": 0.01,
+            "wakeupsPerSec": 0,
+            "workingSetMB": 141.9,
+            "privateMB": null
+          }
+        ],
+        "totalWorkingSetMB": 639.4,
+        "helperPssMB": 12.6,
+        "totalPssMB": 307.8,
+        "idleCpuPercent": 0.02,
+        "rendererHeapMB": 9.5
+      }
+    ]
+  }
+}

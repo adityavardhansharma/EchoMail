@@ -104,10 +104,9 @@ function outgoingFiles(files: Downloaded[]): { attachments: OutgoingAttachment[]
 }
 
 async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, emailId: string): Promise<string> {
-  const conn = await ctx.runQuery(internal.users.connectionById, { id: connectionId });
-  if (!conn) return "no-connection";
-  const userId = conn.userId;
-  const prior = await ctx.runQuery(internal.mail.seen, { resendId: emailId });
+  // Who it's for and whether we've had it, in one round trip.
+  const { userId, prior } = await ctx.runQuery(internal.inbound.start, { connectionId, emailId });
+  if (!userId) return "no-connection";
   if (prior) return prior;
 
   const email = await withResend(ctx, connectionId, (b) => getReceivedEmail(b, emailId));
@@ -282,7 +281,11 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     html = undefined;
   }
   const visibleNames = attachments.filter((a) => !a.inline).map((a) => a.filename);
-  const result = await ctx.runMutation(internal.mail.insertInbound, {
+  // Queued, not written here: the user's drain applies it with whatever else arrived alongside (convex/inbound.ts),
+  // marks it seen, and records the alias stats in the same transaction.
+  await ctx.runMutation(internal.inbound.enqueue, {
+    forwarded,
+    message: {
     userId,
     addressId,
     recipientAddress: route.address,
@@ -313,10 +316,9 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     spam: spam.score > 0 ? spam : undefined,
     ...(reaction && n.inReplyTo ? { reactionEmoji: reaction } : {}),
     ...(highlight ? { highlight } : {}),
+    },
   });
-  if (route.type === "alias") await ctx.runMutation(internal.aliases.recordInbound, { aliasId: route.aliasId, sender: n.from.address, forwarded });
-  await finish("stored");
-  return result.stored ? "stored" : "duplicate";
+  return "queued";
 }
 
 export const received = internalAction({

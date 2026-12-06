@@ -3,29 +3,49 @@ import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { prepareMessageHtml, type Palette } from "../lib/sanitize";
-import { useOffline } from "../lib/offline";
 import { useMail } from "../lib/mail";
+import { blobUrl, useBody, useHelper } from "../lib/threadData";
 
 type Att = { id: Id<"attachments">; inline: boolean; contentId: string | null; status: string };
 
-/** Signed links for this message's inline images, refreshed before they expire. */
+/**
+ * Where this message's inline images come from. With the native helper: the local cache (echoblob:), so no
+ * signing round trip and nothing expires. Without it: signed links, refreshed before they expire. Never blocks
+ * the body for good: a failed signing shows the mail without those images.
+ */
 function useInlineUrls(atts: Att[], needed: boolean) {
   const { token } = useMail();
+  const helper = useHelper();
   const sign = useAction(api.files.signedUrls);
   const ids = useMemo(() => atts.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id), [atts]);
+  const cached = useMemo(() => {
+    if (!helper) return null;
+    const byCid: Record<string, string> = {};
+    for (const a of atts) if (a.inline && a.contentId && a.status === "stored") byCid[a.contentId] = blobUrl("att", a.id);
+    return byCid;
+  }, [helper, atts]);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [settled, setSettled] = useState(false);
   const key = ids.join(",");
   useEffect(() => {
-    if (!needed || !ids.length) return;
+    if (helper !== false || !needed || !ids.length) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
-      const r = await sign({ sessionToken: token, attachmentIds: ids });
-      if (!alive || !r.ok) return;
-      const byCid: Record<string, string> = {};
-      for (const a of atts) if (a.contentId && r.urls[a.id]) byCid[a.contentId] = r.urls[a.id];
-      setUrls(byCid);
-      timer = setTimeout(load, Math.max(30_000, r.expiresAt - Date.now() - 20_000));
+      try {
+        const r = await sign({ sessionToken: token, attachmentIds: ids });
+        if (!alive) return;
+        if (r.ok) {
+          const byCid: Record<string, string> = {};
+          for (const a of atts) if (a.contentId && r.urls[a.id]) byCid[a.contentId] = r.urls[a.id];
+          setUrls((old) => (JSON.stringify(Object.keys(old).sort()) === JSON.stringify(Object.keys(byCid).sort()) && Object.keys(old).length ? old : byCid));
+          timer = setTimeout(load, Math.max(30_000, r.expiresAt - Date.now() - 20_000));
+        }
+      } catch {
+        /* offline or failed: show the mail without these images */
+      } finally {
+        if (alive) setSettled(true);
+      }
     };
     void load();
     return () => {
@@ -33,8 +53,9 @@ function useInlineUrls(atts: Att[], needed: boolean) {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, needed, token]);
-  return { urls, loading: needed && ids.length > 0 && Object.keys(urls).length === 0 };
+  }, [key, needed, token, helper]);
+  if (cached) return { urls: cached, loading: false };
+  return { urls, loading: needed && ids.length > 0 && (helper === null || (!settled && Object.keys(urls).length === 0)) };
 }
 
 /** The app's live colors (they follow the system theme), so undesigned mail reads like the rest of the app. */
@@ -123,6 +144,7 @@ export function MessageBody({
   html,
   text,
   bodyInStorage,
+  bodyIncluded,
   attachments,
   allowRemote,
   showOriginal = false,
@@ -132,26 +154,16 @@ export function MessageBody({
   html: string | null;
   text: string | null;
   bodyInStorage: boolean;
+  /** False when the thread came without bodies (mail.threadMeta): the body is fetched (and cached) here. */
+  bodyIncluded?: boolean;
   attachments: Att[];
   allowRemote: boolean;
   /** Draw designed mail on its light page even when the app is dark. */
   showOriginal?: boolean;
   onStats: (s: BodyStats) => void;
 }) {
-  const { token } = useMail();
-  const { online } = useOffline();
-  const loadBody = useAction(api.files.loadBody);
-  const [stored, setStored] = useState<string | null>(null);
-  useEffect(() => {
-    if (!bodyInStorage || html) return;
-    let alive = true;
-    void loadBody({ sessionToken: token, messageId }).then((r) => alive && r.ok && setStored(r.html));
-    return () => {
-      alive = false;
-    };
-  }, [bodyInStorage, html, loadBody, messageId, token]);
-
-  const source = html ?? stored;
+  const body = useBody({ messageId, html, text, bodyInStorage, bodyIncluded });
+  const source = body.html;
   const { urls, loading } = useInlineUrls(attachments, !!source);
   const palette = usePalette();
   const prepared = useMemo(
@@ -166,12 +178,8 @@ export function MessageBody({
     else onStats({ trackers: 0, heldImages: 0, mismatchedLinks: 0, darkened: null });
   }, [prepared, onStats]);
 
-  if (!source) {
-    // A large body lives in storage; offline, show its text instead of waiting for it.
-    if (bodyInStorage && online) return <div className="mb d3">Loading…</div>;
-    return <PlainText text={text ?? ""} />;
-  }
-  if (!prepared) return <div className="mb d3">Loading…</div>;
+  // No body yet (or plain-text mail): its text, or the snippet until the body arrives. Never a blank "Loading…".
+  if (!source || !prepared) return <PlainText text={body.text ?? text ?? ""} />;
   // Until the frame has laid out, size it from its structure; then it takes its content's full height (no inner scroll).
   const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
   const look = prepared.adaptive ? "flush" : prepared.darkened ? "page dark" : "page";

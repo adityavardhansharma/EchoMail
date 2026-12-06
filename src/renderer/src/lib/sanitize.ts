@@ -216,7 +216,9 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
   const inlineOrigins = new Set<string>();
   for (const u of Object.values(opts.inline)) {
     try {
-      inlineOrigins.add(new URL(u).origin);
+      const url = new URL(u);
+      // Custom schemes (echoblob: from the local cache) have an opaque origin: allow the scheme itself.
+      inlineOrigins.add(url.origin === "null" ? url.protocol : url.origin);
     } catch {
       /* skip */
     }

@@ -10,20 +10,32 @@ export function initials(p: Person | undefined | null): string {
 
 const DAY = 86_400_000;
 
+// Building an Intl.DateTimeFormat is expensive and every list row formats a time, so each style is built once.
+// Same output as toLocale*String(undefined, opts): the options always name the fields, so no defaults are added.
+const fmt = (opts: Intl.DateTimeFormatOptions) => {
+  let f: Intl.DateTimeFormat | null = null;
+  return (d: Date) => (f ??= new Intl.DateTimeFormat(undefined, opts)).format(d);
+};
+const clock = fmt({ hour: "2-digit", minute: "2-digit", hour12: false });
+const weekday = fmt({ weekday: "short" });
+const dayMonth = fmt({ day: "numeric", month: "short" });
+const dayMonthYear = fmt({ day: "numeric", month: "short", year: "numeric" });
+const long = fmt({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
 /** 10:42 today, "Yesterday", weekday this week, "14 Nov" this year, "14 Nov 2025" before. */
 export function shortTime(ts: number, now = Date.now()): string {
   const d = new Date(ts);
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
-  if (ts >= today.getTime()) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (ts >= today.getTime()) return clock(d);
   if (ts >= today.getTime() - DAY) return "Yesterday";
-  if (ts >= today.getTime() - 6 * DAY) return d.toLocaleDateString(undefined, { weekday: "short" });
-  if (d.getFullYear() === today.getFullYear()) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  if (ts >= today.getTime() - 6 * DAY) return weekday(d);
+  if (d.getFullYear() === today.getFullYear()) return dayMonth(d);
+  return dayMonthYear(d);
 }
 
 export function longTime(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return long(new Date(ts));
 }
 
 export function ago(ts: number, now = Date.now()): string {
