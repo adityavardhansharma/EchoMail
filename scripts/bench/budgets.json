@@ -18,5 +18,9 @@
   "mcp": {
     "echomail-helper mcp (Go).pssMB": 40,
     "echomail-helper mcp (Go).initializeMs": 100
+  },
+  "bundle": {
+    "after.mainWindowJsGzip": 200000,
+    "after.composeWindowJs": 450000
   }
 }
