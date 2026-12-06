@@ -101,7 +101,9 @@ run("backend: 0.3.x layout vs split layout", () => {
     results.archive = { before: { ms: oldMove.ms }, after: { ms: newMove.ms } };
 
     // 4. Sidebar counts for a big inbox: 3,000 threads, half unread.
-    for (let i = 0; i < 15; i++) convexRun("benchSeed:seed", { userId, threads: 200, perThread: 1, htmlBytes: 2_000, legacy: false, tag: `${tag}C${i}` });
+    // BENCH_THREADS=50000 seeds a heavy account (the app benchmark signs in as this user).
+    const seedChunks = Math.max(1, Math.ceil(Number(process.env.BENCH_THREADS ?? 3000) / 200));
+    for (let i = 0; i < seedChunks; i++) convexRun("benchSeed:seed", { userId, threads: 200, perThread: 1, htmlBytes: 2_000, legacy: false, tag: `${tag}C${i}` });
     convexRun("benchSeed:counters", { userId, mode: "drop" });
     const anyInbox = (await client.query(api.mail.listThreads, { sessionToken, box: "inbox", paginationOpts: { numItems: 1, cursor: null } })).page[0].id;
     let u = false;
