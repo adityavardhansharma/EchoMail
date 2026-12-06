@@ -5,11 +5,11 @@ import { IPC } from "../shared/ipc";
 import { connectResend } from "./oauth";
 import { clearSession, getDeviceId, getSession, sessionToken, setSession } from "./sessionStore";
 import { spawn } from "node:child_process";
-import { copyFileSync, chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
 import { forgetCache, helper, helperJson, helperPath, helperPid, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
+import { isAppImage, stabilizeAppImage, stableHelperPath, stableLauncherPath } from "./appImage";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
@@ -155,26 +155,18 @@ function popOutCompose(draftId: string) {
  */
 function mcpCommand(): { command: string; args: string[] } {
   const bin = helperPath();
-  if (bin) {
-    // An AppImage runs from a temporary mount that changes every launch: copy the helper somewhere stable.
-    if (process.env.APPIMAGE) {
-      const dir = join(app.getPath("userData"), "bin");
-      const stable = join(dir, "echomail-helper");
-      try {
-        if (!existsSync(stable) || statSync(stable).size !== statSync(bin).size || statSync(stable).mtimeMs < statSync(bin).mtimeMs) {
-          mkdirSync(dir, { recursive: true });
-          copyFileSync(bin, stable);
-          chmodSync(stable, 0o755);
-        }
-        return { command: stable, args: ["mcp"] };
-      } catch {
-        /* fall back to the AppImage itself below */
-      }
-    } else return { command: bin, args: ["mcp"] };
+  // AppImage: never a path inside the temporary mount or with a version in it, so agent configs survive updates.
+  // The helper copy at the stable path is refreshed at every launch (appImage.ts); this makes sure it's there now.
+  if (isAppImage()) {
+    if (bin) {
+      void stabilizeAppImage(bin);
+      return { command: stableHelperPath(), args: ["mcp"] };
+    }
+    return { command: stableLauncherPath(), args: ["--mcp"] };
   }
+  if (bin) return { command: bin, args: ["mcp"] };
   if (!app.isPackaged) return { command: "node", args: [join(app.getAppPath(), "out/main/mcp.js")] };
-  // An AppImage runs from a temporary mount; the stable path is the .AppImage file itself.
-  return { command: process.env.APPIMAGE || process.execPath, args: ["--mcp"] };
+  return { command: process.execPath, args: ["--mcp"] };
 }
 
 function registerIpc() {
@@ -348,7 +340,8 @@ function registerIpc() {
     if (!str(handleId, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
     const n = Math.max(1, Math.min(200, max));
     try {
-      if (isNative(handleId as string)) return (await readImportNative(handleId as string, offset, n)) ?? { ok: false, error: "The import stopped. Try again." };
+      // The helper gone mid-import: the TypeScript reader picks the same source up (both share import-sources.json).
+      if (isNative(handleId as string)) return (await readImportNative(handleId as string, offset, n)) ?? readImport(handleId as string, offset, n);
       return readImport(handleId as string, offset, n);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Reading the file failed." };
@@ -429,6 +422,7 @@ if (MCP_MODE && nativeMcp) {
   setImmediate(() => {
     initDragCleanup();
     setupQuickAlias(() => mainWindow);
+    void stabilizeAppImage(helperPath()); // Linux AppImage: keep the MCP, launcher and desktop paths current
   });
   app.on("activate", () => {
     if (!mainWindow) createWindow();

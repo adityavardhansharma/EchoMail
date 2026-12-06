@@ -54,6 +54,11 @@ win:
       arch:
         - x64
 
+# One file name for every version: a downloaded update replaces the same file, so the desktop launcher, a terminal
+# alias or an agent's MCP config pointing at it keeps working (the app also repairs these itself; see appImage.ts).
+appImage:
+  artifactName: ${productName}-${arch}.AppImage
+
 linux:
   category: Network;Email
   maintainer: EchoMail

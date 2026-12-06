@@ -31,16 +31,18 @@ export function useSearch(token: string, q: string): { value: SearchResult | und
   const convex = useConvex();
   const version = useSyncExternalStore(threadStore.subscribe, threadStore.getVersion);
   const [server, setServer] = useState<{ q: string; value: SearchResult } | null>(null);
-  const asked = useRef<{ q: string; version: number } | null>(null);
+  const asked = useRef<{ q: string; version: number; n: number } | null>(null);
 
   useEffect(() => {
     if (!q) return;
     const first = asked.current?.q !== q;
     const run = () => {
-      asked.current = { q, version };
+      const n = (asked.current?.n ?? 0) + 1;
+      asked.current = { q, version, n };
       void convex
         .query(api.mail.search, { sessionToken: token, q })
-        .then((value) => setServer((cur) => (asked.current?.q === q ? { q, value } : cur)))
+        // Only the latest request's answer counts: an older one finishing late mustn't replace a newer refresh.
+        .then((value) => setServer((cur) => (asked.current?.n === n ? { q, value } : cur)))
         .catch(() => undefined);
     };
     if (first) {
