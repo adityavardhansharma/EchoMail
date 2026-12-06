@@ -10,6 +10,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useMail, type ThreadId } from "./mail";
 import { offlineBodies, useOffline } from "./offline";
+import { prerenderMessage } from "../mail/MessageBody";
 
 // ---------- the native helper ----------
 
@@ -169,7 +170,7 @@ function PrefetchOne({ threadId }: { threadId: ThreadId }) {
   return (
     <>
       {open
-        .filter((m) => m.bodyIncluded === false && !m.bodyInStorage)
+        .filter((m) => !m.bodyInStorage)
         .slice(-3)
         .map((m) => (
           <PrefetchBody key={m.id} m={m} />
@@ -179,7 +180,11 @@ function PrefetchOne({ threadId }: { threadId: ThreadId }) {
 }
 
 function PrefetchBody({ m }: { m: MessageMeta }) {
-  useBody({ messageId: m.id, html: m.html, text: m.text, bodyInStorage: m.bodyInStorage, bodyIncluded: m.bodyIncluded });
+  const body = useBody({ messageId: m.id, html: m.html, text: m.text, bodyInStorage: m.bodyInStorage, bodyIncluded: m.bodyIncluded });
+  const inlineImages = m.attachments.some((a) => a.inline);
+  useEffect(() => {
+    if (body.html && !body.pending && !inlineImages) prerenderMessage(body.html, m.imagesAllowed);
+  }, [body.html, body.pending, inlineImages, m.imagesAllowed]);
   return null;
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { prepareMessageHtml, type Palette } from "../lib/sanitize";
+import { isPrepared, prepareMessageHtml, type Palette } from "../lib/sanitize";
 import { useMail } from "../lib/mail";
 import { blobUrl, useBody, useHelper } from "../lib/threadData";
 
@@ -59,12 +59,26 @@ function useInlineUrls(atts: Att[], needed: boolean) {
 }
 
 /** The app's live colors (they follow the system theme), so undesigned mail reads like the rest of the app. */
+/** The app's colors, as mail without its own design is drawn in. */
+function readPalette(): Palette {
+  const css = getComputedStyle(document.documentElement);
+  const v = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
+  return { bg: v("--sheet", "#131315"), ink: v("--ink", "#ededef"), soft: v("--ink-soft", "#a0a0a8"), faint: v("--ink-faint", "#7d7d86"), line: v("--edge", "#33333a"), dark: css.colorScheme !== "light" };
+}
+
+/**
+ * Prepares a message the reader is likely to open next (the threads around the cursor), when the window is idle,
+ * with the options MessageBody will use, so opening it finds the sanitized, dark-mapped document ready. Only for
+ * messages without inline images: their signed image links aren't known until the message is shown.
+ */
+export function prerenderMessage(html: string, imagesAllowed: boolean): void {
+  const opts = { allowRemote: imagesAllowed, proxy: window.echo.imageProxy, inline: {}, palette: readPalette(), darken: true };
+  if (isPrepared(html, opts)) return;
+  requestIdleCallback(() => void prepareMessageHtml(html, opts), { timeout: 2000 });
+}
+
 function usePalette(): Palette {
-  const read = (): Palette => {
-    const css = getComputedStyle(document.documentElement);
-    const v = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
-    return { bg: v("--sheet", "#131315"), ink: v("--ink", "#ededef"), soft: v("--ink-soft", "#a0a0a8"), faint: v("--ink-faint", "#7d7d86"), line: v("--edge", "#33333a"), dark: css.colorScheme !== "light" };
-  };
+  const read = readPalette;
   const [palette, setPalette] = useState(read);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
