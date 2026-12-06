@@ -20,6 +20,15 @@ Every time a feature lands on `main`:
 
 Backend changes must stay backward compatible with the previous released app until users update (add optional args, don't remove or rename public functions in the same release).
 
+One-off data jobs after a deploy that adds them (each is idempotent and safe to re-run):
+- `pnpm exec convex run --prod senderInboxes:backfillCounts`: stores unread counts on sender inboxes made before counts were stored (until then they're counted the old, scanning way).
+
+## Performance
+
+- Thread lists come from the client's thread store (`src/renderer/src/lib/syncStore.tsx`), kept current by delta sync (`convex/sync.ts`: a per-user change log written by a threads trigger). Don't add a per-list subscription; filter the store. A new list field must go in `syncRow` (`convex/lib/threadRow.ts`) and bump `STORE_VERSION`.
+- Received mail is written by the inbound queue's drain (`convex/inbound.ts`), in batches. Don't write to per-user documents from ingest actions directly.
+- `pnpm bench` measures (needs the local backend with `ECHOMAIL_BENCH=1`; the app benchmark opens windows), `pnpm bench:check` compares results with `scripts/bench/budgets.json`. CI checks the HTML pipeline budget.
+
 ## Gotchas
 
 - `.env.local` points at the **dev** deployment (`shocking-cobra-976`). A local `pnpm build` + `electron-builder` package talks to dev, not production. Session tokens are stored per deployment (`session-<host>.bin` in userData), so a local build can't sign the installed app out, but don't use a local package to judge production behaviour; set `RENDERER_VITE_CONVEX_URL` to production for that.

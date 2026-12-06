@@ -41,7 +41,9 @@ export function names(r: ThreadRow): string {
 const NO_WORDS: string[] = [];
 
 /** Absolute placement inside the virtual list, from a number so memoized rows can compare props. */
-export const rowStyle = (top: number | undefined): React.CSSProperties | undefined => (top === undefined ? undefined : { position: "absolute", top, left: 0 });
+// Placed with a transform, not `top`: when a row leaves (archived, moved) the rows under it glide up on the
+// compositor instead of jumping.
+export const rowStyle = (top: number | undefined): React.CSSProperties | undefined => (top === undefined ? undefined : { position: "absolute", top: 0, left: 0, transform: `translateY(${top}px)` });
 
 type RowProps = {
   r: ListRow;
@@ -100,7 +102,10 @@ export const ThreadList = memo(function ThreadList({
   onEndReached,
   highlight = NO_WORDS,
   footer,
+  listKey = "",
 }: {
+  /** Which list this is (folder, tab, search). Changing it swaps the rows in at once, without gliding. */
+  listKey?: string;
   rows: ListRow[];
   cursor: number;
   openId: string | null;
@@ -146,6 +151,28 @@ export const ThreadList = memo(function ThreadList({
     else if (y + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW_H - el.clientHeight + 6;
   }, [cursor]);
 
+  // A different list arrives whole: rows that happen to be in both shouldn't glide across the pane. Movement is
+  // switched off until the new rows have been painted once.
+  const list = useRef<HTMLDivElement>(null);
+  const shownKey = useRef(listKey);
+  useLayoutEffect(() => {
+    if (shownKey.current === listKey || !list.current) return;
+    shownKey.current = listKey;
+    const el = list.current;
+    el.classList.add("still");
+    let b = 0;
+    const a = requestAnimationFrame(() => (b = requestAnimationFrame(() => el.classList.remove("still"))));
+    return () => {
+      cancelAnimationFrame(a);
+      cancelAnimationFrame(b);
+      el.classList.remove("still");
+    };
+  }, [listKey]);
+
+  // The open thread's lift is one element that glides from row to row (the app's one quiet cursor), rather than
+  // a background that blinks off one row and on at the next.
+  const selected = rows.findIndex((r, i) => (r.bundle ? i === cursor && openId === null : r.id === openId));
+
   const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((top + height) / ROW_H) + OVERSCAN);
 
@@ -155,7 +182,8 @@ export const ThreadList = memo(function ThreadList({
 
   return (
     <div ref={box} className="scroll" onScroll={onScroll} role="listbox" aria-label="Threads" aria-activedescendant={rows[cursor] ? `t-${rows[cursor].id}` : undefined}>
-      <div style={{ height: rows.length * ROW_H + 12, position: "relative" }}>
+      <div ref={list} className="vlist" style={{ height: rows.length * ROW_H + 12, position: "relative" }}>
+        <div className="lift" aria-hidden style={{ transform: `translateY(${Math.max(0, selected) * ROW_H + 6}px)`, opacity: selected < 0 ? 0 : 1 }} />
         {rows.slice(first, last).map((r, i) => {
           const idx = first + i;
           if (r.bundle)

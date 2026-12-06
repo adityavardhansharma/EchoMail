@@ -5,6 +5,7 @@
    shape = category · the echo line. Values mirror design/system/tokens.json.
    ------------------------------------------------------------------ */
 :root {
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
   --window: #0b0b0c; --sheet: #131315; --raised: #19191c; --key: #1f1f23; --well: #0e0e10; --lift: #26262b;
   --line: #232327; --edge: #33333a; --ink: #ededef; --ink-soft: #a0a0a8; --ink-faint: #7d7d86;
   --primary-top: #ffffff; --primary: #d9d9dd; --on-primary: #0b0b0c;
@@ -252,6 +253,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* The open thread is the lifted row. A keyboard cursor away from it gets a faint ring, never a bar. */
 .r.cur:not(.sel) { box-shadow: inset 0 0 0 1px var(--edge); }
 .r.sel { background: var(--lift); box-shadow: inset 0 1px 0 var(--highlight); }
+
+/* Motion in the thread list: the lift is the one quiet cursor, gliding from row to row; rows glide up when one
+   leaves. Transform and opacity only (the compositor's), quick and decelerating, retargeted mid-flight when j is
+   held. A list swap (.still) and reduced motion skip it. */
+.vlist .lift { position: absolute; top: 1px; left: 6px; right: 6px; height: 54px; border-radius: 9px; background: var(--lift); box-shadow: inset 0 1px 0 var(--highlight); pointer-events: none; transition: transform .15s var(--ease-out), opacity .12s linear; }
+.vlist .r { transition: transform .18s var(--ease-out); }
+.vlist .r.sel { background: none; box-shadow: none; }
+.vlist .r.sel:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.vlist.still .lift, .vlist.still .r { transition: none; }
+
+/* The sidebar's open folder: one keycap that slides to the folder picked (the item keeps its weight and color). */
+.side { position: relative; }
+.side > .si, .side > button, .side > div { position: relative; }
+.side > .keycap { position: absolute; top: 0; left: 10px; right: 10px; border-radius: 8px; border: 1px solid var(--line); background: linear-gradient(var(--key), var(--raised)); box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px var(--shade); pointer-events: none; }
+.side > .keycap.moving { transition: transform .16s var(--ease-out); }
+.side .si.on { background: none; border-color: transparent; box-shadow: none; }
+.side .si.on:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .r .star { color: var(--ink); font-size: 11px; }
 .g { display: inline-block; width: 7px; height: 7px; border-radius: 1.5px; background: var(--ink-faint); opacity: .7; flex: none; }
 .u .g, .g.x { background: var(--ink); opacity: 1; }

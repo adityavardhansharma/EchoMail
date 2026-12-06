@@ -3,6 +3,7 @@
 // there or keeps crashing, callers get `null` and fall back to the in-process TypeScript paths.
 import { app, safeStorage } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
+import { bootMark } from "./bench";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -105,6 +106,7 @@ async function start(): Promise<Conn | null> {
         const r = JSON.parse(line) as { ready: boolean; network?: "unix" | "tcp"; addr?: string; error?: string };
         if (r.ready && r.network && r.addr) {
           failures = 0;
+          bootMark("helperReady");
           done({ network: r.network, addr: r.addr, token });
         } else {
           console.error(`[helper] ${r.error ?? "didn't start"}`);
@@ -146,6 +148,9 @@ export function initHelper(): void {
   app.on("will-quit", stopHelper);
   void helper();
 }
+
+/** The helper's process id while it runs (the benchmark counts its memory). */
+export const helperPid = (): number | null => child?.pid ?? null;
 
 /**
  * After sign-out: wipe the helper's stores, stop it and destroy its key, so the next start seals everything under a

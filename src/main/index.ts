@@ -8,14 +8,14 @@ import { spawn } from "node:child_process";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
-import { forgetCache, helper, helperJson, helperPath, helperRequest, initHelper } from "./helper";
+import { forgetCache, helper, helperJson, helperPath, helperPid, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
 import { setupQuickAlias } from "./tray";
 import { isDraftId, validComposeEvent } from "../shared/compose";
 import { beginExport, finishExport, pickImport, readImport, reopenImport, showInFolder, writeExport } from "./mailFiles";
 import { beginExportNative, finishExportNative, isNative, pickImportNative, readImportNative, reopenImportNative, writeExportNative } from "./mailFilesNative";
 import { printPaper, saveAsPdf } from "./print";
-import { benchEnabled, benchToken, runBench } from "./bench";
+import { benchEnabled, benchExtraPids, benchToken, bootMark, runBench } from "./bench";
 
 declare const __ECHOMAIL_CONVEX_URL__: string;
 
@@ -218,6 +218,7 @@ function registerIpc() {
     if (!session.defaultSession.isSpellCheckerEnabled()) session.defaultSession.setSpellCheckerEnabled(true);
   });
   ipcMain.on(IPC.sessionInitial, (e) => {
+    bootMark("sessionInitialAnswered");
     e.returnValue = trusted(e) ? getSession() : undefined;
   });
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
@@ -400,10 +401,15 @@ if (MCP_MODE && nativeMcp) {
   app.quit();
 } else app.whenReady().then(() => {
   if (benchEnabled() && benchToken()) setSession(benchToken()!);
+  bootMark("whenReady");
   // The window first: its renderer process starts while the rest of main is set up. Everything below runs in this
   // same tick, so it's all in place before the page can send its first request.
   const win = createWindow();
-  if (benchEnabled()) runBench(win);
+  bootMark("windowCreated");
+  if (benchEnabled()) {
+    benchExtraPids(() => [helperPid()].filter((x): x is number => !!x));
+    runBench(win);
+  }
   app.on("second-instance", () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();

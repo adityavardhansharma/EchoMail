@@ -1,0 +1,26 @@
+{
+  "$comment": "Upper limits for scripts/bench results (pnpm bench:check). A result over its budget fails the check. Paths are into results/<file>.json; app numbers are the 'after' side.",
+  "sanitize": {
+    "firstOpenP90Ms": 400,
+    "reopenP50Ms": 2
+  },
+  "app": {
+    "warm.after.inboxRowsMs": 450,
+    "warm.after.jkP99Ms": 40,
+    "warm.after.totalPssMB": 360,
+    "warm.after.idleCpuPercent": 1,
+    "cold.after.inboxRowsMs": 600
+  },
+  "sync": {
+    "batchedIngest.new.bytesPerEmail": 1500,
+    "batchedIngest.landedMs": 8000
+  },
+  "mcp": {
+    "echomail-helper mcp (Go).pssMB": 40,
+    "echomail-helper mcp (Go).initializeMs": 100
+  },
+  "bundle": {
+    "after.mainWindowJsGzip": 200000,
+    "after.composeWindowJs": 450000
+  }
+}

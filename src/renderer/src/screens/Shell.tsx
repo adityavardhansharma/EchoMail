@@ -1,7 +1,8 @@
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { SyncProvider, threadStore, useThreadList } from "../lib/syncStore";
 import { useSearch } from "../lib/search";
+import { bootMark } from "../lib/boot";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -134,6 +135,7 @@ export function Shell() {
 
 /** The thread store for this signed-in session (lib/syncStore). */
 function Synced({ children }: { children: ReactNode }) {
+  bootMark("shellRender");
   const { token } = useMail();
   return <SyncProvider token={token}>{children}</SyncProvider>;
 }
@@ -266,6 +268,7 @@ function Window() {
   const list = useThreadList(mailArgs === "skip" ? "skip" : { box: mailArgs.box, addressId: mailArgs.addressId, kinds: mailArgs.kinds });
   // The store is itself kept on disk, so lists show offline (and at start) without a second copy per list.
   const listRows = list.results;
+  if (list.status !== "LoadingFirstPage") bootMark("firstList");
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
@@ -303,6 +306,18 @@ function Window() {
   const openRow = rows[cur] ?? null;
   const openBundle = openRow?.bundle ?? null;
   const openId = openBundle ? null : (openRow?.id ?? null);
+  // Which way the reading pane moved: from the row just above (j) or below (k), or from elsewhere.
+  const openKey = openId ?? (openBundle ? `bundle:${openBundle.sender}` : null);
+  const prevOpen = useRef<{ key: string | null; idx: number }>({ key: null, idx: -1 });
+  const direction = useMemo<-1 | 0 | 1>(() => {
+    const p = prevOpen.current;
+    if (!openKey || p.key === openKey || p.idx < 0) return 0;
+    return cur - p.idx === 1 ? 1 : cur - p.idx === -1 ? -1 : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKey]);
+  useEffect(() => {
+    prevOpen.current = { key: openKey, idx: cur };
+  }, [openKey, cur]);
   const openThread = useThread(openId);
   // The rows around the cursor, kept subscribed so j / k / e land on a thread that's already here.
   const neighbors = useMemo(() => {
@@ -770,6 +785,7 @@ function Window() {
   const threadView = openId ? (
     <ThreadView
       threadId={openId}
+      direction={direction}
       preview={preview}
       position={`${cur + 1} / ${rows.length}${route.view === "mail" && list.status === "CanLoadMore" ? "+" : ""}`}
       onReply={(m, id) => void compose(m, id)}
@@ -787,6 +803,7 @@ function Window() {
   const bundlePane = openBundle ? (
     <BundlePane
       bundle={openBundle}
+      direction={direction}
       actions={
         <>
           {threadActions}
@@ -1109,6 +1126,7 @@ function Window() {
             />
           ) : (
             <ThreadList
+              listKey={`${route.view}:${route.view === "mail" ? `${route.box}:${route.addressId ?? ""}:${spec.key}` : route.view === "search" ? debounced : route.view === "sender" ? route.id : ""}`}
               rows={rows}
               cursor={cur}
               openId={composeId ? null : openId}
@@ -1461,8 +1479,21 @@ const Sidebar = memo(function Sidebar({
     boxItem("trash", false),
   ];
   const onGo = (view: "domains" | "aliases" | "settings") => act.go({ view });
+  // The open folder's keycap is one element that slides to whichever folder is picked, like the list's lift.
+  const nav = useRef<HTMLElement>(null);
+  const [keycap, setKeycap] = useState<{ y: number; h: number; moved: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const on = nav.current?.querySelector<HTMLElement>(".si.on");
+    const next = on ? { y: on.offsetTop, h: on.offsetHeight } : null;
+    setKeycap((cur) => {
+      if (!next) return cur && { ...cur, h: 0 };
+      if (cur && cur.y === next.y && cur.h === next.h) return cur;
+      return { ...next, moved: !!cur && cur.h > 0 }; // the first placement doesn't slide in from the top
+    });
+  });
   return (
-    <nav className="side" aria-label="Mailboxes">
+    <nav className="side" aria-label="Mailboxes" ref={nav}>
+        {keycap && keycap.h > 0 && <div className={keycap.moved ? "keycap moving" : "keycap"} aria-hidden style={{ transform: `translateY(${keycap.y}px)`, height: keycap.h }} />}
         <AccountMenu
           name={username ?? "…"}
           current={route.view}
