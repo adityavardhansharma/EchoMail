@@ -345,6 +345,7 @@ export default defineSchema({
     highlight: v.optional(highlightV), // Release C: the newest highlight in the thread, for the row chip
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
+    .index("by_user_date", ["userId", "lastMessageAt"])
     .index("by_folder_kind", ["userId", "folder", "kind", "lastMessageAt"])
     .index("by_snooze", ["snoozedUntil"])
     .index("by_followup", ["followUpAt"])
@@ -454,6 +455,22 @@ export default defineSchema({
     drafts: v.number(),
     scheduled: v.number(),
     building: v.optional(v.boolean()), // a recount is in progress: counts.ts keeps scanning until it's done
+  }).index("by_user", ["userId"]),
+
+  // Delta sync. Every change to a thread's list row is appended here with the user's next sequence number; clients
+  // keep threads in memory and ask only for what came after the last number they saw (convex/sync.ts).
+  syncLog: defineTable({
+    userId: v.id("users"),
+    seq: v.number(),
+    threadId: v.id("threads"),
+    row: v.union(v.any(), v.null()), // the thread's SyncRow after the change; null when it was deleted
+    at: v.number(),
+  }).index("by_user_seq", ["userId", "seq"]),
+  /** The last sequence number handed out per user, and the oldest one still in syncLog. */
+  syncHeads: defineTable({
+    userId: v.id("users"),
+    seq: v.number(),
+    floor: v.number(),
   }).index("by_user", ["userId"]),
 
   // Progress of long-running data jobs (migrations.ts), so they resume and so triggers know what's been counted.
