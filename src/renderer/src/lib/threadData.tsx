@@ -58,13 +58,25 @@ type MessageMeta = ThreadMeta["messages"][number];
 
 // ---------- bodies ----------
 
-/** Bodies seen this session (they never change), newest last; bounded so a long session doesn't grow forever. */
-const BODY_CACHE_MAX = 300;
+/**
+ * Bodies seen this session (they never change), newest last. Bounded by size, not count: 300 newsletters could be
+ * 150 MB, and the helper's encrypted cache on disk has them all anyway.
+ */
+const BODY_CACHE_BYTES = 32 * 1024 * 1024;
 const bodies = new Map<string, { text: string | null; html: string | null }>();
+let bodyBytes = 0;
+const sizeOf = (b: { text: string | null; html: string | null }) => ((b.text?.length ?? 0) + (b.html?.length ?? 0)) * 2;
 function keep(id: string, b: { text: string | null; html: string | null }) {
+  const had = bodies.get(id);
+  if (had) bodyBytes -= sizeOf(had);
   bodies.delete(id);
   bodies.set(id, b);
-  if (bodies.size > BODY_CACHE_MAX) bodies.delete(bodies.keys().next().value!);
+  bodyBytes += sizeOf(b);
+  for (const [oldest, ob] of bodies) {
+    if (bodyBytes <= BODY_CACHE_BYTES || oldest === id) break;
+    bodyBytes -= sizeOf(ob);
+    bodies.delete(oldest);
+  }
 }
 
 type BodyInput = { messageId: Id<"messages">; html: string | null; text: string | null; bodyInStorage: boolean; bodyIncluded?: boolean };
