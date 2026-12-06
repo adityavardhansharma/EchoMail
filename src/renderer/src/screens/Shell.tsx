@@ -1,6 +1,7 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { SyncProvider, useThreadList } from "../lib/syncStore";
+import { useSearch } from "../lib/search";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -273,14 +274,15 @@ function Window() {
   const senderRows = useQuery(api.senderInboxes.threads, route.view === "sender" ? { sessionToken: token, id: route.id } : "skip");
 
   const searchQ = route.view === "search" ? debounced : spec.query ? `${spec.query} in:inbox` : "";
-  const searchLive = useQuery(api.mail.search, searchQ ? { sessionToken: token, q: searchQ } : "skip");
+  const found = useSearch(token, searchQ);
+  const searchLive = found.local ? undefined : found.value;
   // While the next query loads, the last results stay up (same search screen or split), rather than a blank list.
   const searchCtx = route.view === "search" ? "search" : `split:${spec.key}`;
   const lastSearch = useRef<{ ctx: string; value: NonNullable<typeof searchLive> } | null>(null);
   useEffect(() => {
     if (searchLive) lastSearch.current = { ctx: searchCtx, value: searchLive };
   }, [searchLive, searchCtx]);
-  const search = searchLive ?? (searchQ && lastSearch.current?.ctx === searchCtx ? lastSearch.current.value : undefined);
+  const search = searchLive ?? found.value ?? (searchQ && lastSearch.current?.ctx === searchCtx ? lastSearch.current.value : undefined);
   const searchStarted = useRef(0);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   useEffect(() => {
