@@ -217,7 +217,16 @@ function summarize(runs) {
     totalWorkingSetMB: pick((r) => r.totalWorkingSetMB),
     ...Object.fromEntries(BOOT.map((k) => [`boot.${k}`, pick((r) => r.boot?.[k] ?? NaN)])),
     idleCpuPercent: pick((r) => r.idleCpuPercent),
+    idleWakeupsPerSec: pick((r) => (r.processes ?? []).reduce((s, p) => s + (p.wakeupsPerSec ?? 0), 0)),
     rendererHeapMB: pick((r) => r.rendererHeapMB),
+    helperPssMB: pick((r) => r.helperPssMB ?? NaN),
+    // Memory by process type (median PSS), to see where it goes: Browser, GPU, Utility (network), Tab.
+    ...Object.fromEntries(
+      [...new Set(ok.flatMap((r) => (r.processes ?? []).map((p) => p.type)))].map((t) => [
+        `pss.${t}`,
+        pick((r) => (r.processes ?? []).filter((p) => p.type === t).reduce((s, p) => s + (p.pssMB ?? 0), 0)),
+      ]),
+    ),
   };
 }
 async function app() {
