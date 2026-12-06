@@ -8,7 +8,7 @@ import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { bodyOf, insertMessage, searchMessages } from "./lib/messages";
 import { threadAccess } from "./lib/team";
-import { addr, blobRef, folder as folderV, highlightV, inviteInfo, kind as kindV, unsubscribeInfo } from "./schema";
+import { folder as folderV, inboundMessage, kind as kindV } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
 import { domainOf, participantsKey, type Addr } from "./lib/mail";
 import { SPAM_THRESHOLD } from "./lib/inboundSignals";
@@ -603,49 +603,7 @@ export const markSeen = internalMutation({
   },
 });
 
-const attachmentIn = v.object({
-  filename: v.string(),
-  contentType: v.string(),
-  size: v.number(),
-  contentId: v.optional(v.string()),
-  inline: v.boolean(),
-  blob: v.optional(blobRef),
-  status: v.union(v.literal("stored"), v.literal("failed")),
-});
-
-const messageIn = {
-  userId: v.id("users"),
-  addressId: v.optional(v.id("addresses")),
-  recipientAddress: v.optional(v.string()),
-  resendId: v.string(),
-  messageId: v.string(),
-  inReplyTo: v.optional(v.string()),
-  references: v.array(v.string()),
-  from: addr,
-  to: v.array(addr),
-  cc: v.array(addr),
-  bcc: v.array(addr),
-  replyTo: v.array(addr),
-  subject: v.string(),
-  subjectKey: v.string(),
-  date: v.number(),
-  snippet: v.string(),
-  text: v.optional(v.string()),
-  html: v.optional(v.string()),
-  bodyBlob: v.optional(blobRef),
-  auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
-  searchText: v.string(),
-  kind: kindV,
-  attachments: v.array(attachmentIn),
-  listId: v.optional(v.string()),
-  unsubscribe: v.optional(unsubscribeInfo),
-  invite: v.optional(inviteInfo),
-  spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
-  aliasId: v.optional(v.id("aliases")),
-  forceKind: v.optional(kindV), // an alias set to deliver into a category (e.g. the Feed)
-  reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
-  highlight: v.optional(highlightV),
-};
+const messageIn = inboundMessage;
 
 /** Finds the thread a message belongs to: by headers, then (within 7 days, same people) by subject. */
 export async function findThread(

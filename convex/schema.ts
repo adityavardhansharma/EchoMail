@@ -104,6 +104,52 @@ export const broadcastBlock = v.object({
   label: v.optional(v.string()),
 });
 
+export const inboundAttachment = v.object({
+  filename: v.string(),
+  contentType: v.string(),
+  size: v.number(),
+  contentId: v.optional(v.string()),
+  inline: v.boolean(),
+  blob: v.optional(blobRef),
+  status: v.union(v.literal("stored"), v.literal("failed")),
+});
+
+/** A received message as ingest hands it to the database (insertInbound, and the inbound queue). */
+export const inboundMessage = {
+  userId: v.id("users"),
+  addressId: v.optional(v.id("addresses")),
+  recipientAddress: v.optional(v.string()),
+  resendId: v.string(),
+  messageId: v.string(),
+  inReplyTo: v.optional(v.string()),
+  references: v.array(v.string()),
+  from: addr,
+  to: v.array(addr),
+  cc: v.array(addr),
+  bcc: v.array(addr),
+  replyTo: v.array(addr),
+  subject: v.string(),
+  subjectKey: v.string(),
+  date: v.number(),
+  snippet: v.string(),
+  text: v.optional(v.string()),
+  html: v.optional(v.string()),
+  bodyBlob: v.optional(blobRef),
+  auth: v.optional(v.object({ spf: v.optional(v.string()), dkim: v.optional(v.string()), dmarc: v.optional(v.string()) })),
+  searchText: v.string(),
+  kind,
+  attachments: v.array(inboundAttachment),
+  listId: v.optional(v.string()),
+  unsubscribe: v.optional(unsubscribeInfo),
+  invite: v.optional(inviteInfo),
+  spam: v.optional(v.object({ score: v.number(), reasons: v.array(v.string()) })),
+  aliasId: v.optional(v.id("aliases")),
+  forceKind: v.optional(kind), // an alias set to deliver into a category (e.g. the Feed)
+  reactionEmoji: v.optional(v.string()), // a valid Gmail-format reaction part; In-Reply-To names its target
+  highlight: v.optional(highlightV),
+};
+
+
 export default defineSchema({
   users: defineTable({
     username: v.string(), // lowercase, unique
@@ -443,6 +489,15 @@ export default defineSchema({
     .index("by_copied", ["copiedFrom"]),
 
   /** Every received email id we've handled (stored or dropped), so webhooks and reconciliation never double up. */
+  // Received mail waiting to be written. Ingest actions add rows (no shared documents, so no write conflicts);
+  // one drain per user applies them in batches: one counters update and one round of query updates per batch.
+  inboundQueue: defineTable({
+    userId: v.id("users"),
+    message: v.object(inboundMessage),
+    forwarded: v.number(), // alias stats, applied with the message
+    attempts: v.number(),
+    enqueuedAt: v.number(),
+  }).index("by_user", ["userId", "enqueuedAt"]),
   inboundSeen: defineTable({
     resendId: v.string(),
     userId: v.id("users"),
