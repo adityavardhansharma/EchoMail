@@ -163,7 +163,9 @@ function PrefetchOne({ threadId }: { threadId: ThreadId }) {
     if (!t || !helper) return;
     const stored = open.filter((m) => m.bodyInStorage && !bodies.get(m.id)).map((m) => m.id);
     if (stored.length) window.echo.files.prefetch("body", stored);
-    const images = open.flatMap((m) => m.attachments.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id));
+    // Inline images ahead of time only for mail from people: newsletters and notifications are where most image
+    // bytes are, and they're rarely read closely enough to be worth downloading before they're opened.
+    const images = t.kind === "person" ? open.flatMap((m) => m.attachments.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id)) : [];
     if (images.length) window.echo.files.prefetch("att", images.slice(0, 40));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, helper]);
