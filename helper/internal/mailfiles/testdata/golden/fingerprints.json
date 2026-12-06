@@ -1,0 +1,107 @@
+[
+ {
+  "file": "basic.mbox",
+  "fingerprint": "mbox:433:1700000000123:1fd7bc69a6962b38"
+ },
+ {
+  "file": "many.mbox",
+  "fingerprint": "mbox:42760:1700000000123:25680530fdff18ff"
+ },
+ {
+  "file": "empty.mbox",
+  "fingerprint": "mbox:0:1700000000123:e3b0c44298fc1c14"
+ },
+ {
+  "file": "big.mbox",
+  "fingerprint": "mbox:34003432:1700000000123:e14400f057331bea"
+ },
+ {
+  "paths": [
+   "testdata/corpus/alt-crlf.eml"
+  ],
+  "fingerprint": "eml:1:e9c48105e14c9cca11b97a19"
+ },
+ {
+  "paths": [
+   "testdata/corpus/b64-odd.eml",
+   "testdata/corpus/b64-padbits.eml",
+   "testdata/corpus/body-only.eml",
+   "testdata/corpus/continuation-first.eml",
+   "testdata/corpus/cr-only.eml",
+   "testdata/corpus/cs-big5.eml"
+  ],
+  "fingerprint": "eml:6:5286d1a08a54f3ba5e68a9d2"
+ },
+ {
+  "paths": [
+   "testdata/corpus/related.eml",
+   "testdata/corpus/no-ct.eml",
+   "testdata/corpus/no-blank-line.eml",
+   "testdata/corpus/nested-rfc822.eml",
+   "testdata/corpus/multipart-unclosed.eml",
+   "testdata/corpus/multipart-noboundary.eml",
+   "testdata/corpus/mixed.eml",
+   "testdata/corpus/headers-only.eml",
+   "testdata/corpus/empty.eml",
+   "testdata/corpus/date-34.eml",
+   "testdata/corpus/date-33.eml",
+   "testdata/corpus/date-32.eml",
+   "testdata/corpus/date-31.eml",
+   "testdata/corpus/date-30.eml",
+   "testdata/corpus/date-29.eml",
+   "testdata/corpus/date-28.eml",
+   "testdata/corpus/date-27.eml",
+   "testdata/corpus/date-26.eml",
+   "testdata/corpus/date-25.eml",
+   "testdata/corpus/date-24.eml",
+   "testdata/corpus/date-23.eml",
+   "testdata/corpus/date-22.eml",
+   "testdata/corpus/date-21.eml",
+   "testdata/corpus/date-20.eml",
+   "testdata/corpus/date-19.eml",
+   "testdata/corpus/date-18.eml",
+   "testdata/corpus/date-17.eml",
+   "testdata/corpus/date-16.eml",
+   "testdata/corpus/date-15.eml",
+   "testdata/corpus/date-14.eml",
+   "testdata/corpus/date-13.eml",
+   "testdata/corpus/date-12.eml",
+   "testdata/corpus/date-11.eml",
+   "testdata/corpus/date-10.eml",
+   "testdata/corpus/date-09.eml",
+   "testdata/corpus/date-08.eml",
+   "testdata/corpus/date-07.eml",
+   "testdata/corpus/date-06.eml",
+   "testdata/corpus/date-05.eml",
+   "testdata/corpus/date-04.eml",
+   "testdata/corpus/date-03.eml",
+   "testdata/corpus/date-02.eml",
+   "testdata/corpus/date-01.eml",
+   "testdata/corpus/date-00.eml",
+   "testdata/corpus/ct-empty.eml",
+   "testdata/corpus/cs-utf16.eml",
+   "testdata/corpus/cs-unknown.eml",
+   "testdata/corpus/cs-sjis.eml",
+   "testdata/corpus/cs-raw-headers.eml",
+   "testdata/corpus/cs-latin1-raw-header.eml",
+   "testdata/corpus/cs-latin1-qp.eml",
+   "testdata/corpus/cs-koi8r.eml",
+   "testdata/corpus/cs-iso2022jp.eml",
+   "testdata/corpus/cs-gb2312.eml",
+   "testdata/corpus/cs-gb18030.eml",
+   "testdata/corpus/cs-euckr.eml",
+   "testdata/corpus/cs-eucjp.eml",
+   "testdata/corpus/cs-cp1252.eml",
+   "testdata/corpus/cs-big5.eml",
+   "testdata/corpus/cr-only.eml",
+   "testdata/corpus/continuation-first.eml",
+   "testdata/corpus/body-only.eml",
+   "testdata/corpus/b64-padbits.eml",
+   "testdata/corpus/b64-odd.eml",
+   "testdata/corpus/b64-broken.eml",
+   "testdata/corpus/alt-lf.eml",
+   "testdata/corpus/alt-crlf.eml"
+  ],
+  "fingerprint": "eml:67:f1def217a7188752cbc183c7"
+ }
+]

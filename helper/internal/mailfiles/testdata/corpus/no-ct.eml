@@ -1,0 +1,7 @@
+From: a@b.test
+Subject: plain
+Content-Transfer-Encoding: quoted-printable
+
+soft=
+break =3D ok =ZZ bad =
+end

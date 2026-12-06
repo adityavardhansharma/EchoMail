@@ -1,0 +1,38 @@
+From: outer@x.test
+Subject: Fwd: things
+Content-Type: multipart/mixed; boundary=OUT
+
+--OUT
+Content-Type: text/plain
+
+See below.
+--OUT
+Content-Type: message/rfc822
+
+From: inner@x.test
+Subject: =?utf-8?B?SW5uZXIg4pyT?=
+Content-Type: text/plain
+
+Inner body
+
+--OUT
+Content-Type: message/rfc822
+Content-Transfer-Encoding: base64
+
+RnJvbTogaW5uZXJAeC50ZXN0DQpTdWJqZWN0OiA9P3V0Zi04P0I/U1c1dVpYSWc0cHlUPz0NCkNv
+bnRlbnQtVHlwZTogdGV4dC9wbGFpbg0KDQpJbm5lciBib2R5DQo=
+--OUT
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="saved.eml"
+
+From: inner@x.test
+Subject: =?utf-8?B?SW5uZXIg4pyT?=
+Content-Type: text/plain
+
+Inner body
+
+--OUT
+Content-Type: message/rfc822
+
+no headers here at all
+--OUT--
