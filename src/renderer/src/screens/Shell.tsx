@@ -1,6 +1,6 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
-import { SyncProvider, useThreadList } from "../lib/syncStore";
+import { SyncProvider, threadStore, useThreadList } from "../lib/syncStore";
 import { useSearch } from "../lib/search";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
@@ -335,30 +335,22 @@ function Window() {
   useEffect(() => setSpecIndex(0), [viewMode]);
 
   // ---------- notifications and badge ----------
-  const latest = useQuery(api.mail.latestInbound, { sessionToken: token });
-  const seen = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!latest) return;
-    if (!seen.current) {
-      seen.current = new Set(latest.map((m) => m.id));
-      return;
-    }
-    // Mail arrives in batches (convex/inbound.ts): one notification per batch, however many messages it holds.
-    const fresh = [];
-    for (const m of [...latest].reverse()) {
-      if (seen.current.has(m.id)) continue;
-      seen.current.add(m.id);
-      if (m.folder === "spam" || m.folder === "screener" || m.folder === "archive" || m.folder === "trash") continue;
-      if (Date.now() - m.date < 15 * 60_000) fresh.push(m);
-    }
-    const newest = fresh[fresh.length - 1];
-    if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
-    else if (newest) {
-      const names = [...new Set(fresh.map((m) => who(m.from)))];
-      const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
-      window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
-    }
-  }, [latest]);
+  // New mail from the thread store's change feed (no separate query re-sent on every arrival). Mail arrives in
+  // batches (convex/inbound.ts): one notification per batch, however many messages it holds.
+  useEffect(
+    () =>
+      threadStore.onArrivals((arrivals) => {
+        const fresh = arrivals.filter((m) => !["spam", "screener", "archive", "trash"].includes(m.folder) && Date.now() - m.date < 15 * 60_000);
+        const newest = fresh[fresh.length - 1];
+        if (fresh.length === 1) window.echo.mail.notify({ title: who(newest.from), body: newest.subject || "(no subject)", threadId: newest.threadId });
+        else if (newest) {
+          const names = [...new Set(fresh.map((m) => who(m.from)))];
+          const body = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+          window.echo.mail.notify({ title: `${fresh.length} new messages`, body, threadId: newest.threadId });
+        }
+      }),
+    [],
+  );
   useEffect(() => {
     if (counts) window.echo.mail.setBadge(counts.inbox);
   }, [counts]);

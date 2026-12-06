@@ -23,6 +23,9 @@ const KV_KEY = "threads";
 /** An optimistic change the server never confirms (a failed or lost mutation) is dropped after this. */
 const OVERLAY_MS = 20_000;
 
+/** New mail seen in the change feed: a thread that came in, or got a newer unread message. */
+export type Arrival = { threadId: string; from: { name?: string; address: string }; subject: string; date: number; folder: string };
+
 type Persisted = { v: number; head: number; cursor: string | null; complete: boolean; rows: SyncRow[] };
 type Overlay = { edit: (r: SyncRow) => SyncRow | null; at: number };
 
@@ -30,6 +33,7 @@ class ThreadStore {
   private rows = new Map<string, SyncRow>();
   private overlays = new Map<string, Overlay[]>();
   private listeners = new Set<() => void>();
+  private arrivalListeners = new Set<(a: Arrival[]) => void>();
   /** Last sequence number applied. */
   head = 0;
   /** Where the next older page starts (snapshot continueCursor); null once everything is held. */
@@ -45,6 +49,11 @@ class ThreadStore {
     return () => this.listeners.delete(fn);
   };
   getVersion = () => this.version;
+  /** New mail as the feed brings it (not what's loaded at start or paged in). */
+  onArrivals = (fn: (a: Arrival[]) => void) => {
+    this.arrivalListeners.add(fn);
+    return () => this.arrivalListeners.delete(fn);
+  };
   private emit() {
     this.version++;
     for (const fn of this.listeners) fn();
@@ -76,14 +85,20 @@ class ThreadStore {
 
   /** Applies server changes in order; each one settles any optimistic change waiting on that thread. */
   apply(changes: { seq: number; id: string; row: SyncRow | null }[], head: number) {
+    const arrivals: Arrival[] = [];
     for (const c of changes) {
       if (c.seq <= this.head) continue;
+      const before = this.rows.get(c.id);
+      if (c.row?.unread && (!before || c.row.lastMessageAt > before.lastMessageAt)) {
+        arrivals.push({ threadId: c.id, from: c.row.participants[0] ?? { address: "" }, subject: c.row.subject, date: c.row.lastMessageAt, folder: c.row.folder });
+      }
       if (c.row) this.rows.set(c.id, c.row);
       else this.rows.delete(c.id);
       this.overlays.delete(c.id);
     }
     this.head = Math.max(this.head, head);
     if (changes.length) this.emit();
+    if (arrivals.length) for (const fn of this.arrivalListeners) fn(arrivals);
   }
 
   optimistic(ids: readonly string[], edit: (r: SyncRow) => SyncRow | null) {
