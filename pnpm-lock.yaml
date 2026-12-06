@@ -200,6 +200,9 @@ importers:
       convex:
         specifier: ^1.51.0
         version: 1.51.0(react@19.3.1)
+      convex-helpers:
+        specifier: ^0.1.138
+        version: 0.1.138(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@7.0.2)(zod@4.1.12)
       dompurify:
         specifier: ^3.5.0
         version: 3.5.0
@@ -1379,6 +1382,31 @@ packages:
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  convex-helpers@0.1.138:
+    resolution: {integrity: sha512-tNbionLH90yhyB0OyvaKqLayBYGHKucSlaBOjPmRm4SBPHIlQpEO376M4JrXVYzn1/90OTljP9rWzKvBIWpRWg==}
+    hasBin: true
+    peerDependencies:
+      '@standard-schema/spec': ^1.0.0
+      convex: ^1.49.0
+      hono: ^4.0.5
+      prettier: ^3.0.0
+      react: ^17.0.2 || ^18.0.0 || ^19.0.0
+      typescript: ^5.5 || ^6.0.0 || ^7.0.0
+      zod: ^3.25.0 || ^4.0.0
+    peerDependenciesMeta:
+      '@standard-schema/spec':
+        optional: true
+      hono:
+        optional: true
+      prettier:
+        optional: true
+      react:
+        optional: true
+      typescript:
+        optional: true
+      zod:
+        optional: true
 
   convex@1.51.0:
     resolution: {integrity: sha512-Y5gS+JmT2JBq76S3CrQDrdL/Ijs4ZRKsvz3cu5EmHf/QxW18QrHunb5j9WC6lAbWbWc/gvmqpa5lvXzLXFQVJA==}
@@ -3771,6 +3799,16 @@ snapshots:
   content-type@2.1.0: {}
 
   convert-source-map@2.0.0: {}
+
+  convex-helpers@0.1.138(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@7.0.2)(zod@4.1.12):
+    dependencies:
+      convex: 1.51.0(react@19.3.1)
+    optionalDependencies:
+      hono: 4.13.23
+      prettier: 3.10.1
+      react: 19.3.1
+      typescript: 7.0.2
+      zod: 4.1.12
 
   convex@1.51.0(react@19.3.1):
     dependencies:

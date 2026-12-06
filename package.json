@@ -16,7 +16,11 @@
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p convex/tsconfig.json --noEmit",
     "test": "vitest run",
     "register-oauth-client": "node scripts/register-oauth-client.mjs",
-    "mcp": "electron-vite build && node out/main/mcp.js"
+    "mcp": "electron-vite build && node out/main/mcp.js",
+    "helper:build": "node scripts/build-helper.mjs",
+    "helper:test": "cd helper && go vet ./... && go test -race ./...",
+    "openapi": "node scripts/openapi.mjs",
+    "bench": "node scripts/bench/run.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -24,6 +28,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "aws4fetch": "^1.0.20",
     "convex": "^1.51.0",
+    "convex-helpers": "^0.1.138",
     "dompurify": "^3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

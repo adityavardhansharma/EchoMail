@@ -25,8 +25,8 @@ function contentSecurityPolicy(): Plugin {
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    `img-src 'self' data: blob: echoimg: https://*.r2.cloudflarestorage.com ${convexHttps} http://127.0.0.1:*`,
-    `connect-src 'self' ${convexHttps} ${convexWss} https://*.convex.site https://*.r2.cloudflarestorage.com http://127.0.0.1:* ws://127.0.0.1:*`,
+    `img-src 'self' data: blob: echoimg: echoblob: https://*.r2.cloudflarestorage.com ${convexHttps} http://127.0.0.1:*`,
+    `connect-src 'self' echoblob: ${convexHttps} ${convexWss} https://*.convex.site https://*.r2.cloudflarestorage.com http://127.0.0.1:* ws://127.0.0.1:*`,
     "frame-src 'self' about:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => ({
     envPrefix: ["RENDERER_VITE_", "VITE_"],
     resolve: { alias: { "@": resolve("src/renderer/src") } },
     plugins: [react(), tailwindcss(), contentSecurityPolicy()],
-    build: { rollupOptions: { input: { index: resolve("src/renderer/index.html") } } },
+    // electron-vite leaves the renderer unminified by default; minify JS and CSS (Vite's built-in minifier).
+    build: { minify: true, rollupOptions: { input: { index: resolve("src/renderer/index.html") } } },
   },
 }));

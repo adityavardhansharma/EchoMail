@@ -8,3 +8,9 @@ dist/
 design/
 SECURITY-FIXES.md
 SECURITY-FOLLOWUPS.md
+helper/bin/
+scripts/bench/results/.session.json
+.bench/
+
+# Go build output
+helper/echomail-helper

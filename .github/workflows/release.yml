@@ -67,6 +67,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+
+      - name: Test native helper
+        if: matrix.platform == 'linux'
+        run: pnpm helper:test
+
+      - name: Build native helper (${{ matrix.platform }})
+        shell: bash
+        env:
+          RENDERER_VITE_CONVEX_URL: ${{ vars.RENDERER_VITE_CONVEX_URL || secrets.RENDERER_VITE_CONVEX_URL }}
+        run: node scripts/build-helper.mjs --dist ${{ matrix.platform }}
+
       - name: Linux packaging tools (pacman needs bsdtar)
         if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm
