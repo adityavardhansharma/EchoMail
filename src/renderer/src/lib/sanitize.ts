@@ -145,12 +145,16 @@ export function isPrepared(html: string, opts: PrepareOptions): boolean {
 
 export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared {
   if (opts.window) return prepareUncached(html, opts); // tests and print use their own document
+  if (html.length * 2 > PREPARED_BYTES / 8) return prepareUncached(html, opts); // too big to keep
   const key = optionsKey(opts);
   let byOpts = prepared.get(html);
   if (byOpts) {
     prepared.delete(html);
     prepared.set(html, byOpts); // most recent last
-  } else prepared.set(html, (byOpts = new Map()));
+  } else {
+    prepared.set(html, (byOpts = new Map()));
+    preparedBytes += html.length * 2; // the key is kept too
+  }
   let out = byOpts.get(key);
   if (!out) {
     byOpts.set(key, (out = prepareUncached(html, opts)));
@@ -158,6 +162,7 @@ export function prepareMessageHtml(html: string, opts: PrepareOptions): Prepared
     for (const [oldest, m] of prepared) {
       if (preparedBytes <= PREPARED_BYTES || oldest === html) break;
       for (const p of m.values()) preparedBytes -= p.doc.length * 2;
+      preparedBytes -= oldest.length * 2;
       prepared.delete(oldest);
     }
   }

@@ -68,6 +68,7 @@ const bodies = new Map<string, { text: string | null; html: string | null }>();
 let bodyBytes = 0;
 const sizeOf = (b: { text: string | null; html: string | null }) => ((b.text?.length ?? 0) + (b.html?.length ?? 0)) * 2;
 function keep(id: string, b: { text: string | null; html: string | null }) {
+  if (sizeOf(b) > BODY_CACHE_BYTES / 4) return; // one huge body would push everything else out; the helper has it
   const had = bodies.get(id);
   if (had) bodyBytes -= sizeOf(had);
   bodies.delete(id);
@@ -185,7 +186,7 @@ function PrefetchBody({ m }: { m: MessageMeta }) {
   const body = useBody({ messageId: m.id, html: m.html, text: m.text, bodyInStorage: m.bodyInStorage, bodyIncluded: m.bodyIncluded });
   const inlineImages = m.attachments.some((a) => a.inline);
   useEffect(() => {
-    if (body.html && !body.pending && !inlineImages) prerenderMessage(body.html, m.imagesAllowed);
+    if (body.html && !body.pending && !inlineImages) return prerenderMessage(body.html, m.imagesAllowed);
   }, [body.html, body.pending, inlineImages, m.imagesAllowed]);
   return null;
 }

@@ -340,7 +340,8 @@ function registerIpc() {
     if (!str(handleId, 40) || typeof offset !== "number" || typeof max !== "number" || offset < 0) return { ok: false, error: "Bad request." };
     const n = Math.max(1, Math.min(200, max));
     try {
-      if (isNative(handleId as string)) return (await readImportNative(handleId as string, offset, n)) ?? { ok: false, error: "The import stopped. Try again." };
+      // The helper gone mid-import: the TypeScript reader picks the same source up (both share import-sources.json).
+      if (isNative(handleId as string)) return (await readImportNative(handleId as string, offset, n)) ?? readImport(handleId as string, offset, n);
       return readImport(handleId as string, offset, n);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Reading the file failed." };

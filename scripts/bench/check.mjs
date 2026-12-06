@@ -5,8 +5,9 @@
 //   pnpm bench:check sanitize   only that file
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const dir = new URL(".", import.meta.url).pathname;
+const dir = fileURLToPath(new URL(".", import.meta.url));
 const budgets = JSON.parse(readFileSync(join(dir, "budgets.json"), "utf8"));
 const only = process.argv[2];
 let failed = 0;

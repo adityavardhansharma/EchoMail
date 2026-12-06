@@ -251,8 +251,8 @@ func (s *server) handleKVList(w http.ResponseWriter, r *http.Request) {
 	out := make([]entry, 0, len(keys))
 	var total int64
 	for _, k := range keys {
-		if total > maxKVBatch {
-			break
+		if total+k.Size > maxKVBatch {
+			break // the cap holds before reading, not after
 		}
 		v, err := s.kv.Get(ns, k.Key)
 		if err != nil {

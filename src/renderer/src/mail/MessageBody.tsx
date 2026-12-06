@@ -71,10 +71,11 @@ function readPalette(): Palette {
  * with the options MessageBody will use, so opening it finds the sanitized, dark-mapped document ready. Only for
  * messages without inline images: their signed image links aren't known until the message is shown.
  */
-export function prerenderMessage(html: string, imagesAllowed: boolean): void {
+export function prerenderMessage(html: string, imagesAllowed: boolean): () => void {
   const opts = { allowRemote: imagesAllowed, proxy: window.echo.imageProxy, inline: {}, palette: readPalette(), darken: true };
-  if (isPrepared(html, opts)) return;
-  requestIdleCallback(() => void prepareMessageHtml(html, opts), { timeout: 2000 });
+  if (isPrepared(html, opts)) return () => {};
+  const idle = requestIdleCallback(() => void prepareMessageHtml(html, opts), { timeout: 2000 });
+  return () => cancelIdleCallback(idle); // the cursor moved on before the window was idle
 }
 
 function usePalette(): Palette {
@@ -114,7 +115,10 @@ export type BodyStats = { trackers: number; heldImages: number; mismatchedLinks:
  * The frame's real content height. The frame is same-origin but runs no scripts (sandbox has no allow-scripts),
  * so the app can read its layout; it re-measures as images load or the pane is resized.
  */
-/** Measured heights by document: going back to a message (or one pre-rendered) draws it at its size at once. */
+/**
+ * Measured heights, by message and the length of its prepared document (which changes with images allowed, dark
+ * mode...): going back to a message draws it at its size at once. Small keys, so the cache holds no documents.
+ */
 const frameHeights = new Map<string, number>();
 const FRAME_HEIGHTS_MAX = 500;
 
@@ -123,10 +127,11 @@ const FRAME_HEIGHTS_MAX = 500;
  * appears once, at its real size, instead of popping in at a guess and snapping. It's measured as soon as the
  * message's document is parsed (not when every image has loaded), then again as images and layout settle.
  */
-function useFrameHeight(doc: string | null) {
+function useFrameHeight(doc: string | null, id: string) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [measured, setMeasured] = useState<{ doc: string; h: number } | null>(null);
-  const known = doc ? (measured?.doc === doc ? measured.h : (frameHeights.get(doc) ?? null)) : null;
+  const cacheKey = doc ? `${id}:${doc.length}` : "";
+  const known = doc ? (measured?.doc === doc ? measured.h : (frameHeights.get(cacheKey) ?? null)) : null;
   // -1: shown without a measurement (at the estimate).
   const height = known === -1 ? null : known;
   const shown = known !== null;
@@ -137,18 +142,20 @@ function useFrameHeight(doc: string | null) {
     let frameReq = 0;
     let poll = 0;
     let attached = false;
-    // The frame starts on a blank placeholder document; only the message's own one counts.
+    // The frame starts on a blank placeholder (or, reused, on the previous message's document): only a document
+    // that wasn't there when this effect started counts.
+    const before = frame.contentDocument;
     const own = () => {
       const d = frame.contentDocument;
-      return d?.documentElement && frame.contentWindow?.location.href === "about:srcdoc" && d.readyState !== "loading" ? d : null;
+      return d && d !== before && d.documentElement && frame.contentWindow?.location.href === "about:srcdoc" && d.readyState !== "loading" ? d : null;
     };
     const read = () => {
       const d = own();
       if (!d) return;
       // Measure the content, not the frame: shrink-wrap the root so a tall frame doesn't report its own height.
       const h = Math.max(1, Math.ceil(Math.max(d.body?.scrollHeight ?? 0, d.documentElement.getBoundingClientRect().height)));
-      frameHeights.delete(doc);
-      frameHeights.set(doc, h);
+      frameHeights.delete(cacheKey);
+      frameHeights.set(cacheKey, h);
       if (frameHeights.size > FRAME_HEIGHTS_MAX) frameHeights.delete(frameHeights.keys().next().value!);
       setMeasured((cur) => (cur?.doc === doc && cur.h === h ? cur : { doc, h }));
     };
@@ -172,13 +179,14 @@ function useFrameHeight(doc: string | null) {
       return true;
     };
     const watch = () => {
-      if (!attach()) poll = requestAnimationFrame(watch);
+      poll = 0;
+      if (!attached && !attach()) poll = requestAnimationFrame(watch);
     };
     const onLoad = () => (attach(), measure());
     frame.addEventListener("load", onLoad);
     watch();
     // Never left invisible: if the document can't be measured, it's shown at the estimate.
-    const reveal = setTimeout(() => setMeasured((cur) => (cur?.doc === doc || frameHeights.has(doc) ? cur : { doc, h: -1 })), 500);
+    const reveal = setTimeout(() => setMeasured((cur) => (cur?.doc === doc || frameHeights.has(cacheKey) ? cur : { doc, h: -1 })), 500);
     return () => {
       clearTimeout(reveal);
       frame.removeEventListener("load", onLoad);
@@ -226,7 +234,7 @@ export function MessageBody({
     [source, loading, allowRemote, urls, palette, showOriginal],
   );
 
-  const frame = useFrameHeight(prepared?.doc ?? null);
+  const frame = useFrameHeight(prepared?.doc ?? null, messageId);
 
   useEffect(() => {
     if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks, darkened: prepared.darkened });

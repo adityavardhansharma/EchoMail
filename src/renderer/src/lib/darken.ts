@@ -128,12 +128,25 @@ function ownSurface(e: Element): string | null {
  * one look at each element instead of a walk to the top for every one.
  */
 function surface(el: Element | null, stop: Element, memo: Map<Element, string | null>): string | null {
-  if (!el || el === stop.parentElement) return null;
-  const known = memo.get(el);
-  if (known !== undefined) return known;
-  const v = ownSurface(el) ?? surface(el.parentElement, stop, memo);
-  memo.set(el, v);
-  return v;
+  // Iterative (deeply nested mail mustn't overflow the stack): walk up to the first element with a known or own
+  // background, then record the answer for every element passed on the way.
+  const path: Element[] = [];
+  let found: string | null = null;
+  for (let e = el; e && e !== stop.parentElement; e = e.parentElement) {
+    const known = memo.get(e);
+    if (known !== undefined) {
+      found = known;
+      break;
+    }
+    path.push(e);
+    const own = ownSurface(e);
+    if (own) {
+      found = own;
+      break;
+    }
+  }
+  for (const e of path) memo.set(e, found);
+  return found;
 }
 
 /**

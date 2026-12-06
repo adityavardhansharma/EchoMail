@@ -1486,7 +1486,7 @@ const Sidebar = memo(function Sidebar({
     const on = nav.current?.querySelector<HTMLElement>(".si.on");
     const next = on ? { y: on.offsetTop, h: on.offsetHeight } : null;
     setKeycap((cur) => {
-      if (!next) return cur && { ...cur, h: 0 };
+      if (!next) return !cur || cur.h === 0 ? cur : { ...cur, h: 0 }; // unchanged when already hidden: no update loop
       if (cur && cur.y === next.y && cur.h === next.h) return cur;
       return { ...next, moved: !!cur && cur.h > 0 }; // the first placement doesn't slide in from the top
     });

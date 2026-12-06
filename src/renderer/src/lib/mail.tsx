@@ -206,7 +206,7 @@ export function MailProvider({ children }: { children: ReactNode }) {
           {n}
           {opts.mouse && coach && <span className="d3"> · next time press {opts.mouse}</span>}
         </>,
-        from ? () => void moveM({ sessionToken: token, threadIds: ids, folder: from }).then(() => say("Undone")) : undefined,
+        from ? () => void local(ids, (r) => ({ ...r, folder: from }), () => moveM({ sessionToken: token, threadIds: ids, folder: from })).then(() => say("Undone")) : undefined,
       );
       await local(ids, (r) => ({ ...r, folder }), () => moveM({ sessionToken: token, threadIds: ids, folder }));
     },
