@@ -14,7 +14,9 @@ export const isNative = (handle: string) => native.has(handle);
 async function call<T>(path: string, json: unknown): Promise<T | undefined> {
   const r = await helperJson<T>("POST", path, { json, session: sessionToken() });
   if (!r) return undefined;
-  if (r.status >= 400) throw new Error((r.value as { error?: string } | null)?.error ?? "The mail file couldn't be handled.");
+  // Errors come back as a 4xx/5xx, and some (file system ones) as a 200 with an `error` field.
+  const err = (r.value as { error?: unknown } | null)?.error;
+  if (r.status >= 400 || typeof err === "string") throw new Error(typeof err === "string" ? err : "The mail file couldn't be handled.");
   return r.value;
 }
 
@@ -43,8 +45,14 @@ export async function reopenImportNative(fingerprint: string): Promise<ImportSou
 
 export const readImportNative = (handle: string, offset: number, max: number) => call<ImportChunk>("/v1/import/read", { handle, offset, max });
 
+/**
+ * Export stays on the TypeScript path for now: export pages carry short-lived signed URLs (exportActions.page) and
+ * the helper's mail-file routes only open blobs by id. Returning undefined makes the caller use mailFiles.ts.
+ */
+const NATIVE_EXPORT = false;
+
 export async function beginExportNative(win: BrowserWindow | null, format: "mbox" | "zip"): Promise<{ handle: string; path: string } | null | undefined> {
-  if (!(await helper())) return undefined;
+  if (!NATIVE_EXPORT || !(await helper())) return undefined;
   const name = `EchoMail export ${new Date().toISOString().slice(0, 10)}.${format}`;
   const opts = { defaultPath: join(app.getPath("downloads"), name), filters: [format === "mbox" ? { name: "Mailbox", extensions: ["mbox"] } : { name: "Zip of .eml files", extensions: ["zip"] }] };
   const pick = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
