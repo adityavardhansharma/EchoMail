@@ -385,9 +385,10 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 .foot-toggle .sw.on::after { left: 12px; }
 .compose-words { min-width: 62px; padding: 0 4px; text-align: right; }
 /* as the footer narrows it sheds detail: tool keycaps (the echo line lists them), the count, then labels */
-@container (max-width: 1000px) { .foot-tool .k { display: none; } }
+/* (the keycaps' wrapper goes with them, so a hidden group doesn't still cost the button's gap) */
+@container (max-width: 1000px) { .foot-tool > span + span { display: none; } }
 @container (max-width: 860px) { .compose-words { display: none; } }
-@container (max-width: 720px) { .compose-foot .btn:not(.primary):not(.foot-tool) .k, .foot-sep { display: none; } .foot-tool .foot-lbl { display: none; } }
+@container (max-width: 720px) { .compose-foot .btn:not(.primary):not(.foot-tool) > span + span, .foot-sep { display: none; } .foot-tool .foot-lbl { display: none; } }
 @container (max-width: 520px) { .foot-toggle .foot-lbl { display: none; } }
 .compose-body { all: unset; display: block; flex: 1; min-height: 0; padding: 18px 20px 18px 92px; font: 14.5px/24px var(--font-sans); color: var(--ink); white-space: pre-wrap; overflow-y: auto; user-select: text; resize: none; }
 .dropping { outline: 2px dashed var(--ink-faint); outline-offset: -8px; border-radius: 12px; }
