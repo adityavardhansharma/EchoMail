@@ -404,6 +404,40 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 .addr-row:hover .reveal, .addr-row .reveal:focus-visible { opacity: 1; }
 .addr-row.add { color: var(--ink-soft); border-bottom: 0; }
 .addr-row.add:hover { color: var(--ink); }
+/* an address with its Resend history: the row, and a panel under it while a fetch runs */
+.addr-item { border-bottom: 1px solid var(--line); border-radius: 8px; transition: background .6s var(--ease-out); }
+.addr-item > .addr-row { border-bottom: 0; }
+.addr-item:hover .reveal { opacity: 1; }
+.addr-item.flash { background: color-mix(in srgb, var(--lift) 80%, transparent); transition-duration: .12s; }
+.hist-ico { flex: none; }
+.domain-page { container-type: inline-size; }
+.addr-item .addr-row > .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a narrow pane: icons and numbers only (names stay in tooltips and labels) */
+@container (max-width: 560px) {
+  .hist-lbl, .addr-item .addr-row > .d3.truncate { display: none; }
+  .addr-item .btn.s { padding: 0 8px; }
+}
+.btn .hist-ico { margin-left: -1px; }
+.hist-chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink-soft); font: 500 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; animation: fade .3s ease-out both; }
+.hist-chip.bad { border-color: var(--edge); color: var(--ink); }
+.hist-diamond { width: 6px; height: 6px; transform: rotate(45deg); background: var(--ink); flex: none; }
+.hist { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0 4px 10px 23px; padding: 11px 10px 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(var(--raised), color-mix(in srgb, var(--raised) 40%, var(--sheet))); box-shadow: inset 0 1px 0 var(--highlight); animation: rise .28s var(--ease-out) both; }
+.hist-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hist-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.hist-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-bar { position: relative; height: 3px; border-radius: 2px; background: var(--edge); overflow: hidden; }
+.hist-bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--ink); transition: width .5s var(--ease-out); }
+.hist-bar.indet i { width: 32%; animation: hist-sweep 1.4s var(--ease-out) infinite; }
+@keyframes hist-sweep { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
+.hist[data-state="queued"] .hist-bar i { width: 0; animation: none; }
+/* the echo mark, listening: rings leave the dot and fade */
+.echo-pulse { position: relative; width: 22px; height: 22px; display: grid; place-items: center; }
+.echo-pulse b { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.echo-pulse i { position: absolute; inset: 4px; border-radius: 50%; border: 1.5px solid var(--ink); opacity: 0; animation: echo-ring 2s var(--ease-out) infinite; }
+.echo-pulse i + i { animation-delay: 1s; }
+@keyframes echo-ring { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+.hist[data-state="queued"] .echo-pulse i { animation: none; opacity: .35; transform: none; }
+.hist[data-state="queued"] .echo-pulse b { background: var(--ink-faint); }
 .sec-head.fold { border: 0; background: none; padding: 0; height: 24px; cursor: pointer; }
 .sec-head.fold:hover { color: var(--ink-soft); }
 .dns { border-top: 1px solid var(--line); }

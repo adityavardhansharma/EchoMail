@@ -5,6 +5,7 @@ import { internalMutation, mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dnsRecord, viewMode } from "./schema";
 import { fail, maybeUser, requireUser } from "./lib/auth";
+import { cancelForAddress, startRun } from "./history";
 import { addressesUnlocked, canReceive, canSend, localPartProblem, recordsVerified } from "./lib/domainState";
 
 export const resendDomainArg = v.object({
@@ -89,7 +90,10 @@ export const createAddress = mutation({
     const taken = await ctx.db.query("addresses").withIndex("by_address", (q) => q.eq("address", address)).first();
     if (taken) fail(taken.userId === userId ? `${address} already exists.` : `${address} belongs to another account.`);
     const displayName = a.displayName?.trim().slice(0, 80) || undefined;
-    return await ctx.db.insert("addresses", { userId, domainId: domain._id, address, displayName, createdAt: Date.now() });
+    const id = await ctx.db.insert("addresses", { userId, domainId: domain._id, address, displayName, createdAt: Date.now() });
+    // Mail Resend already has for this address (from before EchoMail, or dropped while it didn't exist) comes over.
+    await startRun(ctx, userId, (await ctx.db.get(id))!, "auto");
+    return id;
   },
 });
 
@@ -134,6 +138,7 @@ export const removeAddress = mutation({
     const userId = await requireUser(ctx, a.sessionToken);
     const addr = await ctx.db.get(a.addressId);
     if (!addr || addr.userId !== userId) fail("That address isn't yours.");
+    await cancelForAddress(ctx, addr._id);
     await ctx.db.delete(addr._id);
   },
 });

@@ -84,6 +84,18 @@ const steps: [string, Step][] = [
   ["senderInboxes", async (ctx, u) => drop(ctx, await ctx.db.query("senderInboxes").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["splits", async (ctx, u) => drop(ctx, await ctx.db.query("splits").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["imageAllow", async (ctx, u) => drop(ctx, await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
+  [
+    "history",
+    async (ctx, u) => {
+      const runs = await ctx.db.query("historyRuns").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH);
+      for (const r of runs) {
+        // A run goes once its items have; a big one takes a few rounds.
+        const items = await ctx.db.query("historyItems").withIndex("by_run", (i) => i.eq("runId", r._id)).take(BATCH);
+        if (items.length) return drop(ctx, items);
+      }
+      return drop(ctx, runs);
+    },
+  ],
   ["imports", async (ctx, u) => drop(ctx, await ctx.db.query("imports").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   ["sends", async (ctx, u) => drop(ctx, await ctx.db.query("broadcastSends").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
   [

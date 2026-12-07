@@ -15,6 +15,8 @@ export class ResendError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** Seconds Resend asked us to wait (429s), when it said. */
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -34,7 +36,8 @@ async function readError(res: Response): Promise<ResendError> {
   } catch {
     /* non-JSON error body */
   }
-  return new ResendError(res.status, code, message);
+  const wait = Number(res.headers.get("retry-after") ?? res.headers.get("ratelimit-reset") ?? "");
+  return new ResendError(res.status, code, message, Number.isFinite(wait) && wait > 0 ? wait : undefined);
 }
 
 export type OAuthTokens = { accessToken: string; refreshToken: string; expiresAt: number; scope?: string };
@@ -220,11 +223,39 @@ export async function listReceivedAttachments(bearer: string, id: string): Promi
   return out.data ?? [];
 }
 
-export type ReceivedSummary = { id: string; created_at: string; to?: string[] | null };
+export type ReceivedSummary = { id: string; created_at: string; to?: string[] | null; cc?: string[] | null; bcc?: string[] | null };
 
 export async function listReceivedEmails(bearer: string, limit = 50): Promise<ReceivedSummary[]> {
   const out = await resendFetch<{ data?: ReceivedSummary[] }>(bearer, `/emails/receiving?limit=${limit}`);
   return out.data ?? [];
+}
+
+/** One page of a Resend list, newest first. `after` is the last id of the previous page. */
+export type Page<T> = { data: T[]; hasMore: boolean };
+
+function pageQuery(o: { limit: number; after?: string }): string {
+  const q = new URLSearchParams({ limit: String(Math.min(100, Math.max(1, o.limit))) });
+  if (o.after) q.set("after", o.after);
+  return q.toString();
+}
+
+export async function listReceivedPage(bearer: string, o: { limit: number; after?: string }): Promise<Page<ReceivedSummary>> {
+  const out = await resendFetch<{ data?: ReceivedSummary[]; has_more?: boolean }>(bearer, `/emails/receiving?${pageQuery(o)}`);
+  return { data: out.data ?? [], hasMore: !!out.has_more };
+}
+
+export type SentSummary = { id: string; from: string; to?: string[] | null; cc?: string[] | null; bcc?: string[] | null; created_at: string; subject?: string | null; message_id?: string | null };
+
+/** Mail sent through the Resend account (from any app on it, not just EchoMail). */
+export async function listSentPage(bearer: string, o: { limit: number; after?: string }): Promise<Page<SentSummary>> {
+  const out = await resendFetch<{ data?: SentSummary[]; has_more?: boolean }>(bearer, `/emails?${pageQuery(o)}`);
+  return { data: out.data ?? [], hasMore: !!out.has_more };
+}
+
+export type SentEmail = SentSummary & { html?: string | null; text?: string | null; reply_to?: string[] | null; headers?: Record<string, unknown> | null };
+
+export function getSentEmail(bearer: string, id: string): Promise<SentEmail> {
+  return resendFetch<SentEmail>(bearer, `/emails/${encodeURIComponent(id)}`);
 }
 
 export type OutgoingAttachment = { filename: string; content: string; content_type?: string; content_id?: string };
