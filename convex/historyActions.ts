@@ -12,7 +12,7 @@ import { isReactionPart } from "./lib/reactions";
 import { parseListId, spamScore, SPAM_THRESHOLD } from "./lib/inboundSignals";
 import { explainResendError, getReceivedEmail, getSentEmail, listReceivedAttachments, listReceivedPage, listSentPage, ResendError } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
-import { bytesFromBase64, putBlob } from "./lib/storage";
+import { bytesFromBase64, deleteBlob, putBlob } from "./lib/storage";
 import { MAX_SCAN_PAGES, Pacer, receivedFor, resendTime, retryDelay, sentFrom, sentToMessage, type HistoryFile, type HistoryMessage } from "./lib/history";
 
 /** A step works this long, then a fresh one carries on (actions stop at 10 minutes). */
@@ -25,8 +25,9 @@ type Run = { runId: Id<"historyRuns">; gen: number; connectionId: Id<"resendConn
 /** The run can't go on: the connection is gone or Resend refuses it. */
 class Stop extends Error {}
 
+/** Resend no longer accepts this connection (revoked key or app, dead OAuth refresh token). */
 function isAuth(e: unknown): boolean {
-  return e instanceof ResendError && (e.status === 401 || e.code === "reconnect");
+  return e instanceof ResendError && (e.isAuthFailure || e.code === "reconnect");
 }
 
 export const step = internalAction({
@@ -39,6 +40,10 @@ export const step = internalAction({
       const r = await ctx.runQuery(internal.history.load, { runId, gen });
       if (!r) return "stopped";
       if (!r.connectionId) return finish(ctx, runId, gen, "Resend isn't connected any more.");
+      if (r.addressGone) {
+        await ctx.runMutation(internal.history.finish, { runId, gen, status: "cancelled" });
+        return "cancelled";
+      }
       const run: Run = { runId, gen, connectionId: r.connectionId, address: r.address, userId: r.userId };
       try {
         if (r.status === "scanning") {
@@ -53,7 +58,9 @@ export const step = internalAction({
         }
         for (const it of items) {
           if (Date.now() >= end) break;
-          if (!(await fetchOne(ctx, run, pacer, it))) return "stopped";
+          const outcome = await fetchOne(ctx, run, pacer, it, end);
+          if (outcome === "stopped") return "stopped";
+          if (outcome === "later") break; // rate limited past this step's time: the next step picks it up
         }
       } catch (e) {
         if (e instanceof Stop || isAuth(e)) return finish(ctx, runId, gen, isAuth(e) ? "Resend needs reconnecting. Reconnect, then fetch again." : (e as Error).message);
@@ -120,23 +127,35 @@ async function scanPage(ctx: ActionCtx, run: Run, pacer: Pacer, phase: "received
   });
 }
 
-/** Fetches and stores one email. False when the run was stopped meanwhile. */
-async function fetchOne(ctx: ActionCtx, run: Run, pacer: Pacer, it: { id: Id<"historyItems">; resendId: string; direction: "in" | "out"; known: boolean }): Promise<boolean> {
-  if (it.known) return await ctx.runMutation(internal.history.storeItem, { runId: run.runId, gen: run.gen, itemId: it.id, known: true });
+/**
+ * Fetches and stores one email. "stopped": the run ended meanwhile. "later": Resend kept rate limiting until this
+ * step's time ran out; the item stays pending for the next step (never two steps at once: the run stays touched).
+ */
+async function fetchOne(
+  ctx: ActionCtx,
+  run: Run,
+  pacer: Pacer,
+  it: { id: Id<"historyItems">; resendId: string; direction: "in" | "out"; known: boolean },
+  end: number,
+): Promise<"stored" | "stopped" | "later"> {
+  const store = async (args: { message?: HistoryMessage; known?: boolean }) => {
+    const ok = await ctx.runMutation(internal.history.storeItem, { runId: run.runId, gen: run.gen, itemId: it.id, ...args });
+    // Stopped while this one was in flight: its files belong to nothing, so they go.
+    if (!ok && args.message) for (const f of [...args.message.attachments.map((a) => a.blob), ...(args.message.bodyBlob ? [args.message.bodyBlob] : [])]) await deleteBlob(ctx, f).catch(() => undefined);
+    return ok ? ("stored" as const) : ("stopped" as const);
+  };
+  if (it.known) return store({ known: true });
   let message: HistoryMessage | undefined;
   for (let attempt = 0; ; attempt++) {
     try {
-      if (it.direction === "out") {
-        await pacer.turn();
-        message = sentToMessage(await withResend(ctx, run.connectionId, (b) => getSentEmail(b, it.resendId)));
-      } else {
-        message = await fetchReceived(ctx, run, pacer, it.resendId);
-      }
+      message = it.direction === "out" ? await fetchSent(ctx, run, pacer, it.resendId) : await fetchReceived(ctx, run, pacer, it.resendId);
       break;
     } catch (e) {
       if (isAuth(e)) throw e;
       if (e instanceof ResendError && e.status === 429) {
         pacer.backOff(e.retryAfter ?? 5);
+        await ctx.runMutation(internal.history.touch, { runId: run.runId, gen: run.gen });
+        if (Date.now() + (e.retryAfter ?? 5) * 1000 >= end) return "later";
         attempt--; // waiting our turn isn't a failed try
         continue;
       }
@@ -146,14 +165,43 @@ async function fetchOne(ctx: ActionCtx, run: Run, pacer: Pacer, it: { id: Id<"hi
       await sleep(retryDelay(attempt));
     }
   }
-  return await ctx.runMutation(internal.history.storeItem, { runId: run.runId, gen: run.gen, itemId: it.id, message });
+  return store({ message });
 }
 
+/** Reads at most ATTACHMENT_MAX bytes, whatever Content-Length says (or doesn't). */
 async function download(url: string): Promise<Uint8Array> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Attachment download failed (${res.status}).`);
+  if (!res.ok || !res.body) throw new Error(`Attachment download failed (${res.status}).`);
   if (Number(res.headers.get("content-length") ?? 0) > ATTACHMENT_MAX) throw new Error("Attachment too large.");
-  return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > ATTACHMENT_MAX) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("Attachment too large.");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) (out.set(c, at), (at += c.length));
+  return out;
+}
+
+/** Big HTML goes to storage, as for received mail (documents max out at 1 MB). */
+async function moveBigBody(ctx: ActionCtx, owner: Id<"users">, m: HistoryMessage): Promise<HistoryMessage> {
+  if (!m.html || m.html.length <= INLINE_HTML_MAX) return m;
+  const bodyBlob = await putBlob(ctx, owner, new TextEncoder().encode(m.html), "text/html; charset=utf-8", "body");
+  return { ...m, html: undefined, bodyBlob };
+}
+
+async function fetchSent(ctx: ActionCtx, run: Run, pacer: Pacer, id: string): Promise<HistoryMessage> {
+  await pacer.turn();
+  return moveBigBody(ctx, run.userId, sentToMessage(await withResend(ctx, run.connectionId, (b) => getSentEmail(b, id))));
 }
 
 async function fetchReceived(ctx: ActionCtx, run: Run, pacer: Pacer, id: string): Promise<HistoryMessage> {
@@ -215,7 +263,8 @@ async function fetchReceived(ctx: ActionCtx, run: Run, pacer: Pacer, id: string)
       from: n.from,
       to: n.to.slice(0, 100),
       cc: n.cc.slice(0, 100),
-      bcc: [],
+      // Bcc'd (or reached by an envelope the headers don't show): keep the address so the mail files under it.
+      bcc: [...n.to, ...n.cc].some((a) => a.address.toLowerCase() === run.address.toLowerCase()) ? [] : [{ address: run.address }],
       replyTo: n.replyTo.slice(0, 10),
       subject: n.subject.slice(0, 998),
       date: n.date,

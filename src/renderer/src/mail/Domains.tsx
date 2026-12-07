@@ -145,7 +145,7 @@ function NewAddress({ d, startOpen }: { d: Domain; startOpen: boolean }) {
           </Button>
         )}
       </div>
-      <span className="hint">Mail Resend already has for this address (the last 30 days, received and sent) comes over too.</span>
+      <span className="hint">Mail Resend still has for this address (it keeps the last 30 days) comes over too.</span>
       <ErrorNote>{error}</ErrorNote>
     </form>
   );

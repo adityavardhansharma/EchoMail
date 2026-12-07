@@ -43,6 +43,7 @@ run("Resend history on a live deployment", () => {
   let routeId = "";
   let secret = "";
   let domainId = "" as Id<"domains">;
+  let userId = "" as Id<"users">;
   let svix = 0;
 
   const deliver = async (emailId: string) => {
@@ -77,10 +78,10 @@ run("Resend history on a live deployment", () => {
     convex(["env", "set", "RESEND_API_BASE", fake.base]);
     const ring: Keyring = { current: 1, keys: { "1": KEY! } };
     const username = `hist-${sfx}`;
-    const password = `hist-pw-${sfx}`;
+    const password = randomBytes(18).toString("base64url"); // throwaway, local test deployment only
     secret = "whsec_" + randomBytes(24).toString("base64");
     routeId = `route-hist-${sfx}`;
-    const userId = JSON.parse(
+    userId = JSON.parse(
       convexRun("users:createUser", {
         username,
         passwordHash: await hashSecret(password),
@@ -125,8 +126,14 @@ run("Resend history on a live deployment", () => {
     });
     received(`em_h_cc_${sfx}`, { subject: `Cc'd ${sfx}`, daysAgo: 5, to: [`team@${domain}`], cc: [`Hello@${domain.toUpperCase()}`] });
     received(`em_h_other_${sfx}`, { subject: `Not mine ${sfx}`, daysAgo: 4, to: [`billing@${domain}`] });
-    // Newest first, as Resend lists them; 3 per page would need paging with more, so add filler for a second page.
+    // Newest first, as Resend lists them. 101 newer emails for another address fill the first page (100), so
+    // everything for hello@ is on page two: the scan has to follow the cursor.
+    for (let i = 0; i < 101; i++) {
+      received(`em_h_fill_${i}_${sfx}`, { subject: `Filler ${i}`, daysAgo: 0.01, to: [`billing@${domain}`] });
+      fake.listed.push(`em_h_fill_${i}_${sfx}`);
+    }
     fake.listed.push(`em_h_dropped_${sfx}`, `em_h_other_${sfx}`, `em_h_cc_${sfx}`, `em_h_inv_${sfx}`, `em_h_q_${sfx}`);
+    const listsBefore = fake.listCalls.filter((p) => p === "/emails/receiving").length;
 
     // Sent from hello@ through Resend: a reply to the Q1 plan (threads with it), and mail from another sender.
     fake.outbox.push(
@@ -139,6 +146,8 @@ run("Resend history on a live deployment", () => {
     const done = await waitFor(latest, (r) => !!r && (r.status === "done" || r.status === "failed"), 90_000);
     expect(done).toMatchObject({ status: "done", trigger: "auto", addressId, found: 5, failed: 0, received: 4, sent: 1, error: null });
     expect(done!.imported + done!.duplicates).toBe(5);
+    expect(done!.scanned).toBeGreaterThanOrEqual(106 + 2); // both received pages and the sent page
+    expect(fake.listCalls.filter((p) => p === "/emails/receiving").length - listsBefore).toBeGreaterThanOrEqual(2);
 
     const inbox = (await box("inbox")).page;
     const subjects = inbox.map((t) => t.subject);
@@ -153,10 +162,11 @@ run("Resend history on a live deployment", () => {
     const thread = await client.query(api.mail.thread, { sessionToken: token, threadId: inv.id });
     expect(thread!.messages[0].attachments.map((a: { filename: string }) => a.filename)).toEqual(["invoice.pdf"]);
 
-    // Live ingest and the reconcile cron skip what history brought in.
+    // Live ingest and the reconcile cron skip what history brought in: ingest it again, synchronously.
     expect(await seen(`em_h_dropped_${sfx}`)).toMatch(/^history /);
-    await deliver(`em_h_inv_${sfx}`);
-    await sleep(2500);
+    const conn = JSON.parse(convexRun("users:connectionByUser", { userId })) as { _id: string };
+    const outcome = JSON.parse(convexRun("ingest:received", { connectionId: conn._id, emailId: `em_h_inv_${sfx}` })) as string;
+    expect(outcome).toBe("history imported");
     expect((await box("inbox")).page.filter((t) => t.subject === `Invoice ${sfx}`)).toHaveLength(1);
   }, 180_000);
 

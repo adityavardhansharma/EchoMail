@@ -47,10 +47,10 @@ export const latest = query({
   handler: async (ctx, { sessionToken }) => {
     const userId = await maybeUser(ctx, sessionToken);
     if (!userId) return [];
-    const runs = await ctx.db.query("historyRuns").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(100);
-    const byAddress = new Map<string, Doc<"historyRuns">>();
-    for (const r of runs) if (!byAddress.has(r.addressId)) byAddress.set(r.addressId, r);
-    return [...byAddress.values()].map(view);
+    // One indexed read per address: the latest run, however old (not limited to the user's newest N runs).
+    const addresses = await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
+    const runs = await Promise.all(addresses.map((a) => ctx.db.query("historyRuns").withIndex("by_address", (i) => i.eq("addressId", a._id)).order("desc").first()));
+    return runs.filter((r): r is Doc<"historyRuns"> => !!r).map(view);
   },
 });
 
@@ -64,7 +64,11 @@ export async function startRun(ctx: MutationCtx, userId: Id<"users">, address: D
     if (trigger === "manual") fail("Connect Resend first.");
     return null;
   }
-  if (conn.status === "reconnect" && trigger === "manual") fail("Reconnect Resend first: EchoMail can't read your Resend account right now.");
+  if (conn.status === "reconnect") {
+    // An automatic run would only fail on its first call; the address row offers Fetch once reconnected.
+    if (trigger === "manual") fail("Reconnect Resend first: EchoMail can't read your Resend account right now.");
+    return null;
+  }
   const mine = await ctx.db.query("historyRuns").withIndex("by_address", (i) => i.eq("addressId", address._id)).order("desc").first();
   if (mine && isActive(mine)) return mine._id;
   const busy = await activeRun(ctx, userId);
@@ -133,7 +137,8 @@ async function settle(ctx: MutationCtx, r: Doc<"historyRuns">, status: "done" | 
   const now = Date.now();
   await ctx.db.patch(r._id, { status, gen: r.gen + 1, updatedAt: now, finishedAt: now, ...(error ? { error: error.slice(0, 300) } : {}) });
   await ctx.scheduler.runAfter(0, internal.history.clearItems, { runId: r._id });
-  const next = await ctx.db.query("historyRuns").withIndex("by_user_status", (i) => i.eq("userId", r.userId).eq("status", "queued")).first();
+  // Hand over to the next queued run, unless another run is still going (cancelling a queued run, say).
+  const next = (await activeRun(ctx, r.userId)) ? null : await ctx.db.query("historyRuns").withIndex("by_user_status", (i) => i.eq("userId", r.userId).eq("status", "queued")).first();
   if (next) {
     await ctx.db.patch(next._id, { status: "scanning", gen: next.gen + 1, updatedAt: now });
     await ctx.scheduler.runAfter(0, internal.historyActions.step, { runId: next._id, gen: next.gen + 1 });
@@ -149,7 +154,8 @@ export const load = internalQuery({
     const r = await ctx.db.get(a.runId);
     if (!r || r.gen !== a.gen || (r.status !== "scanning" && r.status !== "fetching")) return null;
     const conn = await ctx.db.query("resendConnections").withIndex("by_user", (i) => i.eq("userId", r.userId)).unique();
-    return { userId: r.userId, status: r.status, phase: r.phase, cursor: r.cursor ?? null, pages: r.pages, address: r.address, connectionId: conn?._id ?? null };
+    const addressGone = !(await ctx.db.get(r.addressId));
+    return { userId: r.userId, addressGone, status: r.status, phase: r.phase, cursor: r.cursor ?? null, pages: r.pages, address: r.address, connectionId: conn?._id ?? null };
   },
 });
 
@@ -203,12 +209,13 @@ export const storeItem = internalMutation({
   handler: async (ctx, a) => {
     const r = await ctx.db.get(a.runId);
     if (!r || r.gen !== a.gen || r.status !== "fetching") return false;
+    if (!(await ctx.db.get(r.addressId))) return false; // removed (or its domain pruned) meanwhile
     const item = await ctx.db.get(a.itemId);
     if (!item || item.state === "done") return true;
     let outcome: "imported" | "duplicate" | "failed" = a.known ? "duplicate" : "failed";
     if (a.message && !a.known) {
       const mine = new Map((await ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", r.userId)).collect()).map((x) => [x.address, x._id] as const));
-      outcome = await storeImported(ctx, r.userId, { placeIn: "inbox", resendId: item.resendId }, a.message, mine);
+      outcome = await storeImported(ctx, r.userId, { placeIn: "inbox", resendId: item.resendId, keepFiled: true }, a.message, mine);
     }
     if (item.direction === "in" && outcome !== "failed") {
       // Live ingest and the reconcile cron skip it from now on (they may have dropped it before the inbox existed).
@@ -232,7 +239,7 @@ export const storeItem = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { runId: v.id("historyRuns"), gen: v.number(), status: v.union(v.literal("done"), v.literal("failed")), error: v.optional(v.string()) },
+  args: { runId: v.id("historyRuns"), gen: v.number(), status: v.union(v.literal("done"), v.literal("failed"), v.literal("cancelled")), error: v.optional(v.string()) },
   handler: async (ctx, a) => {
     const r = await ctx.db.get(a.runId);
     if (!r || r.gen !== a.gen || !isActive(r)) return;

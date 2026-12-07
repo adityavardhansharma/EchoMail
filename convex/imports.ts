@@ -105,6 +105,7 @@ export type StoreOptions = {
   placeIn: "archive" | "inbox";
   importId?: Id<"imports">; // an .mbox / .eml import
   resendId?: string; // fetched from Resend (convex/history.ts): also dedupes against live mail and EchoMail's own sends
+  keepFiled?: boolean; // history: a thread you archived or set aside stays there (an .mbox import with Inbox labels brings it back)
 };
 
 /**
@@ -128,13 +129,14 @@ export async function storeImported(ctx: MutationCtx, userId: Id<"users">, opts:
   const visible = m.attachments.filter((a) => !a.inline);
   const now = Date.now();
 
-  let t = await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
+  // Spam starts its own thread in Spam: it must not slip into (or pull down) a real conversation by subject.
+  let t = folder === "spam" ? null : await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
   let threadId: Id<"threads">;
   if (t) {
     threadId = t._id;
     const later = m.date >= t.lastMessageAt;
     // The most "active" place wins: anything in the inbox brings the whole thread there.
-    const nextFolder = folder === "inbox" && (t.folder === "archive" || t.folder === "aside") ? "inbox" : t.folder;
+    const nextFolder = folder === "inbox" && !opts.keepFiled && (t.folder === "archive" || t.folder === "aside") ? "inbox" : t.folder;
     await ctx.db.patch(t._id, {
       folder: nextFolder,
       unread: t.unread || unread,

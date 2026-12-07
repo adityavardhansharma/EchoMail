@@ -62,7 +62,7 @@ export function startFakeResend(tag: string): Promise<Fake> {
     req.on("end", () => {
       let m: RegExpMatchArray | null;
       if (limitOnce.delete(url.pathname)) return res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "1" }).end(JSON.stringify({ name: "rate_limit_exceeded", message: "Too many requests" }));
-      if (req.method === "GET" && url.pathname === "/emails/receiving" && listed.length) {
+      if (req.method === "GET" && url.pathname === "/emails/receiving") {
         listCalls.push(url.pathname);
         const all = listed.map((id) => inbound.get(id)!).map((e) => ({ id: e.id, to: e.to, cc: e.cc ?? [], bcc: [], from: e.from, subject: e.subject, created_at: e.created_at ?? new Date().toISOString(), message_id: e.message_id }));
         return json(200, page(all, url));
@@ -115,7 +115,6 @@ export function startFakeResend(tag: string): Promise<Fake> {
         webhookCalls.push(`${req.method} ${url.pathname}`);
         return json(200, { object: "webhook", id: url.pathname.split("/").pop() });
       }
-      if (req.method === "GET" && url.pathname === "/emails/receiving") return json(200, { object: "list", has_more: false, data: [] });
       return json(404, { name: "not_found", message: `${req.method} ${url.pathname}` });
     });
   });

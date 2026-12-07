@@ -169,7 +169,10 @@ export const pruneMissing = internalMutation({
     for (const d of all) {
       if (keep.has(d.resendId)) continue;
       const addrs = await ctx.db.query("addresses").withIndex("by_domain", (q) => q.eq("domainId", d._id)).collect();
-      for (const a of addrs) await ctx.db.delete(a._id);
+      for (const a of addrs) {
+        await cancelForAddress(ctx, a._id);
+        await ctx.db.delete(a._id);
+      }
       await ctx.db.delete(d._id);
     }
   },

@@ -93,7 +93,7 @@ export function HistoryControl({ addressId, address, run }: { addressId: Id<"add
           <span className="hist-diamond" aria-hidden />
           <span className="hist-lbl">Fetch stopped</span>
         </span>
-        <Button className="s" onClick={fetch} aria-label={`Retry fetching ${address}'s mail from Resend`}>
+        <Button className="s" onClick={fetch} aria-label={`Retry fetching from Resend for ${address}`}>
           <Icon d={RETRY} />
           <span className="hist-lbl">Retry</span>
         </Button>
@@ -131,7 +131,7 @@ export function HistoryControl({ addressId, address, run }: { addressId: Id<"add
         className={`s ${done ? "reveal" : ""}`}
         onClick={fetch}
         title={`Bring over ${local(address)}'s last 30 days from Resend`}
-        aria-label={`Fetch ${address}'s earlier mail from Resend`}
+        aria-label={`${done ? "Fetch again" : "Fetch history"} for ${address}`}
       >
         <Icon d={FETCH} />
         <span className="hist-lbl">{done ? "Fetch again" : "Fetch history"}</span>
@@ -158,11 +158,13 @@ export function HistoryPanel({ run }: { run: HistoryRun }) {
         : `${n(run.done)} of ${n(run.found)}${run.received || run.sent ? ` · ${n(run.received)} received · ${n(run.sent)} sent` : ""}`;
 
   return (
-    <div className="hist" data-state={run.status} role="status" aria-live="polite" aria-label={`${title}: ${meta}`}>
+    <div className="hist" data-state={run.status}>
       <EchoPulse />
       <div className="hist-body">
         <div className="hist-line">
-          <span className="font-medium">{title}</span>
+          <span className="font-medium" role="status" aria-live="polite">
+            {title} <span className="sr-only">for {run.address}</span>
+          </span>
           {pct != null && <span className="mono d3">{shown}%</span>}
         </div>
         <div className={`hist-bar ${pct == null ? "indet" : ""}`} aria-hidden>
@@ -181,14 +183,17 @@ export function HistoryPanel({ run }: { run: HistoryRun }) {
 export function useJustFinished(run: HistoryRun | undefined): boolean {
   const [flash, setFlash] = useState(false);
   const was = useRef(run?.status);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const before = was.current;
     was.current = run?.status;
     if (before && ACTIVE.has(before) && run?.status === "done" && run.imported > 0) {
       setFlash(true);
-      const t = setTimeout(() => setFlash(false), 1600);
-      return () => clearTimeout(t);
+      if (timer.current) clearTimeout(timer.current);
+      // Not tied to this effect's cleanup: a new run starting mid-flash must not leave the row lit.
+      timer.current = setTimeout(() => setFlash(false), 1600);
     }
   }, [run?.status, run?.imported]);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   return flash;
 }
