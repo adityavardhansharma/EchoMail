@@ -364,6 +364,32 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 .fl { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; min-height: 42px; border-bottom: 1px solid var(--line); padding: 0 20px; }
 .fl input { all: unset; width: 100%; font-size: 13px; color: var(--ink); user-select: text; }
 .fl input::placeholder { color: var(--ink-faint); }
+/* compose footer: actions left, tools after a hairline, quiet state and Discard on the right */
+.compose-foot { container-type: inline-size; display: flex; flex: none; align-items: center; gap: 6px; height: 58px; padding: 0 14px 0 16px; border-top: 1px solid var(--line); background: linear-gradient(color-mix(in srgb, var(--raised) 35%, transparent), transparent); }
+.compose-foot .btn { height: 32px; gap: 10px; }
+.compose-foot .btn.primary { padding: 0 10px 0 14px; }
+.compose-foot .k { min-width: 17px; height: 17px; padding: 0 4px; font-size: 9.5px; border-radius: 4px; }
+.compose-foot .btn > span:first-child { gap: 7px; }
+.compose-foot .btn > span + span { gap: 3px !important; }
+.foot-ico { flex: none; opacity: .85; }
+.foot-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--line); flex: none; }
+.foot-tool { padding: 0 9px; color: var(--ink-soft); }
+.foot-tool:hover { color: var(--ink); background: var(--lift); }
+.foot-tool .k { opacity: .55; transition: opacity .12s; }
+.foot-tool:hover .k, .foot-tool:focus-visible .k { opacity: 1; }
+.foot-toggle { display: inline-flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink-soft); font-size: 12.5px; white-space: nowrap; transition: background .12s, color .12s; }
+.foot-toggle:hover { background: var(--lift); color: var(--ink); }
+.foot-toggle[aria-checked="true"] { color: var(--ink); }
+.foot-toggle .sw { width: 26px; height: 16px; }
+.foot-toggle .sw::after { width: 12px; height: 12px; }
+.foot-toggle .sw.on::after { left: 12px; }
+.compose-words { min-width: 62px; padding: 0 4px; text-align: right; }
+/* as the footer narrows it sheds detail: tool keycaps (the echo line lists them), the count, then labels */
+/* (the keycaps' wrapper goes with them, so a hidden group doesn't still cost the button's gap) */
+@container (max-width: 1000px) { .foot-tool > span + span { display: none; } }
+@container (max-width: 860px) { .compose-words { display: none; } }
+@container (max-width: 720px) { .compose-foot .btn:not(.primary):not(.foot-tool) > span + span, .foot-sep { display: none; } .foot-tool .foot-lbl { display: none; } }
+@container (max-width: 520px) { .foot-toggle .foot-lbl { display: none; } }
 .compose-body { all: unset; display: block; flex: 1; min-height: 0; padding: 18px 20px 18px 92px; font: 14.5px/24px var(--font-sans); color: var(--ink); white-space: pre-wrap; overflow-y: auto; user-select: text; resize: none; }
 .dropping { outline: 2px dashed var(--ink-faint); outline-offset: -8px; border-radius: 12px; }
 

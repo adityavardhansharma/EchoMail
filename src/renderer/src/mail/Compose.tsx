@@ -126,6 +126,19 @@ function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | 
     </div>
   );
 }
+// Footer icons: 12px, 1.3 stroke, round caps (the window controls' family).
+const CLOCK = "M6 1.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8ZM6 3.6V6l1.6 1";
+const CLIP = "M9.4 5.6 5.7 9.3a2.3 2.3 0 0 1-3.3-3.3l4-4a1.5 1.5 0 0 1 2.2 2.2L4.8 8a.75.75 0 0 1-1.1-1.1l3.4-3.4";
+const TEMPLATE = "M2 2.5h8M2 5h8M2 7.5h4.5M2 10h3M8.6 7.2v3.6M6.8 9h3.6";
+const TRASH = "M2.2 3.3h7.6M4.6 3.3V2.2h2.8v1.1M3.2 3.3l.5 6.6c0 .3.3.5.6.5h3.4c.3 0 .6-.2.6-.5l.5-6.6";
+function FootIcon({ d }: { d: string }) {
+  return (
+    <svg className="foot-ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** Same count as splitting the trimmed body on whitespace, without building the array, and a beat behind typing. */
 const WordCount = memo(function WordCount({ body }: { body: string }) {
   const later = useDeferredValue(body);
@@ -538,18 +551,22 @@ export function Compose({
       )}
       {picker === "later" && <WhenPicker title="Send later" onClose={() => setPicker(null)} onPick={(at) => void doSend(at)} />}
       {picker === "templates" && <TemplatePicker onClose={() => setPicker(null)} onPick={insertTemplate} />}
-      <div className="flex h-14 flex-none items-center gap-2.5 border-t border-line px-5">
+      <div className="compose-foot">
         <Button variant="primary" keys={["Ctrl", "↵"]} busy={sending} disabled={uploads.length > 0} onClick={() => void doSend()}>
           {sending ? "Sending…" : "Send"}
         </Button>
         <Button keys={["Ctrl", "⇧", "↵"]} onClick={() => setPicker("later")}>
+          <FootIcon d={CLOCK} />
           Later
         </Button>
-        <Button variant="ghost" keys={["Ctrl", "U"]} onClick={() => fileInput.current?.click()}>
-          Attach
+        <span className="foot-sep" aria-hidden />
+        <Button variant="ghost" className="foot-tool" keys={["Ctrl", "U"]} aria-label="Attach files" title="Attach files" onClick={() => fileInput.current?.click()}>
+          <FootIcon d={CLIP} />
+          <span className="foot-lbl">Attach</span>
         </Button>
-        <Button variant="ghost" keys={["Ctrl", ";"]} onClick={() => setPicker("templates")}>
-          Template
+        <Button variant="ghost" className="foot-tool" keys={["Ctrl", ";"]} aria-label="Insert a template" title="Insert a template" onClick={() => setPicker("templates")}>
+          <FootIcon d={TEMPLATE} />
+          <span className="foot-lbl">Template</span>
         </Button>
         <input
           ref={fileInput}
@@ -564,16 +581,25 @@ export function Compose({
         <span className="flex-1" />
         <button
           type="button"
-          className="flex items-center gap-2 border-0 bg-transparent p-0 text-[12px] whitespace-nowrap text-ink-soft"
+          role="switch"
+          aria-checked={!!f.followUpDays}
+          className="foot-toggle"
           title="Bring the thread back if nobody replies"
           onClick={() => set("followUpDays", f.followUpDays ? 0 : 3)}
         >
-          <span className={`sw ${f.followUpDays ? "on" : ""}`} />
-          {f.followUpDays ? `back in ${f.followUpDays}d if no reply` : "remind if no reply"}
+          <span className={`sw ${f.followUpDays ? "on" : ""}`} aria-hidden />
+          <span>
+            {f.followUpDays ? `Back in ${f.followUpDays}d` : "Remind"}
+            <span className="foot-lbl"> if no reply</span>
+          </span>
         </button>
         <WordCount body={f.body} />
+        <span className="foot-sep" aria-hidden />
         <Button
           variant="ghost"
+          className="foot-tool"
+          title="Discard this draft"
+          aria-label="Discard this draft"
           onClick={async () => {
             if (timer.current) clearTimeout(timer.current);
             pending.current = {};
@@ -582,7 +608,8 @@ export function Compose({
             onClose();
           }}
         >
-          Discard
+          <FootIcon d={TRASH} />
+          <span className="foot-lbl">Discard</span>
         </Button>
       </div>
     </div>
