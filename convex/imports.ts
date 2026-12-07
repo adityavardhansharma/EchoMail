@@ -12,7 +12,7 @@ import { buildSearchText, domainOf, guessKind, htmlToText, normalizeSubject, par
 import { findThread, mergeParticipants } from "./mail";
 import { touchContacts } from "./people";
 
-const importedMessage = v.object({
+export const importedMessage = v.object({
   messageId: v.optional(v.string()),
   inReplyTo: v.optional(v.string()),
   references: v.array(v.string()),
@@ -33,7 +33,7 @@ const importedMessage = v.object({
   starred: v.boolean(),
   listId: v.optional(v.string()),
 });
-type Imported = typeof importedMessage.type;
+export type Imported = typeof importedMessage.type;
 
 function view(i: Doc<"imports">) {
   return { id: i._id, name: i.name, format: i.format, size: i.size, fingerprint: i.fingerprint, placeIn: i.placeIn, status: i.status, offset: i.offset, imported: i.imported, duplicates: i.duplicates, failed: i.failed, error: i.error ?? null, startedAt: i.startedAt, updatedAt: i.updatedAt };
@@ -101,7 +101,19 @@ function syntheticId(m: Imported): string {
   return `<imported-${m.date}-${h.toString(36)}@echomail.invalid>`;
 }
 
-async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"imports">, m: Imported, mine: Map<string, Id<"addresses">>): Promise<"imported" | "duplicate"> {
+export type StoreOptions = {
+  placeIn: "archive" | "inbox";
+  importId?: Id<"imports">; // an .mbox / .eml import
+  resendId?: string; // fetched from Resend (convex/history.ts): also dedupes against live mail and EchoMail's own sends
+  keepFiled?: boolean; // history: a thread you archived or set aside stays there (an .mbox import with Inbox labels brings it back)
+};
+
+/**
+ * Stores one message from the past: threads it, files it and counts its people, without rules, forwards, the
+ * Screener or new-mail state. Shared by file imports and Resend history.
+ */
+export async function storeImported(ctx: MutationCtx, userId: Id<"users">, opts: StoreOptions, m: Imported, mine: Map<string, Id<"addresses">>): Promise<"imported" | "duplicate"> {
+  if (opts.resendId && (await ctx.db.query("messages").withIndex("by_resend", (i) => i.eq("resendId", opts.resendId)).first())) return "duplicate";
   const messageId = m.messageId ?? syntheticId(m);
   const dupe = await ctx.db.query("messages").withIndex("by_message_id", (i) => i.eq("userId", userId).eq("messageId", messageId)).first();
   if (dupe) return "duplicate";
@@ -109,7 +121,7 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
   const out = mine.has(from.address);
   const recipients = [...m.to, ...m.cc, ...m.bcc];
   const addressId = out ? mine.get(from.address) : recipients.map((r) => mine.get(r.address)).find(Boolean);
-  const folder = folderFor(m, out && !m.system.includes("inbox"), imp.placeIn);
+  const folder = folderFor(m, out && !m.system.includes("inbox"), opts.placeIn);
   const unread = out ? false : (m.unread ?? false);
   const text = (m.text || (m.html ? htmlToText(m.html) : "")).slice(0, 200_000);
   const snippet = snippetOf(text);
@@ -117,13 +129,14 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
   const visible = m.attachments.filter((a) => !a.inline);
   const now = Date.now();
 
-  let t = await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
+  // Spam starts its own thread in Spam: it must not slip into (or pull down) a real conversation by subject.
+  let t = folder === "spam" ? null : await findThread(ctx, { userId, addressId, references: m.references, inReplyTo: m.inReplyTo, subjectKey, date: m.date, from, to: m.to, cc: m.cc });
   let threadId: Id<"threads">;
   if (t) {
     threadId = t._id;
     const later = m.date >= t.lastMessageAt;
     // The most "active" place wins: anything in the inbox brings the whole thread there.
-    const nextFolder = folder === "inbox" && (t.folder === "archive" || t.folder === "aside") ? "inbox" : t.folder;
+    const nextFolder = folder === "inbox" && !opts.keepFiled && (t.folder === "archive" || t.folder === "aside") ? "inbox" : t.folder;
     await ctx.db.patch(t._id, {
       folder: nextFolder,
       unread: t.unread || unread,
@@ -190,7 +203,8 @@ async function insertOne(ctx: MutationCtx, userId: Id<"users">, imp: Doc<"import
     folder: t!.folder,
     unread,
     starred: t!.starred,
-    importId: imp._id,
+    ...(opts.importId ? { importId: opts.importId } : {}),
+    ...(opts.resendId ? { resendId: opts.resendId } : {}),
   });
   for (const a of m.attachments) {
     await ctx.db.insert("attachments", { userId, messageId: msgId, filename: a.filename.slice(0, 255) || "file", contentType: a.contentType.slice(0, 200), size: a.size, contentId: a.contentId, inline: a.inline, blob: a.blob, status: "stored", createdAt: now });
@@ -220,7 +234,7 @@ export const addBatch = mutation({
     let imported = 0;
     let duplicates = 0;
     for (const m of a.messages) {
-      if ((await insertOne(ctx, userId, imp, m, mine)) === "imported") imported++;
+      if ((await storeImported(ctx, userId, { placeIn: imp.placeIn, importId: imp._id }, m, mine)) === "imported") imported++;
       else duplicates++;
     }
     await ctx.db.patch(imp._id, { offset: a.offset, imported: imp.imported + imported, duplicates: imp.duplicates + duplicates, failed: imp.failed + (a.failed ?? 0), updatedAt: Date.now() });

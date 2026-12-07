@@ -7,6 +7,7 @@ import { ago } from "../lib/format";
 import { useKeys, useVisibleInterval } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote, Field } from "../ui/kit";
+import { HistoryControl, HistoryPanel, isRunning, useHistoryRuns, useJustFinished, type HistoryRun } from "./ResendHistory";
 
 type Domain = FunctionReturnType<typeof api.domains.list>[number];
 const REGIONS = [
@@ -120,7 +121,7 @@ function NewAddress({ d, startOpen }: { d: Domain; startOpen: boolean }) {
         setError(null);
         try {
           await create({ sessionToken: token, domainId: d.id, localPart: local, displayName: name || undefined });
-          say(`${local.trim().toLowerCase()}@${d.name} is ready`);
+          say(`${local.trim().toLowerCase()}@${d.name} is ready. Checking Resend for its earlier mail…`);
           setLocal("");
           setName("");
         } catch (err) {
@@ -144,8 +145,43 @@ function NewAddress({ d, startOpen }: { d: Domain; startOpen: boolean }) {
           </Button>
         )}
       </div>
+      <span className="hint">Mail Resend still has for this address (it keeps the last 30 days) comes over too.</span>
       <ErrorNote>{error}</ErrorNote>
     </form>
+  );
+}
+
+type Address = Domain["addresses"][number];
+
+function AddressRow({ a, run }: { a: Address; run: HistoryRun | undefined }) {
+  const { token, say, attempt } = useMail();
+  const remove = useMutation(api.domains.removeAddress);
+  const flash = useJustFinished(run);
+  return (
+    <div className={`addr-item ${flash ? "flash" : ""}`}>
+      <div className="addr-row">
+        <span className="g person x" />
+        <span className="mono" title={a.address} data-selectable>
+          {a.address}
+        </span>
+        <span className="d3 truncate">{a.displayName}</span>
+        <span className="flex-1" />
+        <HistoryControl addressId={a.id} address={a.address} run={run} />
+        <Button
+          variant="ghost"
+          className="s reveal"
+          onClick={() =>
+            void attempt(async () => {
+              await remove({ sessionToken: token, addressId: a.id });
+              say(`${a.address} removed. Its mail stays in All Inboxes.`);
+            })
+          }
+        >
+          Remove
+        </Button>
+      </div>
+      {run && isRunning(run) && <HistoryPanel run={run} />}
+    </div>
   );
 }
 
@@ -192,9 +228,9 @@ function DomainOptions({ d }: { d: Domain }) {
 }
 
 function DomainDetail({ d }: { d: Domain }) {
-  const { token, say, attempt } = useMail();
+  const { token, say } = useMail();
   const verify = useAction(api.domainActions.verify);
-  const remove = useMutation(api.domains.removeAddress);
+  const runs = useHistoryRuns();
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   useVisibleInterval(() => setNow(Date.now()), 10_000);
@@ -298,26 +334,7 @@ function DomainDetail({ d }: { d: Domain }) {
             <span className="mono d3">{d.addresses.length}</span>
           </div>
           {d.addresses.map((a) => (
-            <div key={a.id} className="addr-row">
-              <span className="g person x" />
-              <span className="mono" data-selectable>
-                {a.address}
-              </span>
-              <span className="d3 truncate">{a.displayName}</span>
-              <span className="flex-1" />
-              <Button
-                variant="ghost"
-                className="s reveal"
-                onClick={() =>
-                  void attempt(async () => {
-                    await remove({ sessionToken: token, addressId: a.id });
-                    say(`${a.address} removed. Its mail stays in All Inboxes.`);
-                  })
-                }
-              >
-                Remove
-              </Button>
-            </div>
+            <AddressRow key={a.id} a={a} run={runs.get(a.id)} />
           ))}
           <NewAddress d={d} startOpen={d.addresses.length === 0} />
         </section>

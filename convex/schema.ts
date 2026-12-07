@@ -734,6 +734,50 @@ export default defineSchema({
     .index("by_user", ["userId", "startedAt"])
     .index("by_fingerprint", ["userId", "fingerprint"]),
 
+  /**
+   * Fetching an address's earlier mail out of Resend (its last 30 days, received and sent). One run per address
+   * at a time and one active run per user; the rest wait as "queued". Scanning lists Resend's mail and keeps
+   * what belongs to the address as historyItems; fetching stores each item through the import path (no rules,
+   * forwards or notifications). `gen` changes on every (re)start so a stale step stops instead of doubling up.
+   */
+  historyRuns: defineTable({
+    userId: v.id("users"),
+    addressId: v.id("addresses"),
+    address: v.string(),
+    trigger: v.union(v.literal("auto"), v.literal("manual")),
+    status: v.union(v.literal("queued"), v.literal("scanning"), v.literal("fetching"), v.literal("done"), v.literal("failed"), v.literal("cancelled")),
+    phase: v.union(v.literal("received"), v.literal("sent")), // what scanning is listing
+    cursor: v.optional(v.string()), // the last Resend id of the previous page
+    pages: v.number(), // pages listed in the current phase
+    scanned: v.number(), // emails looked at
+    found: v.number(), // items kept
+    done: v.number(), // items handled (imported + duplicates + failed)
+    imported: v.number(),
+    duplicates: v.number(),
+    failed: v.number(),
+    received: v.number(), // imported, by direction
+    sent: v.number(),
+    note: v.optional(v.string()), // something left out on purpose (e.g. sent mail unavailable)
+    error: v.optional(v.string()),
+    gen: v.number(),
+    startedAt: v.number(),
+    updatedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  })
+    .index("by_user", ["userId", "startedAt"])
+    .index("by_user_status", ["userId", "status", "startedAt"])
+    .index("by_address", ["addressId", "startedAt"])
+    .index("by_status", ["status", "updatedAt"]),
+  historyItems: defineTable({
+    runId: v.id("historyRuns"),
+    resendId: v.string(),
+    direction: v.union(v.literal("in"), v.literal("out")),
+    at: v.number(), // Resend's created_at: fetched oldest first so threads build in order
+    state: v.union(v.literal("pending"), v.literal("done")),
+  })
+    .index("by_run", ["runId", "state", "at"])
+    .index("by_run_resend", ["runId", "resendId"]),
+
   /** Someone invited to an address. The owner keeps the mail and the Resend connection. */
   inboxMembers: defineTable({
     addressId: v.id("addresses"),

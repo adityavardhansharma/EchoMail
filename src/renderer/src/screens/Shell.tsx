@@ -8,6 +8,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useSession } from "../lib/session";
 import { lazyScreen, MailProvider, useEcho, useMail, type Box, type Folder, type ThreadRow } from "../lib/mail";
+import { useHistoryAnnouncements } from "../mail/ResendHistory";
 import { useKeys, useVisibleInterval } from "../lib/keys";
 import { offlineBodies, useCached, useOffline, useOfflineStatus } from "../lib/offline";
 import { plural, shortTime, who } from "../lib/format";
@@ -343,6 +344,9 @@ function Window() {
     }
   }, [follow, rows]);
   useEffect(() => setSpecIndex(0), [viewMode]);
+
+  // Earlier mail from Resend: one sentence on the echo line when a fetch ends, from any screen.
+  useHistoryAnnouncements();
 
   // ---------- notifications and badge ----------
   // New mail from the thread store's change feed (no separate query re-sent on every arrival). Mail arrives in

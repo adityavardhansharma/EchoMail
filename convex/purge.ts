@@ -23,6 +23,20 @@ async function blobKey(ctx: Ctx, ref: Doc<"attachments">["blob"], keys: string[]
 }
 
 const steps: [string, Step][] = [
+  // History fetches first: with their runs gone, an in-flight step stores nothing more (and cleans up its files),
+  // so no mail or blob lands after the phases below have passed.
+  [
+    "history",
+    async (ctx, u) => {
+      const runs = await ctx.db.query("historyRuns").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH);
+      for (const r of runs) {
+        // A run goes once its items have; a big one takes a few rounds.
+        const items = await ctx.db.query("historyItems").withIndex("by_run", (i) => i.eq("runId", r._id)).take(BATCH);
+        if (items.length) return drop(ctx, items);
+      }
+      return drop(ctx, runs);
+    },
+  ],
   // Others' access first, so nobody sees half a mailbox.
   ["members", async (ctx, u) => drop(ctx, [...(await ctx.db.query("inboxMembers").withIndex("by_owner", (i) => i.eq("ownerId", u)).take(BATCH)), ...(await ctx.db.query("inboxMembers").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))])],
   ["presence", async (ctx, u) => drop(ctx, await ctx.db.query("presence").withIndex("by_user", (i) => i.eq("userId", u)).take(BATCH))],
