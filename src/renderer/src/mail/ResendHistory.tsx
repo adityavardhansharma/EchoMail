@@ -64,7 +64,6 @@ function Icon({ d, label }: { d: string; label?: string }) {
 }
 /** An arrow into a tray: bring mail in. */
 const FETCH = "M6 1.6v6.1M3.6 5.4 6 7.8l2.4-2.4M1.8 8.6v1.1c0 .4.3.7.7.7h7c.4 0 .7-.3.7-.7V8.6";
-const CHECK = "M2.6 6.3 4.9 8.6 9.4 3.6";
 const RETRY = "M9.6 4.4A4 4 0 1 0 10 7M9.8 1.8v2.8H7";
 
 /** The echo mark, listening: a dot with rings going out. */
@@ -80,7 +79,7 @@ function EchoPulse() {
 
 // ---------- in the address row ----------
 
-/** The right-hand side of an address row: last result, and Fetch / Fetch again / Retry. */
+/** The right-hand side of an address row: Fetch history on hover (Retry stays visible after a failed fetch). */
 export function HistoryControl({ addressId, address, run }: { addressId: Id<"addresses">; address: string; run: HistoryRun | undefined }) {
   const { token, attempt } = useMail();
   const start = useMutation(api.history.start);
@@ -88,55 +87,21 @@ export function HistoryControl({ addressId, address, run }: { addressId: Id<"add
   if (isRunning(run)) return null; // the panel below the row has it
   if (run?.status === "failed")
     return (
-      <span className="flex items-center gap-2">
-        <span className="hist-chip bad" title={run.error ?? undefined}>
-          <span className="hist-diamond" aria-hidden />
-          <span className="hist-lbl">Fetch stopped</span>
-        </span>
-        <Button className="s" onClick={fetch} aria-label={`Retry fetching from Resend for ${address}`}>
-          <Icon d={RETRY} />
-          <span className="hist-lbl">Retry</span>
-        </Button>
-      </span>
-    );
-  const done = run?.status === "done";
-  const title = done
-    ? [
-        `Fetched ${ago(run.finishedAt ?? run.startedAt)}`,
-        `${n(run.received)} received, ${n(run.sent)} sent`,
-        run.duplicates ? `${n(run.duplicates)} already here` : "",
-        run.failed ? `${n(run.failed)} couldn't be read` : "",
-        run.note ?? "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : undefined;
-  return (
-    <span className="flex items-center gap-2">
-      {done && (run.imported > 0 || run.trigger === "manual") && (
-        <span className="hist-chip" title={title}>
-          <Icon d={CHECK} />
-          {run.imported ? (
-            <span>
-              {n(run.imported)}
-              <span className="hist-lbl"> from Resend</span>
-            </span>
-          ) : (
-            <span className="hist-lbl">Up to date</span>
-          )}
-        </span>
-      )}
-      <Button
-        variant="ghost"
-        className={`s ${done ? "reveal" : ""}`}
-        onClick={fetch}
-        title={`Bring over ${local(address)}'s last 30 days from Resend`}
-        aria-label={`${done ? "Fetch again" : "Fetch history"} for ${address}`}
-      >
-        <Icon d={FETCH} />
-        <span className="hist-lbl">{done ? "Fetch again" : "Fetch history"}</span>
+      <Button className="s" onClick={fetch} title={`Last fetch stopped: ${run.error ?? "something went wrong"}`} aria-label={`Retry fetching from Resend for ${address}`}>
+        <Icon d={RETRY} />
+        <span className="hist-lbl">Retry</span>
       </Button>
-    </span>
+    );
+  // The result was said on the echo line when it finished; the row stays quiet and keeps it in the tooltip.
+  const last =
+    run?.status === "done"
+      ? ` · last fetched ${ago(run.finishedAt ?? run.startedAt)}: ${n(run.imported)} new${run.duplicates ? `, ${n(run.duplicates)} already here` : ""}${run.note ? ` · ${run.note}` : ""}`
+      : "";
+  return (
+    <Button variant="ghost" className="s reveal" onClick={fetch} title={`Bring over ${local(address)}'s last 30 days from Resend${last}`} aria-label={`Fetch history for ${address}`}>
+      <Icon d={FETCH} />
+      <span className="hist-lbl">Fetch history</span>
+    </Button>
   );
 }
 

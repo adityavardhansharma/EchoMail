@@ -444,9 +444,6 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
   .addr-item .btn.s { padding: 0 8px; }
 }
 .btn .hist-ico { margin-left: -1px; }
-.hist-chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink-soft); font: 500 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; animation: fade .3s ease-out both; }
-.hist-chip.bad { border-color: var(--edge); color: var(--ink); }
-.hist-diamond { width: 6px; height: 6px; transform: rotate(45deg); background: var(--ink); flex: none; }
 .hist { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0 4px 10px 23px; padding: 11px 10px 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(var(--raised), color-mix(in srgb, var(--raised) 40%, var(--sheet))); box-shadow: inset 0 1px 0 var(--highlight); animation: rise .28s var(--ease-out) both; }
 .hist-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .hist-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; }
