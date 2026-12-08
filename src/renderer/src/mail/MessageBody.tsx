@@ -246,7 +246,19 @@ export function MessageBody({
     [source, allowRemote, urls, palette, showOriginal],
   );
 
-  const frame = useFrameHeight(prepared?.doc ?? null, messageId);
+  // Iframe pooling: unmount off-screen iframes (>500px from viewport) into cached-height placeholders so long
+  // threads & SharedThread don't keep dozens of Blink documents + decoded RGBA textures in RAM simultaneously.
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "500px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [prepared]);
+
+  const frame = useFrameHeight(inView ? (prepared?.doc ?? null) : null, messageId);
 
   useEffect(() => {
     if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks, darkened: prepared.darkened });
@@ -257,18 +269,24 @@ export function MessageBody({
   if (!source || !prepared) return <PlainText text={body.text ?? text ?? ""} />;
   // Until the frame has laid out, size it from its structure; then it takes its content's full height (no inner scroll).
   const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
+  const cachedHeight = frameHeights.get(`${messageId}:${prepared.doc.length}`) ?? null;
+  const resolvedHeight = frame.height ?? cachedHeight ?? estimate;
   const look = prepared.adaptive ? "flush" : prepared.darkened ? "page dark" : "page";
   return (
-    <div className={`mb ${look}`}>
-      <iframe
-        ref={frame.ref}
-        title="Message"
-        // Same-origin only so the app can measure it; with no allow-scripts nothing in the mail can run.
-        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-        referrerPolicy="no-referrer"
-        srcDoc={prepared.doc}
-        style={{ height: frame.height ?? estimate, visibility: frame.shown ? undefined : "hidden" }}
-      />
+    <div ref={hostRef} className={`mb ${look}`}>
+      {inView ? (
+        <iframe
+          ref={frame.ref}
+          title="Message"
+          // Same-origin only so the app can measure it; with no allow-scripts nothing in the mail can run.
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+          referrerPolicy="no-referrer"
+          srcDoc={prepared.doc}
+          style={{ height: resolvedHeight, visibility: frame.shown ? undefined : "hidden" }}
+        />
+      ) : (
+        <div style={{ height: resolvedHeight }} aria-hidden />
+      )}
     </div>
   );
 }
