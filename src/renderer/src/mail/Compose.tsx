@@ -14,7 +14,7 @@ import { Button } from "../ui/kit";
 type Fields = { to: string; cc: string; bcc: string; subject: string; body: string; fromAddressId: Id<"addresses"> | null; fromAliasId: Id<"aliases"> | null; followUpDays: number };
 
 /** Address field with ranked suggestions from people you've written with. */
-function RecipientInput({ value, onChange, label, inputRef }: { value: string; onChange: (v: string) => void; label: string; inputRef?: React.Ref<HTMLInputElement> }) {
+const RecipientInput = memo(function RecipientInput({ value, onChange, label, inputRef }: { value: string; onChange: (v: string) => void; label: string; inputRef?: React.Ref<HTMLInputElement> }) {
   const { token } = useMail();
   const [focused, setFocused] = useState(false);
   const [hi, setHi] = useState(0);
@@ -85,7 +85,7 @@ function RecipientInput({ value, onChange, label, inputRef }: { value: string; o
       )}
     </span>
   );
-}
+});
 
 /** Ctrl+; — templates replace the subject when it's empty; snippets go in at the cursor. */
 function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | "snippet"; subject: string | null; body: string }) => void; onClose: () => void }) {
@@ -157,7 +157,7 @@ const MAX_TOTAL = 30 * 1024 * 1024;
 type FromValue = { addressId: Id<"addresses"> | null; aliasId: Id<"aliases"> | null };
 
 /** Our own select: addresses and aliases, keyboard-driven, never a native widget. */
-function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromValue) => void }) {
+const FromPicker = memo(function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromValue) => void }) {
   const { token } = useMail();
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
   const aliases = useQuery(api.aliases.sendable, { sessionToken: token }) ?? [];
@@ -210,7 +210,7 @@ function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromV
       )}
     </span>
   );
-}
+});
 
 export function Compose({
   draftId,
