@@ -80,9 +80,9 @@ async function start(): Promise<Conn | null> {
     stateDir: app.getPath("userData"), // import-sources.json lives here, shared with the TypeScript fallback
     key,
     convexUrl,
-    // Least recently used first out. Bodies and attachments are re-fetched on demand; most reading is recent mail.
-    maxBlobBytes: 512 * 1024 * 1024,
-    maxImgBytes: 128 * 1024 * 1024,
+    // Tightly bounded LRU disk cache (80 MiB total max; Edge/R2 serves misses directly without hoarding disk).
+    maxBlobBytes: 48 * 1024 * 1024,
+    maxImgBytes: 32 * 1024 * 1024,
     storageHosts: storageHosts(),
     allowLoopbackStorage: !app.isPackaged,
   };
@@ -143,11 +143,13 @@ export async function helper(): Promise<Conn | null> {
   return starting;
 }
 
-/** Starts the helper in the background and stops it when the app quits. */
+/** Registers cleanup without eagerly spawning the helper; it starts lazily on first actual use. */
 export function initHelper(): void {
   app.on("will-quit", stopHelper);
-  void helper();
 }
+
+/** True when the helper daemon is already running (avoids waking it solely for optional caches). */
+export const isHelperRunning = (): boolean => conn !== null;
 
 /** The helper's process id while it runs (the benchmark counts its memory). */
 export const helperPid = (): number | null => child?.pid ?? null;
