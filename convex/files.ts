@@ -1,10 +1,10 @@
-"use node";
-// Private files: every link is checked for ownership and expires after ~5 minutes.
+// Private files: every link is checked for ownership and expires after ~5 minutes (or coarse Edge bucket).
+// Runs in Convex's default V8 runtime (no "use node" cold start).
 import { v } from "convex/values";
 import { action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { getBlobBytes, headR2Size, ownsUploadKey, signedUrl, uploadTarget as target, type UploadTarget } from "./lib/storage";
+import { getBodyHtml, headR2Size, ownsUploadKey, signedUrl, uploadTarget as target, type UploadTarget } from "./lib/storage";
 import { blobRef } from "./schema";
 
 type Fail = { ok: false; error: string };
@@ -22,7 +22,11 @@ async function signedUrlsHandler(
   if (a.attachmentIds.length > 100) return { ok: false, error: "Too many files at once." };
   const atts = await ctx.runQuery(internal.fileData.ownedAttachments, { userId, ids: a.attachmentIds });
   const urls: Record<string, string> = {};
-  for (const at of atts) if (at.blob) urls[at.id] = await signedUrl(ctx, at.blob, { filename: at.filename, download: a.download });
+  await Promise.all(
+    atts.map(async (at) => {
+      if (at.blob) urls[at.id] = await signedUrl(ctx, at.blob, { filename: at.filename, download: a.download });
+    }),
+  );
   return { ok: true, urls, expiresAt: Date.now() + 270_000 };
 }
 
@@ -35,7 +39,7 @@ const UPLOAD_MAX_BYTES = 60 * 1024 * 1024;
 const ATTACH_LIMIT_BYTES = 30 * 1024 * 1024;
 
 export const uploadTarget = action({
-  args: { sessionToken: v.string(), size: v.optional(v.number()), contentType: v.optional(v.string()) },
+  args: { sessionToken: v.string(), size: v.optional(v.number()), contentType: v.optional(v.string()), preferEdge: v.optional(v.boolean()) },
   handler: async (ctx, a): Promise<{ ok: true; target: UploadTarget } | Fail> => {
     const userId = await userOf(ctx, a.sessionToken);
     if (!userId) return { ok: false, error: "You're signed out. Sign in again." };
@@ -44,7 +48,13 @@ export const uploadTarget = action({
     }
     return {
       ok: true,
-      target: await target(ctx, userId, a.size ? { size: a.size, contentType: a.contentType || "application/octet-stream" } : undefined),
+      target: await target(
+        ctx,
+        userId,
+        a.size || a.preferEdge
+          ? { size: a.size, contentType: a.contentType || "application/octet-stream", preferEdge: a.preferEdge, maxBytes: ATTACH_LIMIT_BYTES }
+          : undefined,
+      ),
     };
   },
 });
@@ -82,6 +92,6 @@ export const loadBody = action({
     if (!userId) return { ok: false, error: "You're signed out. Sign in again." };
     const blob = await ctx.runQuery(internal.fileData.bodyBlob, { userId, messageId: a.messageId });
     if (!blob) return { ok: false, error: "This message has no stored body." };
-    return { ok: true, html: new TextDecoder().decode(await getBlobBytes(ctx, blob)) };
+    return { ok: true, html: await getBodyHtml(ctx, blob) };
   },
 });

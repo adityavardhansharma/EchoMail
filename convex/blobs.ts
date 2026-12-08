@@ -14,20 +14,23 @@ const target = v.object({ id: v.string(), blob: blobRef, contentType: v.string()
 export const targets = internalQuery({
   args: { userId: v.id("users"), items: v.array(item) },
   handler: async (ctx, { userId, items }) => {
-    const out = [];
-    for (const it of items) {
-      if (it.kind === "att") {
-        const id = ctx.db.normalizeId("attachments", it.id);
-        const a = id ? await ctx.db.get(id) : null;
-        if (a && a.status === "stored" && a.blob && (await canRead(ctx, userId, a.userId, a.messageId)))
-          out.push({ id: it.id, blob: a.blob, contentType: a.contentType, size: a.size, filename: a.filename });
-      } else {
-        const id = ctx.db.normalizeId("messages", it.id);
-        const m = id ? await ctx.db.get(id) : null;
-        if (m && m.bodyBlob && (await canRead(ctx, userId, m.userId, m._id))) out.push({ id: it.id, blob: m.bodyBlob, contentType: "text/html; charset=utf-8", size: 0 });
-      }
-    }
-    return out;
+    const found = await Promise.all(
+      items.map(async (it) => {
+        if (it.kind === "att") {
+          const id = ctx.db.normalizeId("attachments", it.id);
+          const a = id ? await ctx.db.get(id) : null;
+          if (a && a.status === "stored" && a.blob && (await canRead(ctx, userId, a.userId, a.messageId)))
+            return { id: it.id, blob: a.blob, contentType: a.contentType, size: a.size, filename: a.filename };
+        } else {
+          const id = ctx.db.normalizeId("messages", it.id);
+          const m = id ? await ctx.db.get(id) : null;
+          if (m && m.bodyBlob && (await canRead(ctx, userId, m.userId, m._id)))
+            return { id: it.id, blob: m.bodyBlob, contentType: "text/html; charset=utf-8", size: 0 };
+        }
+        return null;
+      }),
+    );
+    return found.filter((x): x is NonNullable<typeof x> => x !== null);
   },
   returns: v.array(target),
 });
