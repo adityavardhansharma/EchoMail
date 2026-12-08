@@ -1,9 +1,10 @@
 // Shared inboxes: the team view of one address (status tabs, assignee, notes, who's here) and Settings › Team.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { useQuery as useCachedQuery } from "convex-helpers/react/cache";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { ago, initials, longTime, plural, shortTime } from "../lib/format";
+import { ago, initials, longTime, plural, shortTime, who } from "../lib/format";
 import { useKeys, useVisibleInterval } from "../lib/keys";
 import { errorText, useMail } from "../lib/mail";
 import { Button, ErrorNote, Kbd } from "../ui/kit";
@@ -22,13 +23,19 @@ const STATUS_WORD = { open: "Open", pending: "Pending", done: "Done" } as const;
 
 function SharedThread({ threadId, onReply, onStatus }: { threadId: Id<"threads">; onReply: (mode: ReplyMode) => void; onStatus: (s: "open" | "pending" | "done") => void }) {
   const { token, attempt, say } = useMail();
-  const t = useQuery(api.shared.thread, { sessionToken: token, threadId });
+  // Separate presence subscription + body-free threadMeta: 10s heartbeats no longer re-send message bodies!
+  const t = useCachedQuery(api.shared.threadMeta, { sessionToken: token, threadId });
+  const presence = useQuery(api.shared.presence, { sessionToken: token, threadId }) ?? [];
   const assign = useMutation(api.shared.assign);
   const addNote = useMutation(api.shared.addNote);
   const removeNote = useMutation(api.shared.removeNote);
   const heartbeat = useMutation(api.shared.heartbeat);
   const [note, setNote] = useState("");
   const [picking, setPicking] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  useLayoutEffect(() => setExpanded(new Set()), [threadId]);
+  const openAtStart = useRef<{ threadId: string; first: string | null } | null>(null);
+  if (t && openAtStart.current?.threadId !== t.id) openAtStart.current = { threadId: t.id, first: t.messages.find((m) => m.unread)?.id ?? null };
 
   // Presence: say we're here every 10 s while the window shows, and that we left.
   useEffect(() => {
@@ -85,7 +92,7 @@ function SharedThread({ threadId, onReply, onStatus }: { threadId: Id<"threads">
           )}
         </span>
         <span className="flex-1" />
-        {t.presence.map((p) => (
+        {presence.map((p) => (
           <span key={p.username} className={`tg ${p.state === "replying" ? "x" : "h"}`} title={`${p.username} is ${p.state}`}>
             <span className="h-1.5 w-1.5 rounded-full bg-ink" />
             {p.username} {p.state === "replying" ? "replying" : "viewing"}
@@ -109,9 +116,20 @@ function SharedThread({ threadId, onReply, onStatus }: { threadId: Id<"threads">
           <h1 className="sub" data-selectable>
             {t.subject}
           </h1>
-          {t.messages.map((m) => (
-            <MessageCard key={m.id} m={m} onReply={() => onReply("reply")} loadKey={0} kind={t.kind} />
-          ))}
+          {t.messages.map((m) => {
+            const open = m.id === last.id || m.id === openAtStart.current?.first || expanded.has(m.id);
+            if (!open)
+              return (
+                <button key={m.id} className="cm" onClick={() => setExpanded((s) => new Set(s).add(m.id))}>
+                  <span className="av">{initials(m.from)}</span>
+                  <span className="nm">{who(m.from)}</span>
+                  <span className="e1 flex-1">{m.snippet}</span>
+                  {m.attachments.some((a) => !a.inline) && <span className="tg">files</span>}
+                  <span className="mono d3">{longTime(m.date)}</span>
+                </button>
+              );
+            return <MessageCard key={m.id} m={m} onReply={() => onReply("reply")} loadKey={0} kind={t.kind} />;
+          })}
           {canWrite && last && (
             <div className="mt-2 flex gap-2 pl-[34px]">
               <Button keys={["R"]} onClick={() => onReply("reply")}>

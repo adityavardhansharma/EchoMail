@@ -124,53 +124,38 @@ function ownSurface(e: Element): string | null {
 }
 
 /**
- * The background an element sits on (its own or the nearest ancestor's). Memoized per element: a whole tree costs
- * one look at each element instead of a walk to the top for every one.
+ * Single top-down pass over the DOM tree: propagates each element's inherited light/brand surface down the stack
+ * in O(1) per node (no querySelectorAll scans, no ancestor walks, no memo Maps or Sets).
  */
-function surface(el: Element | null, stop: Element, memo: Map<Element, string | null>): string | null {
-  // Iterative (deeply nested mail mustn't overflow the stack): walk up to the first element with a known or own
-  // background, then record the answer for every element passed on the way.
-  const path: Element[] = [];
-  let found: string | null = null;
-  for (let e = el; e && e !== stop.parentElement; e = e.parentElement) {
-    const known = memo.get(e);
-    if (known !== undefined) {
-      found = known;
-      break;
-    }
-    path.push(e);
-    const own = ownSurface(e);
-    if (own) {
-      found = own;
-      break;
-    }
-  }
-  for (const e of path) memo.set(e, found);
-  return found;
-}
-
-/**
- * A surface that stays as it is on dark (a bright brand button) and is light enough that its own text was chosen
- * to be dark: that text must stay dark too, or it ends up light-on-bright.
- */
-function onKeptSurface(el: Element, body: Element, base: DarkBase, memo: Map<Element, string | null>): boolean {
-  const bg = surface(el, body, memo);
-  return !!bg && darkenColor(bg, "bg", base) === bg && (lightness(bg) ?? 0) > 0.35;
-}
-
-/** Remaps every color the mail sets: style attributes, stylesheets, and the old bgcolor / font color attributes. */
 export function darkenTree(body: HTMLElement, base: DarkBase): void {
-  // Decide which text keeps its color before any background is rewritten.
-  const memo = new Map<Element, string | null>();
-  const keepText = new Set<Element>(Array.from(body.querySelectorAll("[style],font[color]")).filter((el) => onKeptSurface(el, body, base, memo)));
-  for (const el of Array.from(body.querySelectorAll("[style]"))) {
-    const css = el.getAttribute("style") ?? "";
-    el.setAttribute("style", keepText.has(el) ? darkenCss(css, base, ["text"]) : darkenCss(css, base));
-  }
-  for (const st of Array.from(body.querySelectorAll("style"))) st.textContent = darkenCss(st.textContent ?? "", base);
-  for (const el of Array.from(body.querySelectorAll("[bgcolor]"))) el.setAttribute("bgcolor", darkenColor(el.getAttribute("bgcolor") ?? "", "bg", base));
-  for (const el of Array.from(body.querySelectorAll("font[color]"))) {
-    if (!keepText.has(el)) el.setAttribute("color", darkenColor(el.getAttribute("color") ?? "", "text", base));
+  const stack: Array<{ el: Element; bg: string | null }> = [{ el: body, bg: null }];
+  while (stack.length) {
+    const { el, bg: parentBg } = stack.pop()!;
+    const own = ownSurface(el);
+    const effectiveBg = own ?? parentBg;
+    // Push children before mutating attributes so they see the original inherited surface.
+    const children = el.children;
+    for (let i = children.length - 1; i >= 0; i--) {
+      stack.push({ el: children[i], bg: effectiveBg });
+    }
+    const keepText = !!effectiveBg && darkenColor(effectiveBg, "bg", base) === effectiveBg && (lightness(effectiveBg) ?? 0) > 0.35;
+    const tag = el.tagName;
+    if (tag === "STYLE") {
+      el.textContent = darkenCss(el.textContent ?? "", base);
+      continue;
+    }
+    const css = el.getAttribute("style");
+    if (css) {
+      el.setAttribute("style", keepText ? darkenCss(css, base, ["text"]) : darkenCss(css, base));
+    }
+    const bgcolor = el.getAttribute("bgcolor");
+    if (bgcolor) {
+      el.setAttribute("bgcolor", darkenColor(bgcolor, "bg", base));
+    }
+    if (tag === "FONT" && !keepText) {
+      const color = el.getAttribute("color");
+      if (color) el.setAttribute("color", darkenColor(color, "text", base));
+    }
   }
 }
 

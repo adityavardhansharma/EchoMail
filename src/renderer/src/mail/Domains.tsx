@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation } from "convex/react";
+import { useQuery } from "convex-helpers/react/cache";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -345,6 +346,9 @@ function DomainDetail({ d }: { d: Domain }) {
   );
 }
 
+let lastDomainsRefresh = 0;
+const DOMAINS_REFRESH_COOLDOWN_MS = 5 * 60_000;
+
 export function Domains() {
   const { token, say } = useMail();
   const domains = useQuery(api.domains.list, { sessionToken: token });
@@ -353,8 +357,10 @@ export function Domains() {
   const [adding, setAdding] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  // Pull from Resend when the screen opens (domains added in Resend's dashboard show up too).
+  // Pull from Resend at most once every 5 minutes when revisiting the Domains screen.
   useEffect(() => {
+    if (Date.now() - lastDomainsRefresh < DOMAINS_REFRESH_COOLDOWN_MS) return;
+    lastDomainsRefresh = Date.now();
     let alive = true;
     setSyncing(true);
     void refresh({ sessionToken: token }).then((r) => {

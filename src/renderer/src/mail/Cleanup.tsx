@@ -1,7 +1,8 @@
 // Cleanup: who sends you the most, how much of it you read, and one key to stop it.
 // Never deletes: "clear" marks mail done (Z undoes), "block" sends it to Spam (Z undoes).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation } from "convex/react";
+import { useQuery } from "convex-helpers/react/cache";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";

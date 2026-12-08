@@ -26,27 +26,33 @@ const DRAG_READY_BYTES = 5 * 1024 * 1024;
 
 function AttachmentChip({ a }: { a: Attachment }) {
   const { token, say } = useMail();
-  const helper = useHelper();
+  const helper = useHelper(!a.url && !a.downloadUrl);
   const sign = useAction(api.files.signedUrls);
   const dragToken = useRef<string | null>(null);
   const preparing = useRef(false);
   const url = useCallback(async (download: boolean) => {
+    const direct = download ? a.downloadUrl : a.url;
+    if (direct) return direct;
     const r = await sign({ sessionToken: token, attachmentIds: [a.id], download });
     if (!r.ok) {
       say(r.error);
       return null;
     }
     return r.urls[a.id] ?? null;
-  }, [a.id, say, sign, token]);
+  }, [a.id, a.url, a.downloadUrl, say, sign, token]);
 
   async function prepare() {
     if (dragToken.current || preparing.current) return;
     preparing.current = true;
     try {
-      if (helper) dragToken.current = await window.echo.files.prepareDragAttachment(a.id, a.filename);
-      if (!dragToken.current) {
-        const u = await url(true);
-        if (u) dragToken.current = await window.echo.files.prepareDrag(u, a.filename);
+      if (a.downloadUrl) {
+        dragToken.current = await window.echo.files.prepareDrag(a.downloadUrl, a.filename);
+      } else {
+        if (helper) dragToken.current = await window.echo.files.prepareDragAttachment(a.id, a.filename);
+        if (!dragToken.current) {
+          const u = await url(true);
+          if (u) dragToken.current = await window.echo.files.prepareDrag(u, a.filename);
+        }
       }
     } finally {
       preparing.current = false;
@@ -90,7 +96,11 @@ function AttachmentChip({ a }: { a: Attachment }) {
         className="s ghost"
         aria-label={`Save ${a.filename}`}
         onClick={async () => {
-          let r = helper ? await window.echo.files.saveAttachment(a.id, a.filename) : null;
+          let r = a.downloadUrl
+            ? await window.echo.files.saveAs(a.downloadUrl, a.filename)
+            : helper
+              ? await window.echo.files.saveAttachment(a.id, a.filename)
+              : null;
           if (!r || r.error === "unavailable") {
             const u = await url(true);
             if (!u) return;
@@ -326,6 +336,7 @@ export function MessageCard({
         html={m.html}
         text={m.text ?? m.snippet}
         bodyInStorage={m.bodyInStorage}
+        bodyUrl={m.bodyUrl}
         bodyIncluded={m.bodyIncluded}
         attachments={m.attachments}
         allowRemote={allowRemote}
@@ -493,7 +504,7 @@ export function ThreadView({
             </div>
           )}
           <SubjectTitle threadId={t.id} subject={t.subject} realSubject={t.realSubject} editKey={renameKey} />
-          <MergedBanner threadId={t.id} onSeparated={onOpenThread} />
+          {t.hasMerges && <MergedBanner threadId={t.id} onSeparated={onOpenThread} />}
           {(() => {
             const h = [...t.messages].reverse().find((m) => m.highlight)?.highlight;
             return h ? <HighlightCard h={h} /> : null;

@@ -14,7 +14,7 @@ import { Button } from "../ui/kit";
 type Fields = { to: string; cc: string; bcc: string; subject: string; body: string; fromAddressId: Id<"addresses"> | null; fromAliasId: Id<"aliases"> | null; followUpDays: number };
 
 /** Address field with ranked suggestions from people you've written with. */
-function RecipientInput({ value, onChange, label, inputRef }: { value: string; onChange: (v: string) => void; label: string; inputRef?: React.Ref<HTMLInputElement> }) {
+const RecipientInput = memo(function RecipientInput({ value, onChange, label, inputRef }: { value: string; onChange: (v: string) => void; label: string; inputRef?: React.Ref<HTMLInputElement> }) {
   const { token } = useMail();
   const [focused, setFocused] = useState(false);
   const [hi, setHi] = useState(0);
@@ -85,7 +85,7 @@ function RecipientInput({ value, onChange, label, inputRef }: { value: string; o
       )}
     </span>
   );
-}
+});
 
 /** Ctrl+; — templates replace the subject when it's empty; snippets go in at the cursor. */
 function TemplatePicker({ onPick, onClose }: { onPick: (t: { kind: "template" | "snippet"; subject: string | null; body: string }) => void; onClose: () => void }) {
@@ -157,7 +157,7 @@ const MAX_TOTAL = 30 * 1024 * 1024;
 type FromValue = { addressId: Id<"addresses"> | null; aliasId: Id<"aliases"> | null };
 
 /** Our own select: addresses and aliases, keyboard-driven, never a native widget. */
-function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromValue) => void }) {
+const FromPicker = memo(function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromValue) => void }) {
   const { token } = useMail();
   const addresses = useQuery(api.domains.addresses, { sessionToken: token }) ?? [];
   const aliases = useQuery(api.aliases.sendable, { sessionToken: token }) ?? [];
@@ -210,7 +210,7 @@ function FromPicker({ value, onChange }: { value: FromValue; onChange: (v: FromV
       )}
     </span>
   );
-}
+});
 
 export function Compose({
   draftId,
@@ -236,6 +236,7 @@ export function Compose({
   const save = useMutation(api.drafts.save);
   const discard = useMutation(api.drafts.discard);
   const attach = useAction(api.files.attachUpload);
+  const attachReceipt = useMutation(api.drafts.attachReceipt);
   const detach = useMutation(api.drafts.detach);
   const uploadTarget = useAction(api.files.uploadTarget);
   const send = useAction(api.sendActions.send);
@@ -338,31 +339,47 @@ export function Compose({
         setError("Attachments can add up to 30 MB per email.");
         return;
       }
-      for (const file of files) {
-        setUploads((u) => [...u, file.name]);
-        try {
-          const type = file.type || "application/octet-stream";
-          const t = await uploadTarget({ sessionToken: token, size: file.size, contentType: type });
-          if (!t.ok) throw new Error(t.error);
-          let blob: { kind: "r2"; key: string } | { kind: "convex"; storageId: Id<"_storage"> };
-          if (t.target.kind === "r2") {
-            const res = await fetch(t.target.url, { method: "PUT", body: file, headers: { "Content-Type": type } });
-            if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
-            blob = { kind: "r2", key: t.target.key };
-          } else {
-            const res = await fetch(t.target.url, { method: "POST", body: file, headers: { "Content-Type": type } });
-            if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
-            blob = { kind: "convex", storageId: ((await res.json()) as { storageId: Id<"_storage"> }).storageId };
+      // Upload files in parallel (using direct Cloudflare Edge Worker + signed receipt when configured).
+      await Promise.all(
+        files.map(async (file) => {
+          setUploads((u) => [...u, file.name]);
+          try {
+            const type = file.type || "application/octet-stream";
+            const t = await uploadTarget({ sessionToken: token, size: file.size, contentType: type, preferEdge: true });
+            if (!t.ok) throw new Error(t.error);
+            if (t.target.kind === "edge") {
+              const res = await fetch(t.target.url, { method: "PUT", body: file, headers: { "Content-Type": type } });
+              if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
+              const body = (await res.json()) as { ok: boolean; key: string; size: number; contentType: string; exp: number; sig: string; error?: string };
+              if (!body.ok) throw new Error(body.error ?? "Upload failed.");
+              await attachReceipt({
+                sessionToken: token,
+                draftId,
+                filename: file.name,
+                receipt: { key: body.key, size: body.size, contentType: body.contentType, exp: body.exp, sig: body.sig },
+              });
+            } else {
+              let blob: { kind: "r2"; key: string } | { kind: "convex"; storageId: Id<"_storage"> };
+              if (t.target.kind === "r2") {
+                const res = await fetch(t.target.url, { method: "PUT", body: file, headers: { "Content-Type": type } });
+                if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
+                blob = { kind: "r2", key: t.target.key };
+              } else {
+                const res = await fetch(t.target.url, { method: "POST", body: file, headers: { "Content-Type": type } });
+                if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
+                blob = { kind: "convex", storageId: ((await res.json()) as { storageId: Id<"_storage"> }).storageId };
+              }
+              await attach({ sessionToken: token, draftId, blob, filename: file.name, size: file.size, contentType: type });
+            }
+          } catch (e) {
+            setError(`${file.name}: ${errorText(e)}`);
+          } finally {
+            setUploads((u) => u.filter((n) => n !== file.name));
           }
-          await attach({ sessionToken: token, draftId, blob, filename: file.name, size: file.size, contentType: type });
-        } catch (e) {
-          setError(`${file.name}: ${errorText(e)}`);
-        } finally {
-          setUploads((u) => u.filter((n) => n !== file.name));
-        }
-      }
+        }),
+      );
     },
-    [attach, draft?.attachments, draftId, token, uploadTarget],
+    [attach, attachReceipt, draft?.attachments, draftId, token, uploadTarget],
   );
 
   /** Send goes through the undo window (Settings › undo send); a time picks send later. */

@@ -6,29 +6,40 @@ import { isPrepared, prepareMessageHtml, type Palette } from "../lib/sanitize";
 import { useMail } from "../lib/mail";
 import { blobUrl, useBody, useHelper } from "../lib/threadData";
 
-type Att = { id: Id<"attachments">; inline: boolean; contentId: string | null; status: string };
+type Att = { id: Id<"attachments">; inline: boolean; contentId: string | null; status: string; url?: string | null };
 
 /**
- * Where this message's inline images come from. With the native helper: the local cache (echoblob:), so no
- * signing round trip and nothing expires. Without it: signed links, refreshed before they expire. Never blocks
- * the body for good: a failed signing shows the mail without those images.
+ * Where this message's inline images come from:
+ * 1. Direct Cloudflare Edge URL (`a.url`) minted inside threadMeta: 0 Convex actions, 0 Go helper spawn.
+ * 2. Local helper cache (`echoblob:`) when Edge URLs aren't configured.
+ * 3. Signed links fallback (non-blocking: HTML renders immediately and updates once links arrive).
  */
 function useInlineUrls(atts: Att[], needed: boolean) {
   const { token } = useMail();
-  const helper = useHelper();
+  const inlineAtts = useMemo(() => atts.filter((a) => a.inline && a.contentId && a.status === "stored"), [atts]);
+  const direct = useMemo(() => {
+    if (!inlineAtts.length) return {};
+    const allHaveEdge = inlineAtts.every((a) => !!a.url);
+    if (!allHaveEdge) return null;
+    const byCid: Record<string, string> = {};
+    for (const a of inlineAtts) byCid[a.contentId!] = a.url!;
+    return byCid;
+  }, [inlineAtts]);
+  const needFallback = needed && inlineAtts.length > 0 && direct === null;
+  const helper = useHelper(needFallback);
   const sign = useAction(api.files.signedUrls);
-  const ids = useMemo(() => atts.filter((a) => a.inline && a.contentId && a.status === "stored").map((a) => a.id), [atts]);
+  const ids = useMemo(() => inlineAtts.map((a) => a.id), [inlineAtts]);
   const cached = useMemo(() => {
+    if (direct !== null) return direct;
     if (!helper) return null;
     const byCid: Record<string, string> = {};
-    for (const a of atts) if (a.inline && a.contentId && a.status === "stored") byCid[a.contentId] = blobUrl("att", a.id);
+    for (const a of inlineAtts) byCid[a.contentId!] = blobUrl("att", a.id);
     return byCid;
-  }, [helper, atts]);
+  }, [direct, helper, inlineAtts]);
   const [urls, setUrls] = useState<Record<string, string>>({});
-  const [settled, setSettled] = useState(false);
   const key = ids.join(",");
   useEffect(() => {
-    if (helper !== false || !needed || !ids.length) return;
+    if (direct !== null || helper !== false || !needed || !ids.length) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
@@ -37,14 +48,12 @@ function useInlineUrls(atts: Att[], needed: boolean) {
         if (!alive) return;
         if (r.ok) {
           const byCid: Record<string, string> = {};
-          for (const a of atts) if (a.contentId && r.urls[a.id]) byCid[a.contentId] = r.urls[a.id];
+          for (const a of inlineAtts) if (a.contentId && r.urls[a.id]) byCid[a.contentId] = r.urls[a.id];
           setUrls((old) => (JSON.stringify(Object.keys(old).sort()) === JSON.stringify(Object.keys(byCid).sort()) && Object.keys(old).length ? old : byCid));
           timer = setTimeout(load, Math.max(30_000, r.expiresAt - Date.now() - 20_000));
         }
       } catch {
         /* offline or failed: show the mail without these images */
-      } finally {
-        if (alive) setSettled(true);
       }
     };
     void load();
@@ -53,9 +62,9 @@ function useInlineUrls(atts: Att[], needed: boolean) {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, needed, token, helper]);
-  if (cached) return { urls: cached, loading: false };
-  return { urls, loading: needed && ids.length > 0 && (helper === null || (!settled && Object.keys(urls).length === 0)) };
+  }, [key, needed, token, helper, direct]);
+  // Never block HTML rendering while inline image links resolve.
+  return { urls: cached ?? urls };
 }
 
 /** The app's live colors (they follow the system theme), so undesigned mail reads like the rest of the app. */
@@ -207,6 +216,7 @@ export function MessageBody({
   html,
   text,
   bodyInStorage,
+  bodyUrl,
   bodyIncluded,
   attachments,
   allowRemote,
@@ -217,6 +227,8 @@ export function MessageBody({
   html: string | null;
   text: string | null;
   bodyInStorage: boolean;
+  /** Optional direct Cloudflare Edge URL minted inside threadMeta. */
+  bodyUrl?: string | null;
   /** False when the thread came without bodies (mail.threadMeta): the body is fetched (and cached) here. */
   bodyIncluded?: boolean;
   attachments: Att[];
@@ -225,16 +237,28 @@ export function MessageBody({
   showOriginal?: boolean;
   onStats: (s: BodyStats) => void;
 }) {
-  const body = useBody({ messageId, html, text, bodyInStorage, bodyIncluded });
+  const body = useBody({ messageId, html, text, bodyInStorage, bodyUrl, bodyIncluded });
   const source = body.html;
-  const { urls, loading } = useInlineUrls(attachments, !!source);
+  const { urls } = useInlineUrls(attachments, !!source);
   const palette = usePalette();
   const prepared = useMemo(
-    () => (source && !loading ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls, palette, darken: !showOriginal }) : null),
-    [source, loading, allowRemote, urls, palette, showOriginal],
+    () => (source ? prepareMessageHtml(source, { allowRemote, proxy: window.echo.imageProxy, inline: urls, palette, darken: !showOriginal }) : null),
+    [source, allowRemote, urls, palette, showOriginal],
   );
 
-  const frame = useFrameHeight(prepared?.doc ?? null, messageId);
+  // Iframe pooling: unmount off-screen iframes (>500px from viewport) into cached-height placeholders so long
+  // threads & SharedThread don't keep dozens of Blink documents + decoded RGBA textures in RAM simultaneously.
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "500px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [prepared]);
+
+  const frame = useFrameHeight(inView ? (prepared?.doc ?? null) : null, messageId);
 
   useEffect(() => {
     if (prepared) onStats({ trackers: prepared.trackers, heldImages: prepared.heldImages, mismatchedLinks: prepared.mismatchedLinks, darkened: prepared.darkened });
@@ -245,18 +269,24 @@ export function MessageBody({
   if (!source || !prepared) return <PlainText text={body.text ?? text ?? ""} />;
   // Until the frame has laid out, size it from its structure; then it takes its content's full height (no inner scroll).
   const estimate = Math.min(1800, Math.max(prepared.adaptive ? 24 : 120, prepared.heightHint));
+  const cachedHeight = frameHeights.get(`${messageId}:${prepared.doc.length}`) ?? null;
+  const resolvedHeight = frame.height ?? cachedHeight ?? estimate;
   const look = prepared.adaptive ? "flush" : prepared.darkened ? "page dark" : "page";
   return (
-    <div className={`mb ${look}`}>
-      <iframe
-        ref={frame.ref}
-        title="Message"
-        // Same-origin only so the app can measure it; with no allow-scripts nothing in the mail can run.
-        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-        referrerPolicy="no-referrer"
-        srcDoc={prepared.doc}
-        style={{ height: frame.height ?? estimate, visibility: frame.shown ? undefined : "hidden" }}
-      />
+    <div ref={hostRef} className={`mb ${look}`}>
+      {inView ? (
+        <iframe
+          ref={frame.ref}
+          title="Message"
+          // Same-origin only so the app can measure it; with no allow-scripts nothing in the mail can run.
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+          referrerPolicy="no-referrer"
+          srcDoc={prepared.doc}
+          style={{ height: resolvedHeight, visibility: frame.shown ? undefined : "hidden" }}
+        />
+      ) : (
+        <div style={{ height: resolvedHeight }} aria-hidden />
+      )}
     </div>
   );
 }

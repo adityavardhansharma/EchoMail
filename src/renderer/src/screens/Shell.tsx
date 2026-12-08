@@ -18,7 +18,8 @@ import { AccountMenu } from "../mail/AccountMenu";
 import { EmptyStage, NothingOpen, type StageShape } from "../mail/Empty";
 import { ThreadList } from "../mail/ThreadList";
 import { ThreadView, lastMessageId, type ReplyMode } from "../mail/ThreadView";
-import { ThreadPrefetch, useThread } from "../lib/threadData";
+import { ThreadPrefetch, clearBodyCache, useThread } from "../lib/threadData";
+import { clearPreparedCache } from "../lib/sanitize";
 import { Compose } from "../mail/Compose";
 import { KeyMap, Palette, type Command } from "../mail/Overlays";
 import { KindPicker, LabelPicker, WhenPicker } from "../mail/Pickers";
@@ -202,7 +203,16 @@ function Window() {
   const searchInput = useRef<HTMLInputElement>(null);
 
   const offline = useOffline();
-  const offlineStatus = useOfflineStatus();
+  const [sleeping, setSleeping] = useState(false);
+  useEffect(() => {
+    return window.echo?.onSleep?.((s) => {
+      setSleeping(s);
+      if (s) {
+        clearBodyCache();
+        clearPreparedCache();
+      }
+    });
+  }, []);
   const username = useCached("username", me?.username);
   const convex = useConvex();
   const settings = useCached("settings", useQuery(api.settings.get, { sessionToken: token }));
@@ -1141,7 +1151,7 @@ function Window() {
             />
           )}
         </div>
-        {rightPane}
+        {!sleeping && rightPane}
       </div>
     );
 
@@ -1289,17 +1299,9 @@ function Window() {
           )}
         </main>
       </div>
-      <ThreadPrefetch ids={neighbors} />
+      {!sleeping && <ThreadPrefetch ids={neighbors} />}
       <footer className="echo" role="status" aria-live="polite">
-        {!offline.online && (
-          <span className="echo-mode offline" title={offline.reading ? "Reading what this computer kept. Changes sync when the connection is back." : "Turn on Offline reading in Settings to keep recent mail on this computer."}>
-            Offline
-            <span className="font-normal text-ink-soft">
-              {offline.reading && offlineStatus.savedAt ? ` · mail saved ${shortTime(offlineStatus.savedAt)}` : offline.reading ? "" : " · offline reading is off"}
-              {offline.outbox.length ? ` · ${offline.outbox.length} in the outbox` : ""}
-            </span>
-          </span>
-        )}
+        <OfflineStatusBadge />
         <EchoLine
           idle={
             focus ? (
@@ -1613,9 +1615,26 @@ function EchoLine({ idle }: { idle: ReactNode }) {
   );
 }
 
+/** Isolated offline badge so `savedAt`/`kept` updates never re-render Shell.Window. */
+function OfflineStatusBadge() {
+  const offline = useOffline();
+  const offlineStatus = useOfflineStatus();
+  if (offline.online) return null;
+  return (
+    <span className="echo-mode offline" title={offline.reading ? "Reading what this computer kept. Changes sync when the connection is back." : "Turn on Offline reading in Settings to keep recent mail on this computer."}>
+      Offline
+      <span className="font-normal text-ink-soft">
+        {offline.reading && offlineStatus.savedAt ? ` · mail saved ${shortTime(offlineStatus.savedAt)}` : offline.reading ? "" : " · offline reading is off"}
+        {offline.outbox.length ? ` · ${offline.outbox.length} in the outbox` : ""}
+      </span>
+    </span>
+  );
+}
+
 /**
  * The search field. It keeps what's typed to itself, so a keystroke re-renders only this; the window hears about
- * the query once it settles (120 ms). `current` mirrors the text for the window's shortcuts; `seed` sets it from outside.
+ * the query immediately (for 0 ms local matching; server requests debounce naturally). `current` mirrors the text
+ * for the window's shortcuts; `seed` sets it from outside.
  */
 function SearchBox({
   inputRef,
@@ -1646,8 +1665,8 @@ function SearchBox({
   useEffect(() => {
     current.current = query;
     onHasQuery(!!query);
-    const t = setTimeout(() => onSettled(query.trim()), 120);
-    return () => clearTimeout(t);
+    // Immediate handoff for <1 ms memoized local search (useSearch debounces the Convex server request).
+    onSettled(query.trim());
   }, [query, current, onHasQuery, onSettled]);
   return (
     <div className="ph h-[56px]">

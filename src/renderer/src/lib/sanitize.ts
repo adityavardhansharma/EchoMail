@@ -73,17 +73,8 @@ export function linkMismatch(text: string, href: string): string | null {
 
 const PAINTS = /(^|[;{\s])background(-color|-image)?\s*:\s*(?!\s*(transparent|none|inherit|initial)\s*(!important)?\s*(;|}|$))/i;
 
-/**
- * Mail that paints its own backgrounds or lays itself out on a fixed-width canvas was designed for a light page
- * and keeps it. Everything else (people writing to people) is drawn in the app's colors.
- */
-function isDesigned(body: HTMLElement): boolean {
-  if (body.querySelector("[bgcolor],[background]")) return true;
-  for (const el of Array.from(body.querySelectorAll("[style]"))) if (PAINTS.test(el.getAttribute("style") ?? "")) return true;
-  for (const st of Array.from(body.querySelectorAll("style"))) if (PAINTS.test(st.textContent ?? "")) return true;
-  for (const t of Array.from(body.querySelectorAll("table[width]"))) if (Number(t.getAttribute("width")) >= 400) return true;
-  return false;
-}
+const BLOCK_TAGS = new Set(["P", "DIV", "TR", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
+const HEADING_TAGS = new Set(["H1", "H2", "H3"]);
 
 const SAFE_LINK = /^(https?:|mailto:)/i;
 const REMOTE = /^https?:\/\//i;
@@ -133,8 +124,14 @@ const purifiers = new WeakMap<object, ReturnType<typeof createDOMPurify>>();
  * kept, so no copy of a large body is made) and then by the options that shape the result. Bounded by bytes.
  */
 const prepared = new Map<string, Map<string, Prepared>>();
-const PREPARED_BYTES = 24 * 1024 * 1024;
+const PREPARED_BYTES = 10 * 1024 * 1024;
 let preparedBytes = 0;
+
+/** Flush prepared HTML cache (called on tray sleep or sign-out). */
+export function clearPreparedCache(): void {
+  prepared.clear();
+  preparedBytes = 0;
+}
 
 const optionsKey = (o: PrepareOptions) => JSON.stringify([o.allowRemote, o.proxy, o.inline, o.palette ?? null, o.darken ?? true]);
 
@@ -185,79 +182,134 @@ function prepareUncached(html: string, opts: PrepareOptions): Prepared {
     ALLOW_DATA_ATTR: false,
   }) as unknown as HTMLElement;
 
-  const designed = isDesigned(body);
-  const adaptive = !!opts.palette && !designed;
-  const p = opts.palette;
-  const darkened: Prepared["darkened"] = p?.dark && designed && opts.darken !== false ? (Array.from(body.querySelectorAll("style")).some((st) => hasOwnDarkMode(st.textContent ?? "")) ? "own" : "auto") : null;
   const counts = { held: 0, trackers: 0 };
   let mismatchedLinks = 0;
-  const doc = body.ownerDocument;
+  let designed = false;
+  let ownDark = false;
+  let blocks = 0;
+  let shown = 0;
+  let held = 0;
+  let breaks = 0;
+  let headings = 0;
 
-  for (const img of Array.from(body.querySelectorAll("img"))) {
-    const src = (img.getAttribute("src") ?? "").trim();
-    if (src.toLowerCase().startsWith("cid:")) {
-      const u = opts.inline[src.slice(4).replace(/^<|>$/g, "")];
-      if (u) img.setAttribute("src", u);
-      else img.remove();
-      continue;
-    }
-    if (src.startsWith("data:image/")) continue;
-    if (!REMOTE.test(src)) {
-      img.remove();
-      continue;
-    }
-    if (looksLikeTracker({ src, width: img.getAttribute("width"), height: img.getAttribute("height"), style: img.getAttribute("style") })) {
-      counts.trackers++;
-      img.remove();
-      continue;
-    }
-    if (opts.allowRemote) {
-      img.setAttribute("src", opts.proxy ? opts.proxy + encodeURIComponent(src) : src);
-    } else {
-      counts.held++;
-      img.removeAttribute("src");
-      img.setAttribute("data-held", "");
-    }
-  }
+  // Single-pass DOM walk: replaces ~15 separate querySelectorAll traversals across design detection, image/tracker
+  // rewriting, CSS URL rewriting, link checking, and height-hint counting.
+  const toRemove: Element[] = [];
+  const stack: Element[] = [body];
+  while (stack.length) {
+    const el = stack.pop()!;
+    const children = el.children;
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
 
-  for (const el of Array.from(body.querySelectorAll("[style]"))) {
-    const s = unescapeCss(el.getAttribute("style") ?? "");
-    if (/url\(|image-set\(/i.test(s)) {
-      el.setAttribute("style", rewriteCssUrls(s, opts, counts, { width: el.getAttribute("width"), height: el.getAttribute("height"), style: s }));
+    const tag = el.tagName;
+    if (BLOCK_TAGS.has(tag)) blocks++;
+    if (HEADING_TAGS.has(tag)) headings++;
+    if (tag === "BR") breaks++;
+
+    if (!designed) {
+      if (el.hasAttribute("bgcolor") || el.hasAttribute("background")) designed = true;
+      else if (tag === "TABLE" && Number(el.getAttribute("width")) >= 400) designed = true;
     }
-  }
-  for (const el of Array.from(body.querySelectorAll("[background]"))) {
-    const bg = el.getAttribute("background") ?? "";
-    el.removeAttribute("background");
-    if (REMOTE.test(bg)) {
-      if (looksLikeTracker({ src: bg, width: el.getAttribute("width"), height: el.getAttribute("height"), style: el.getAttribute("style") })) {
+
+    if (tag === "STYLE") {
+      const rawCss = el.textContent ?? "";
+      if (!designed && PAINTS.test(rawCss)) designed = true;
+      if (!ownDark && hasOwnDarkMode(rawCss)) ownDark = true;
+      el.textContent = rewriteCssUrls(unescapeCss(rawCss).replace(/@import[^;]+;?/gi, ""), opts, counts);
+      continue;
+    }
+
+    const styleAttr = el.getAttribute("style");
+    if (styleAttr) {
+      if (!designed && PAINTS.test(styleAttr)) designed = true;
+      if (/url\(|image-set\(|\\/i.test(styleAttr)) {
+        const s = unescapeCss(styleAttr);
+        if (/url\(|image-set\(/i.test(s)) {
+          el.setAttribute("style", rewriteCssUrls(s, opts, counts, { width: el.getAttribute("width"), height: el.getAttribute("height"), style: s }));
+        }
+      }
+    }
+
+    if (el.hasAttribute("background")) {
+      const bg = el.getAttribute("background") ?? "";
+      el.removeAttribute("background");
+      if (REMOTE.test(bg)) {
+        if (looksLikeTracker({ src: bg, width: el.getAttribute("width"), height: el.getAttribute("height"), style: el.getAttribute("style") })) {
+          counts.trackers++;
+        } else if (opts.allowRemote) {
+          el.setAttribute("style", `${el.getAttribute("style") ?? ""};background-image:url("${opts.proxy ? opts.proxy + encodeURIComponent(bg) : bg}")`);
+        } else {
+          counts.held++;
+        }
+      }
+    }
+
+    if (tag === "IMG") {
+      const src = (el.getAttribute("src") ?? "").trim();
+      if (src.toLowerCase().startsWith("cid:")) {
+        const u = opts.inline[src.slice(4).replace(/^<|>$/g, "")];
+        if (u) {
+          el.setAttribute("src", u);
+          el.setAttribute("loading", "lazy");
+          el.setAttribute("decoding", "async");
+          shown++;
+        } else {
+          toRemove.push(el);
+        }
+        continue;
+      }
+      if (src.startsWith("data:image/")) {
+        el.setAttribute("loading", "lazy");
+        el.setAttribute("decoding", "async");
+        shown++;
+        continue;
+      }
+      if (!REMOTE.test(src)) {
+        toRemove.push(el);
+        continue;
+      }
+      if (looksLikeTracker({ src, width: el.getAttribute("width"), height: el.getAttribute("height"), style: el.getAttribute("style") })) {
         counts.trackers++;
-      } else if (opts.allowRemote) {
-        el.setAttribute("style", `${el.getAttribute("style") ?? ""};background-image:url("${opts.proxy ? opts.proxy + encodeURIComponent(bg) : bg}")`);
+        toRemove.push(el);
+        continue;
+      }
+      if (opts.allowRemote) {
+        el.setAttribute("src", opts.proxy ? opts.proxy + encodeURIComponent(src) : src);
+        el.setAttribute("loading", "lazy");
+        el.setAttribute("decoding", "async");
+        shown++;
       } else {
         counts.held++;
+        el.removeAttribute("src");
+        el.setAttribute("data-held", "");
+        held++;
+      }
+      continue;
+    }
+
+    if (tag === "A") {
+      const href = (el.getAttribute("href") ?? "").trim();
+      if (!SAFE_LINK.test(href)) {
+        el.removeAttribute("href");
+      } else {
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+        const other = /^https?:/i.test(href) ? linkMismatch(el.textContent ?? "", href) : null;
+        if (other) {
+          mismatchedLinks++;
+          el.setAttribute("title", `Careful: this link goes to ${other}\n${href}`);
+          el.setAttribute("data-mismatch", "");
+        } else {
+          el.setAttribute("title", href);
+        }
       }
     }
   }
-  for (const st of Array.from(body.querySelectorAll("style"))) {
-    st.textContent = rewriteCssUrls(unescapeCss(st.textContent ?? "").replace(/@import[^;]+;?/gi, ""), opts, counts);
-  }
+  for (const el of toRemove) el.remove();
 
-  for (const a of Array.from(body.querySelectorAll("a"))) {
-    const href = (a.getAttribute("href") ?? "").trim();
-    if (!SAFE_LINK.test(href)) {
-      a.removeAttribute("href");
-      continue;
-    }
-    a.setAttribute("target", "_blank");
-    a.setAttribute("rel", "noopener noreferrer");
-    const other = /^https?:/i.test(href) ? linkMismatch(a.textContent ?? "", href) : null;
-    if (other) {
-      mismatchedLinks++;
-      a.setAttribute("title", `Careful: this link goes to ${other}\n${href}`);
-      a.setAttribute("data-mismatch", "");
-    } else a.setAttribute("title", href);
-  }
+  const p = opts.palette;
+  const adaptive = !!p && !designed;
+  const darkened: Prepared["darkened"] = p?.dark && designed && opts.darken !== false ? (ownDark ? "own" : "auto") : null;
 
   const inlineOrigins = new Set<string>();
   for (const u of Object.values(opts.inline)) {
@@ -272,15 +324,7 @@ function prepareUncached(html: string, opts: PrepareOptions): Prepared {
   const imgSrc = ["data:", ...(opts.allowRemote ? [opts.proxy ? opts.proxy.split(":")[0] + ":" : "https: http:"] : []), ...inlineOrigins].join(" ");
   const csp = `default-src 'none'; img-src ${imgSrc}; style-src 'unsafe-inline'; font-src data:`;
   if (darkened === "auto" && p) darkenTree(body, { bgL: lightness(p.bg) ?? 0.08, inkL: lightness(p.ink) ?? 0.93 });
-  const wrap = doc.createElement("div");
-  wrap.appendChild(body);
   const text = (body.textContent ?? "").replace(/\s+/g, " ").trim();
-  // The frame can't be measured from outside (no same-origin), so estimate its height from its structure.
-  const blocks = body.querySelectorAll("p,div,tr,li,h1,h2,h3,h4,h5,h6,blockquote,pre,hr").length;
-  const shown = body.querySelectorAll("img:not([data-held])").length;
-  const held = body.querySelectorAll("img[data-held]").length;
-  const breaks = body.querySelectorAll("br").length;
-  const headings = body.querySelectorAll("h1,h2,h3").length;
   // Undesigned mail sits flush with the page (no margin), so its estimate can be tight; a little extra is invisible.
   const heightHint = adaptive
     ? Math.round(8 + (Math.ceil(text.length / 90) + breaks + Math.min(blocks, 400) * 0.6) * 23 + shown * 220 + held * 28)
