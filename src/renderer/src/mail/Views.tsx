@@ -6,6 +6,7 @@ import { longTime, shortTime, who } from "../lib/format";
 import { useMail, type Kind, type ThreadRow } from "../lib/mail";
 import { Button, Kbd } from "../ui/kit";
 import { MessageBody } from "./MessageBody";
+import { useThread } from "../lib/threadData";
 import { Glyph, RowView } from "./ThreadList";
 
 export type ViewMode = "classic" | "tabs" | "streams" | "split" | "sections";
@@ -163,8 +164,7 @@ export function SectionsList({
 // ---------- The Feed: newsletters as a readable scrolling feed ----------
 
 function FeedItem({ r, current, onOpen }: { r: ThreadRow; current: boolean; onOpen: () => void }) {
-  const { token } = useMail();
-  const t = useQuery(api.mail.thread, current ? { sessionToken: token, threadId: r.id } : "skip");
+  const t = useThread(current ? r.id : null);
   const m = t?.messages[t.messages.length - 1];
   const words = (m?.text ?? r.snippet).split(/\s+/).length;
   return (
@@ -181,7 +181,17 @@ function FeedItem({ r, current, onOpen }: { r: ThreadRow; current: boolean; onOp
       <h2 className="mt-2 mb-2 text-[20px] leading-[26px] font-semibold tracking-[-0.02em]">{r.subject}</h2>
       {current && m ? (
         <>
-          <MessageBody messageId={m.id} html={m.html} text={m.text ?? m.snippet} bodyInStorage={m.bodyInStorage} attachments={m.attachments} allowRemote={m.imagesAllowed} onStats={() => undefined} />
+          <MessageBody
+            messageId={m.id}
+            html={m.html}
+            text={m.text ?? m.snippet}
+            bodyInStorage={m.bodyInStorage}
+            bodyUrl={m.bodyUrl}
+            bodyIncluded={m.bodyIncluded}
+            attachments={m.attachments}
+            allowRemote={m.imagesAllowed}
+            onStats={() => undefined}
+          />
           <div className="mt-3 flex gap-2">
             <Button className="s" keys={["↵"]} onClick={onOpen}>
               Open full issue
