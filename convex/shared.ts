@@ -107,14 +107,22 @@ export const mine = query({
     const ids = new Map<Id<"addresses">, TeamRole>();
     for (const m of owned) ids.set(m.addressId, "owner");
     for (const m of joined) if (m.status === "active") ids.set(m.addressId, m.role);
-    const inboxes = [];
-    for (const [addressId, r] of ids) {
-      const address = await ctx.db.get(addressId);
-      if (!address) continue;
-      const open = await ctx.db.query("threads").withIndex("by_address_team", (i) => i.eq("addressId", addressId).eq("teamStatus", undefined)).take(500);
-      const mineOpen = open.filter((t) => t.assigneeId === userId && t.folder !== "trash" && t.folder !== "spam").length;
-      inboxes.push({ addressId, address: address.address, role: r, owner: (await username(ctx, address.userId)) ?? "", open: open.filter((t) => t.folder !== "trash" && t.folder !== "spam").length, mine: mineOpen });
-    }
+    const inboxes = (
+      await Promise.all(
+        [...ids.entries()].map(async ([addressId, r]) => {
+          const address = await ctx.db.get(addressId);
+          if (!address) return null;
+          const [openUndef, openExplicit, ownerName] = await Promise.all([
+            ctx.db.query("threads").withIndex("by_address_team", (i) => i.eq("addressId", addressId).eq("teamStatus", undefined)).take(500),
+            ctx.db.query("threads").withIndex("by_address_team", (i) => i.eq("addressId", addressId).eq("teamStatus", "open")).take(500),
+            username(ctx, address.userId),
+          ]);
+          const open = [...openUndef, ...openExplicit].filter((t) => t.folder !== "trash" && t.folder !== "spam");
+          const mineOpen = open.filter((t) => t.assigneeId === userId).length;
+          return { addressId, address: address.address, role: r, owner: ownerName ?? "", open: open.length, mine: mineOpen };
+        }),
+      )
+    ).filter((x): x is NonNullable<typeof x> => x !== null);
     const invites = [];
     for (const m of joined) {
       if (m.status !== "invited") continue;
@@ -150,6 +158,54 @@ export const list = query({
     ts.sort((x, y) => y.lastMessageAt - x.lastMessageAt);
     const rows = await Promise.all(ts.slice(0, 200).map((t) => teamRow(ctx, t)));
     return { role: access.role, address: access.address.address, rows };
+  },
+});
+
+/** Shared thread metadata without presence or heavy bodies (so 10s presence heartbeats never re-send bodies). */
+export const threadMeta = query({
+  args: { sessionToken: v.string(), threadId: v.id("threads") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const found = await threadAccess(ctx, userId, a.threadId);
+    if (!found?.access) return null;
+    const { thread: t, access } = found;
+    const [payload, notes, members, ownerName, assigneeName] = await Promise.all([
+      threadPayload(ctx, t, { bodies: false, inlineSmallBodies: true }),
+      ctx.db.query("threadNotes").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect(),
+      ctx.db.query("inboxMembers").withIndex("by_address", (i) => i.eq("addressId", access.address._id)).collect(),
+      username(ctx, access.address.userId),
+      username(ctx, t.assigneeId),
+    ]);
+    const activeMembers = members.filter((m) => m.status === "active");
+    const team = [
+      { userId: access.address.userId, username: ownerName ?? "", role: "owner" as TeamRole },
+      ...(await Promise.all(activeMembers.map(async (m) => ({ userId: m.userId, username: (await username(ctx, m.userId)) ?? "", role: m.role })))),
+    ];
+    return {
+      ...payload,
+      role: access.role,
+      assignee: assigneeName,
+      assigneeId: t.assigneeId ?? null,
+      teamStatus: t.teamStatus ?? "open",
+      team,
+      me: userId,
+      notes: await Promise.all(notes.map(async (n) => ({ id: n._id, author: (await username(ctx, n.authorId)) ?? "?", mine: n.authorId === userId, body: n.body, at: n.at }))),
+    };
+  },
+});
+
+/** Separate tiny live presence query so 10s heartbeats only transmit a few dozen bytes. */
+export const presence = query({
+  args: { sessionToken: v.string(), threadId: v.id("threads") },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return [];
+    const found = await threadAccess(ctx, userId, a.threadId);
+    if (!found?.access) return [];
+    const since = Date.now() - PRESENCE_MS;
+    const here = await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", a.threadId).gt("at", since)).collect();
+    return Promise.all(here.filter((p) => p.userId !== userId).map(async (p) => ({ username: (await username(ctx, p.userId)) ?? "?", state: p.state })));
   },
 });
 
