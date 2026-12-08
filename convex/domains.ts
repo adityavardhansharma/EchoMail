@@ -198,11 +198,14 @@ export const getOwned = internalQuery({
   },
 });
 
-/** Domains still waiting on DNS, for the periodic check. */
+/** Domains still waiting on DNS, for the periodic check (indexed by status, skips verified domains). */
 export const unverified = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const all = await ctx.db.query("domains").collect();
-    return all.filter((d) => d.status !== "verified").map((d) => ({ userId: d.userId, resendId: d.resendId }));
+    const statuses = ["not_started", "pending", "temporary_failure", "failed"] as const;
+    const groups = await Promise.all(
+      statuses.map((st) => ctx.db.query("domains").withIndex("by_status", (q) => q.eq("status", st)).take(200)),
+    );
+    return groups.flat().map((d) => ({ userId: d.userId, resendId: d.resendId }));
   },
 });
