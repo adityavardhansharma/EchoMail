@@ -10,7 +10,7 @@ import { internalMutation as rawInternalMutation, mutation as rawMutation, type 
 
 const triggers = new Triggers<DataModel>();
 
-export type Counters = Omit<Doc<"userCounters">, "_id" | "_creationTime" | "userId" | "building">;
+export type Counters = Omit<Doc<"userCounters">, "_id" | "_creationTime" | "userId" | "building" | "aliasesOn">;
 
 export function emptyCounters(): Counters {
   return { inboxUnread: 0, inboxVisible: 0, byAddress: {}, byKind: {}, later: 0, aside: 0, snoozed: 0, screener: 0, spam: 0, labels: [], drafts: 0, scheduled: 0 };
@@ -72,7 +72,7 @@ async function applyDelta(
       if (row.createdAt < job.start && row.createdAt > upTo) return;
     }
   }
-  const { _id, _creationTime, userId: _u, building: _b, ...cur } = doc;
+  const { _id, _creationTime, userId: _u, building: _b, aliasesOn: _a, ...cur } = doc;
   const next: Counters = { ...cur, byAddress: { ...cur.byAddress }, byKind: { ...cur.byKind }, labels: cur.labels.map((l) => ({ ...l })) };
   edit(next);
   if (same(cur, next)) return;
@@ -128,6 +128,31 @@ triggers.register("messages", async (ctx, change) => {
   if (a.folder === b.folder && a.threadId === b.threadId && a.addressId === b.addressId && a.hasAttachments === b.hasAttachments) return;
   const s = await ctx.innerDb.query("searchDocs").withIndex("by_message", (q) => q.eq("messageId", change.id)).unique();
   if (s) await ctx.innerDb.patch(s._id, { folder: b.folder, threadId: b.threadId, addressId: b.addressId, hasAttachments: b.hasAttachments });
+});
+
+// Active alias count on userCounters: only writes when an alias turns on/off or is added/removed (not on every email).
+triggers.register("aliases", async (ctx, change) => {
+  const wasOn = change.oldDoc?.status === "on";
+  const nowOn = change.newDoc?.status === "on";
+  if (wasOn === nowOn) return;
+  const userId = (change.newDoc ?? change.oldDoc).userId;
+  const doc = await ctx.innerDb.query("userCounters").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+  if (!doc || doc.aliasesOn === undefined) return;
+  await ctx.innerDb.patch(doc._id, { aliasesOn: Math.max(0, doc.aliasesOn + (nowOn ? 1 : -1)) });
+});
+
+// Per-status contact counts on lists: only writes when a contact is added/removed or changes status (not on opens/clicks).
+triggers.register("listContacts", async (ctx, change) => {
+  const oldSt = change.oldDoc?.status;
+  const newSt = change.newDoc?.status;
+  if (oldSt === newSt) return;
+  const listId = (change.newDoc ?? change.oldDoc).listId;
+  const list = await ctx.innerDb.get(listId);
+  if (!list?.counts) return;
+  const next = { ...list.counts };
+  if (oldSt) next[oldSt] = Math.max(0, next[oldSt] - 1);
+  if (newSt) next[newSt] = next[newSt] + 1;
+  await ctx.innerDb.patch(list._id, { counts: next });
 });
 
 // Delta sync: append each change to a thread's list row to the user's change log (convex/sync.ts reads it).

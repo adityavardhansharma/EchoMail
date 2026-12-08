@@ -2,7 +2,7 @@
 // Only actions call these; nothing here is reachable from the app directly.
 import { v } from "convex/values";
 import { internalQuery } from "./_generated/server";
-import { internalMutation } from "./functions";
+import { emptyCounters, internalMutation } from "./functions";
 import { encrypted } from "./schema";
 import { WEBHOOK_EVENTS_VERSION } from "./lib/resend";
 
@@ -40,6 +40,7 @@ export const createUser = internalMutation({
     if (taken) return { ok: false as const, reason: "taken" as const };
     const now = Date.now();
     const userId = await ctx.db.insert("users", { username: a.username, passwordHash: a.passwordHash, createdAt: now });
+    await ctx.db.insert("userCounters", { userId, ...emptyCounters(), aliasesOn: 0 });
     await ctx.db.insert("resendConnections", { userId, ...a.connection, status: "ok", connectedAt: now, eventsVersion: WEBHOOK_EVENTS_VERSION });
     for (const codeHash of a.recoveryHashes) await ctx.db.insert("recoveryCodes", { userId, codeHash });
     return { ok: true as const, userId };
