@@ -8,6 +8,7 @@
 // People who don't want it turn off "Keep running when closed"; "Open at login" starts it hidden in the background.
 import { app, BrowserWindow } from "electron";
 import { execFile } from "node:child_process";
+import { IPC } from "../shared/ipc";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -66,9 +67,35 @@ export function hasTray(): Promise<boolean> {
   });
 }
 
+const TRAY_SLEEP_MS = 30_000;
+let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+let sleeping = false;
+
+function scheduleSleep(win: BrowserWindow): void {
+  if (sleepTimer) clearTimeout(sleepTimer);
+  sleepTimer = setTimeout(() => {
+    sleepTimer = null;
+    if (win.isDestroyed() || win.isVisible()) return;
+    sleeping = true;
+    win.webContents.send(IPC.windowSleep, true);
+  }, TRAY_SLEEP_MS);
+}
+
+function wakeFromSleep(win: BrowserWindow): void {
+  if (sleepTimer) {
+    clearTimeout(sleepTimer);
+    sleepTimer = null;
+  }
+  if (sleeping && !win.isDestroyed()) {
+    sleeping = false;
+    win.webContents.send(IPC.windowSleep, false);
+  }
+}
+
 /** Brings a hidden or minimized window back. */
 export function reveal(win: BrowserWindow | null): void {
   if (!win || win.isDestroyed()) return;
+  wakeFromSleep(win);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -76,6 +103,8 @@ export function reveal(win: BrowserWindow | null): void {
 
 /** Closing the main window hides it, unless a real quit is under way or staying open is off (or has nowhere to go). */
 export function keepOnClose(win: BrowserWindow): void {
+  win.on("hide", () => scheduleSleep(win));
+  win.on("show", () => wakeFromSleep(win));
   win.on("close", (e) => {
     if (quitting || !load().keepRunning) return;
     if (process.platform === "darwin") {

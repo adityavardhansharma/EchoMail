@@ -15,12 +15,14 @@ import { bootMark } from "./boot";
 
 /** Bumped when the stored shape changes; an older copy on disk is ignored. */
 const STORE_VERSION = 1;
-/** Threads kept on disk between launches. Older ones are fetched when a list reaches them. */
-export const PERSIST_MAX = 5000;
+/** Threads kept in the gzipped boot snapshot (~250 KB on disk). Older ones are fetched on demand. */
+export const PERSIST_MAX = 1500;
+/** Hard RAM ceiling for thread rows so scrolling Archive never grows memory unboundedly. */
+const RAM_MAX = 2500;
+/** Background cold-start top-up target (1 extra page behind FIRST_PAGE, not 5,000 rows). */
+const BACKFILL_MAX = 600;
 const FIRST_PAGE = 150;
-const PAGE = 500;
-const KV_NS = "sync";
-const KV_KEY = "threads";
+const PAGE = 450;
 /** An optimistic change the server never confirms (a failed or lost mutation) is dropped after this. */
 const OVERLAY_MS = 20_000;
 
@@ -75,11 +77,27 @@ class ThreadStore {
     this.emit();
   }
 
+  /** Evicts oldest non-inbox rows if RAM exceeds RAM_MAX. */
+  private trimRam() {
+    if (this.rows.size <= RAM_MAX) return;
+    const dropCandidates = [...this.rows.values()]
+      .filter((r) => r.folder !== "inbox" && r.folder !== "later" && r.folder !== "aside" && r.folder !== "snoozed" && r.folder !== "screener")
+      .sort((a, b) => a.lastMessageAt - b.lastMessageAt);
+    let excess = this.rows.size - RAM_MAX;
+    for (const r of dropCandidates) {
+      if (excess <= 0) break;
+      this.rows.delete(r.id);
+      excess--;
+    }
+    if (excess > 0) this.complete = false;
+  }
+
   /** Adds an older page (the threads were already held or are older than everything held). */
   addPage(rows: SyncRow[], cursor: string | null, complete: boolean) {
     for (const r of rows) if (!this.rows.has(r.id)) this.rows.set(r.id, r);
     this.cursor = cursor;
     this.complete = complete;
+    this.trimRam();
     this.emit();
   }
 
@@ -90,7 +108,10 @@ class ThreadStore {
   merge(rows: SyncRow[]) {
     let added = 0;
     for (const r of rows) if (!this.rows.has(r.id)) (this.rows.set(r.id, r), added++);
-    if (added) this.emit();
+    if (added) {
+      this.trimRam();
+      this.emit();
+    }
   }
 
   /** Applies server changes in order; each one settles any optimistic change waiting on that thread. */
@@ -221,28 +242,35 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
   const head = useSyncExternalStore(threadStore.subscribe, () => threadStore.head);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Start: the copy on disk and the server's first page race; the first to arrive fills the store.
+  // Start: read the pre-warmed gzipped boot snapshot from Main first (<2 ms, no Go helper spawn, no wasted
+  // Convex snapshot query on warm boot). Only hit api.sync.snapshot when no valid snapshot exists on disk.
   useEffect(() => {
-    let done = false;
+    let alive = true;
     const gen = threadStore.generation;
-    const fromServer = async () => {
-      const p = await convex.query(api.sync.snapshot, { sessionToken: token, paginationOpts: { numItems: FIRST_PAGE, cursor: null } });
-      if (done || gen !== threadStore.generation) return;
-      done = true;
-      threadStore.load(p.page, p.head, p.isDone ? null : p.continueCursor, p.isDone);
-    };
-    const fromDisk = async () => {
-      const raw = await window.echo.offline.kv.get(KV_NS, KV_KEY).catch(() => null);
-      if (!raw || done || gen !== threadStore.generation) return;
-      const s = JSON.parse(raw) as Persisted;
-      if (s.v !== STORE_VERSION || done || gen !== threadStore.generation) return;
-      done = true;
-      threadStore.load(s.rows, s.head, s.cursor, s.complete, "disk");
-    };
-    void fromDisk().catch(() => undefined);
-    void fromServer().catch(() => undefined);
+    void (async () => {
+      try {
+        const raw = await window.echo?.boot?.read?.().catch(() => null);
+        if (!alive || gen !== threadStore.generation) return;
+        if (raw) {
+          const s = JSON.parse(raw) as Persisted;
+          if (s.v === STORE_VERSION && Array.isArray(s.rows) && s.rows.length > 0) {
+            threadStore.load(s.rows, s.head, s.cursor, s.complete, "disk");
+            return;
+          }
+        }
+      } catch {
+        /* corrupt snapshot: fall through to server */
+      }
+      try {
+        const p = await convex.query(api.sync.snapshot, { sessionToken: token, paginationOpts: { numItems: FIRST_PAGE, cursor: null } });
+        if (!alive || gen !== threadStore.generation) return;
+        threadStore.load(p.page, p.head, p.isDone ? null : p.continueCursor, p.isDone, "server");
+      } catch {
+        /* offline on cold boot */
+      }
+    })();
     return () => {
-      done = true;
+      alive = false;
       // Signed out (or another account): nothing of this session's mail stays in memory, and nothing pending can
       // write it back to disk after sign-out wiped it.
       threadStore.clear();
@@ -267,7 +295,7 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     threadStore.apply(feed.changes, feed.head);
   }, [feed, convex, token]);
 
-  // The copy on disk: rewritten when the window has nothing better to do, at most every few seconds.
+  // The boot snapshot: written gzipped+encrypted in Main when idle (at most every 4s, never spawns Go helper).
   const version = useSyncExternalStore(threadStore.subscribe, threadStore.getVersion);
   const written = useRef(0);
   useEffect(() => {
@@ -278,7 +306,7 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
         () => {
           if (!threadStore.ready) return; // cleared meanwhile (signed out)
           written.current = threadStore.version;
-          void window.echo.offline.kv.put(KV_NS, KV_KEY, JSON.stringify(threadStore.persisted())).catch(() => undefined);
+          void window.echo?.boot?.write?.(JSON.stringify(threadStore.persisted())).catch(() => undefined);
         },
         { timeout: 10_000 },
       );
@@ -289,9 +317,10 @@ export function SyncProvider({ token, children }: { token: string; children: Rea
     };
   }, [ready, version]);
 
-  // Fill in older threads behind the first page, in the background, up to what's kept on disk.
+  // Fill one compact page behind FIRST_PAGE (up to BACKFILL_MAX = 600) for fast local search & folder switches,
+  // without hammering Convex for 5,000 rows eagerly on boot.
   useEffect(() => {
-    if (!ready || threadStore.complete || !threadStore.cursor || threadStore.all().length >= PERSIST_MAX) return;
+    if (!ready || threadStore.complete || !threadStore.cursor || threadStore.all().length >= BACKFILL_MAX) return;
     const idle = requestIdleCallback(() => void loadPage(convex, token, PAGE), { timeout: 3000 });
     return () => cancelIdleCallback(idle);
   }, [ready, version, convex, token]);

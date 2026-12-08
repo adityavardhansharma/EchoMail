@@ -6,6 +6,7 @@ import { connectResend } from "./oauth";
 import { clearSession, getDeviceId, getSession, sessionToken, setSession } from "./sessionStore";
 import { spawn } from "node:child_process";
 import { clearOfflineCache, readOfflineCache, writeOfflineCache } from "./offlineCache";
+import { clearBootCache, prewarmBootCache, readBootCache, writeBootCache } from "./bootCache";
 import { initDragCleanup, isStorageUrl, prepareDrag, prepareDragAttachment, saveAs, saveAttachment, startDrag } from "./files";
 import { forgetCache, helper, helperJson, helperPath, helperPid, helperRequest, initHelper } from "./helper";
 import { handleImageScheme, registerImageScheme } from "./imageProxy";
@@ -26,10 +27,17 @@ if (process.platform === "linux" && !app.commandLine.hasSwitch("password-store")
   app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
-// `EchoMail --mcp`: run as the MCP server for an AI agent (stdio), with no window. See src/mcp.
+// Keep Chromium's memory and background subsystem footprint lean across platforms.
 const MCP_MODE = process.argv.includes("--mcp");
-
-if (!MCP_MODE) registerImageScheme();
+if (!MCP_MODE) {
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256 --optimize-for-size");
+  app.commandLine.appendSwitch("disk-cache-size", String(50 * 1024 * 1024));
+  app.commandLine.appendSwitch(
+    "disable-features",
+    "AutofillServerCommunication,Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions",
+  );
+  registerImageScheme();
+}
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
@@ -217,12 +225,16 @@ function registerIpc() {
     e.returnValue = trusted(e) ? getSession() : undefined;
   });
   handle(IPC.sessionSet, (_e, token: unknown) => (typeof token === "string" && token.length < 200 ? setSession(token) : false));
-  // Signing out also forgets the mail kept for offline reading.
+  // Signing out also forgets the mail kept for offline reading and boot snapshot.
   handle(IPC.sessionClear, async () => {
     clearSession();
     clearOfflineCache();
+    await clearBootCache();
     await forgetCache(); // cached mail and files go with the session, and so does the key they were sealed with
   });
+  handle(IPC.bootRead, () => readBootCache());
+  handle(IPC.bootWrite, (_e, json: unknown) => (typeof json === "string" ? writeBootCache(json) : false));
+  handle(IPC.bootClear, () => clearBootCache());
   handle(IPC.cacheRead, () => readOfflineCache());
   handle(IPC.cacheWrite, (_e, json: unknown) => (typeof json === "string" ? writeOfflineCache(json) : false));
   handle(IPC.cacheClear, () => clearOfflineCache());
@@ -425,10 +437,9 @@ if (MCP_MODE && nativeMcp) {
   handleImageScheme();
   registerIpc();
   getSession(); // read the token while the renderer process starts, so the preload gets it without waiting
+  prewarmBootCache(); // read tiny gzipped boot snapshot in parallel so inbox rows paint without waiting on helper/network
   preconnectConvex();
-  // Not needed for the first frame: last run's drag files, the tray and global shortcut. The native helper starts
-  // once the page has loaded (or earlier, the first time something asks for it).
-  win.webContents.once("did-finish-load", () => setImmediate(initHelper));
+  initHelper(); // registers quit hook only; helper starts lazily if offline KV / echoblob / native import needs it
   setImmediate(() => {
     initDragCleanup();
     setupQuickAlias(() => mainWindow);

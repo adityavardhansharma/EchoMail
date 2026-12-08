@@ -131,6 +131,14 @@ export interface EchoBridge {
       clear(ns: string): Promise<boolean>;
     };
   };
+  /** Tiny gzipped+encrypted boot snapshot in Main (pre-warmed alongside window creation for <400ms warm boot). */
+  boot: {
+    read(): Promise<string | null>;
+    write(json: string): Promise<boolean>;
+    clear(): Promise<void>;
+  };
+  /** Fired when the window hides to tray for >30s (true = trim RAM/iframes) and immediately on reveal (false). */
+  onSleep(cb: (sleeping: boolean) => void): () => void;
   /** How this computer runs EchoMail: staying open when closed, opening at login. */
   appPrefs: {
     get(): Promise<AppPrefsWire>;
@@ -194,4 +202,8 @@ export const IPC = {
   kvClear: "kv:clear",
   appPrefsGet: "app:prefs-get",
   appPrefsSet: "app:prefs-set",
+  bootRead: "boot:read",
+  bootWrite: "boot:write",
+  bootClear: "boot:clear",
+  windowSleep: "win:sleep",
 } as const;

@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-const marks: Record<string, number> = (window.__echoBoot ??= {});
+const marks: Record<string, number> = typeof window !== "undefined" ? (window.__echoBoot ??= {}) : {};
 marks.jsStart ??= Date.now();
 
 export function bootMark(name: string): void {

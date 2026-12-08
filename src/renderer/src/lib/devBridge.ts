@@ -61,6 +61,12 @@ export function installDevBridge() {
         return () => c.removeEventListener("message", fn);
       },
     },
+    boot: {
+      read: async () => null,
+      write: async () => false,
+      clear: async () => undefined,
+    },
+    onSleep: () => () => {},
     // Browser preview only: the snapshot lives in localStorage (the desktop app encrypts it with the OS keychain).
     offline: {
       read: async () => {

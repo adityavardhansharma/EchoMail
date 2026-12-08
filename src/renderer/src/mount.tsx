@@ -1,7 +1,6 @@
 // What every window shares: fonts and styles, the Convex client and the providers. main.tsx (the mail window) and
 // compose.tsx (a pop-out draft) each mount their own app with it, so neither loads the other's code.
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
+import "./fonts.css";
 import "./styles.css";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -36,10 +35,9 @@ export function mount(app: ReactNode): void {
   root.render(
     <StrictMode>
       <ConvexProvider client={convex}>
-        {/* Queries stay subscribed for 5 minutes after they're left: going back is a local render. Lists no longer use
-            this (the thread store has them), so it holds threads and screens: a smaller pool of idle subscriptions,
-            each of which the server keeps re-running while it's held. */}
-        <ConvexQueryCacheProvider expiration={300_000} maxIdleEntries={60}>
+        {/* Queries stay subscribed briefly after they're left (90s, max 20): going back is a local render without
+            pinning dozens of idle server subscriptions. Immutable bodies are fetched once, never subscribed here. */}
+        <ConvexQueryCacheProvider expiration={90_000} maxIdleEntries={20}>
           <OfflineProvider>
             <SessionProvider>{app}</SessionProvider>
           </OfflineProvider>
