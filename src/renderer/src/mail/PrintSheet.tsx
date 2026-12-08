@@ -1,11 +1,12 @@
 // Print or save a thread as PDF, with a live preview of exactly what comes out.
-import { useEffect, useMemo, useState } from "react";
-import { useAction } from "convex/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAction, useConvex } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { plural } from "../lib/format";
 import { useKeys } from "../lib/keys";
 import { useMail, type ThreadId } from "../lib/mail";
 import { buildPrintDoc, printName } from "../lib/printDoc";
+import { blobUrl } from "../lib/threadData";
 import { Button, Kbd } from "../ui/kit";
 import { useThread } from "./ThreadView";
 
@@ -13,9 +14,11 @@ type Scope = "thread" | "last";
 
 export function PrintSheet({ threadId, onClose }: { threadId: ThreadId; onClose: () => void }) {
   const { token, say } = useMail();
+  const convex = useConvex();
   const t = useThread(threadId);
   const loadBody = useAction(api.files.loadBody);
-  const [stored, setStored] = useState<Record<string, string>>({});
+  const [loaded, setLoaded] = useState<Record<string, { html: string | null; text: string | null }>>({});
+  const requested = useRef(new Set<string>());
   const [scope, setScope] = useState<Scope>("thread");
   const [hideQuotes, setHideQuotes] = useState(true);
   const [busy, setBusy] = useState<"pdf" | "paper" | null>(null);
@@ -23,23 +26,60 @@ export function PrintSheet({ threadId, onClose }: { threadId: ThreadId; onClose:
   const [images, setImages] = useState<boolean | null>(null);
   const withImages = images ?? imagesAllowed;
 
-  // Bodies too large for the database live in storage; fetch them once for the document.
+  // Load any bodies not already inlined in threadMeta: Edge URL / echoblob / loadBody for R2, one-shot mail.body for inline.
   useEffect(() => {
     if (!t) return;
-    for (const m of t.messages)
-      if (m.bodyInStorage && !m.html && !(m.id in stored))
-        void loadBody({ sessionToken: token, messageId: m.id }).then((r) => r.ok && setStored((s) => ({ ...s, [m.id]: r.html })));
-  }, [t, loadBody, token, stored]);
+    let alive = true;
+    for (const m of t.messages) {
+      if (requested.current.has(m.id)) continue;
+      if (m.bodyInStorage && !m.html) {
+        requested.current.add(m.id);
+        void (async () => {
+          let html: string | null = null;
+          if (m.bodyUrl) {
+            const r = await fetch(m.bodyUrl, { credentials: "omit" }).catch(() => null);
+            if (r?.ok) html = await r.text();
+          }
+          if (html === null) {
+            const r = await fetch(blobUrl("body", m.id)).catch(() => null);
+            if (r?.ok) html = await r.text();
+          }
+          if (html === null) {
+            const r = await loadBody({ sessionToken: token, messageId: m.id }).catch(() => null);
+            if (r?.ok) html = r.html;
+          }
+          if (alive && html !== null) setLoaded((s) => ({ ...s, [m.id]: { html, text: m.text } }));
+        })();
+      } else if (m.bodyIncluded === false && !m.bodyInStorage) {
+        requested.current.add(m.id);
+        void convex
+          .query(api.mail.body, { sessionToken: token, messageId: m.id })
+          .then((b) => alive && b && setLoaded((s) => ({ ...s, [m.id]: { html: b.html, text: b.text } })))
+          .catch(() => undefined);
+      }
+    }
+    return () => {
+      alive = false;
+    };
+  }, [t, convex, loadBody, token]);
 
   const doc = useMemo(() => {
     if (!t) return null;
     const msgs = scope === "last" ? t.messages.slice(-1) : t.messages;
     return buildPrintDoc(
       t.subject,
-      msgs.map((m) => ({ from: m.from, to: m.to, cc: m.cc, date: m.date, html: m.html ?? stored[m.id] ?? null, text: m.text ?? m.snippet, attachments: m.attachments })),
+      msgs.map((m) => ({
+        from: m.from,
+        to: m.to,
+        cc: m.cc,
+        date: m.date,
+        html: m.html ?? loaded[m.id]?.html ?? null,
+        text: m.text ?? loaded[m.id]?.text ?? m.snippet,
+        attachments: m.attachments,
+      })),
       { hideQuotes, images: withImages, proxy: window.echo.imageProxy },
     );
-  }, [t, scope, hideQuotes, withImages, stored]);
+  }, [t, scope, hideQuotes, withImages, loaded]);
 
   const name = t ? printName(t.subject, t.lastMessageAt) : "Email";
   const pdf = async () => {
