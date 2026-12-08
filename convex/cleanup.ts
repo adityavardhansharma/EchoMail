@@ -126,12 +126,12 @@ export const overview = query({
     const stats = aggregate(msgs, now, weeks)
       .sort((x, y) => y.count - x.count || y.lastAt - x.lastAt)
       .slice(0, 400);
-    const senders: SenderStat[] = [];
-    for (const s of stats) {
-      const t = await ctx.db.get(s.latestThread);
+    const latestThreads = await Promise.all(stats.map((s) => ctx.db.get(s.latestThread)));
+    const senders: SenderStat[] = stats.map((s, idx) => {
+      const t = latestThreads[idx];
       const { latestThread: _t, inboxThreads: _i, ...rest } = s;
-      senders.push({ ...rest, kind: t?.kind ?? (s.list ? "newsletter" : "person"), status: lists.get(s.address) ?? lists.get(`@${domainOf(s.address)}`) ?? null });
-    }
+      return { ...rest, kind: t?.kind ?? (s.list ? "newsletter" : "person"), status: lists.get(s.address) ?? lists.get(`@${domainOf(s.address)}`) ?? null };
+    });
     return { senders, weeks, scanned: msgs.length, capped: msgs.length >= SCAN };
   },
 });
