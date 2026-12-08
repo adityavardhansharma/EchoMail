@@ -91,6 +91,16 @@ const bridge: EchoBridge = {
       clear: (ns) => ipcRenderer.invoke(IPC.kvClear, ns) as Promise<boolean>,
     },
   },
+  boot: {
+    read: () => ipcRenderer.invoke(IPC.bootRead) as Promise<string | null>,
+    write: (json) => ipcRenderer.invoke(IPC.bootWrite, json) as Promise<boolean>,
+    clear: () => ipcRenderer.invoke(IPC.bootClear) as Promise<void>,
+  },
+  onSleep: (cb) => {
+    const fn = (_e: unknown, sleeping: unknown) => typeof sleeping === "boolean" && cb(sleeping);
+    ipcRenderer.on(IPC.windowSleep, fn);
+    return () => ipcRenderer.off(IPC.windowSleep, fn);
+  },
   appPrefs: {
     get: () => ipcRenderer.invoke(IPC.appPrefsGet) as Promise<AppPrefsWire>,
     set: (patch) => ipcRenderer.invoke(IPC.appPrefsSet, patch) as Promise<boolean>,
