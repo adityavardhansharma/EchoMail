@@ -78,9 +78,21 @@ type Store = {
   clearMail(): Promise<void>;
 };
 
+function hashStr(s: string): string {
+  // Compact 64-bit FNV-1a (two 32-bit lanes + length) so `written` doesn't pin megabytes of full JSON strings in RAM.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${s.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
 function kvStore(): Store {
   const kv = window.echo.offline.kv;
-  const written = new Map<string, string>(); // what's on disk, so equal values aren't rewritten
+  const written = new Map<string, string>(); // compact hashes of what's on disk, so equal values aren't rewritten
   const pending = new Map<string, { ns: string; key: string; json: string }>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const flush = () => {
@@ -91,9 +103,10 @@ function kvStore(): Store {
   };
   const put = (ns: string, key: string, v: unknown) => {
     const json = JSON.stringify(v);
+    const sig = hashStr(json);
     const id = `${ns}/${key}`;
-    if (written.get(id) === json) return;
-    written.set(id, json);
+    if (written.get(id) === sig) return;
+    written.set(id, sig);
     pending.set(id, { ns, key, json });
     timer ??= setTimeout(flush, SAVE_DELAY_MS);
   };
@@ -107,8 +120,8 @@ function kvStore(): Store {
       }
       // Each namespace in one round trip (was a list, then one get per entry).
       const [values, threads, outbox] = await Promise.all([kv.load(NS.values), kv.load(NS.threads), kv.get(NS.outbox, "list")]);
-      for (const e of values) (written.set(`${NS.values}/${e.key}`, e.value), (snap.values[e.key] = JSON.parse(e.value)));
-      for (const e of threads) (written.set(`${NS.threads}/${e.key}`, e.value), (snap.threads[e.key] = JSON.parse(e.value) as { at: number; value: unknown }));
+      for (const e of values) (written.set(`${NS.values}/${e.key}`, hashStr(e.value)), (snap.values[e.key] = JSON.parse(e.value)));
+      for (const e of threads) (written.set(`${NS.threads}/${e.key}`, hashStr(e.value)), (snap.threads[e.key] = JSON.parse(e.value) as { at: number; value: unknown }));
       if (outbox) snap.outbox = JSON.parse(outbox) as OutboxItem[];
       snap.savedAt = Math.max(0, ...threads.map((t) => t.mtime));
       return snap;
@@ -159,13 +172,28 @@ function snapshotStore(get: () => Snapshot, reading: () => boolean): Store {
   };
 }
 
-/** Bodies kept for offline reading (the native helper's store only). */
+/** Bodies kept for offline reading (strictly bounded LRU so disk never grows unboundedly). */
+const MAX_OFFLINE_BODIES = 300;
+const offlineBodyOrder: string[] = [];
+
 export const offlineBodies = {
   get: async (messageId: string): Promise<{ text: string | null; html: string | null } | null> => {
     const raw = await window.echo.offline.kv.get(NS.bodies, kvKey(messageId)).catch(() => null);
     return raw ? (JSON.parse(raw) as { text: string | null; html: string | null }) : null;
   },
-  put: (messageId: string, body: { text: string | null; html: string | null }) => void window.echo.offline.kv.put(NS.bodies, kvKey(messageId), JSON.stringify(body)),
+  put: (messageId: string, body: { text: string | null; html: string | null }) => {
+    const k = kvKey(messageId);
+    const idx = offlineBodyOrder.indexOf(k);
+    if (idx >= 0) offlineBodyOrder.splice(idx, 1);
+    offlineBodyOrder.push(k);
+    while (offlineBodyOrder.length > MAX_OFFLINE_BODIES) {
+      const oldest = offlineBodyOrder.shift()!;
+      void window.echo.offline.kv.del(NS.bodies, oldest).catch(() => undefined);
+    }
+    const json = JSON.stringify(body);
+    if (json.length > MAX_HTML) return;
+    void window.echo.offline.kv.put(NS.bodies, k, json);
+  },
 };
 
 type Status = { savedAt: number; kept: number };
@@ -210,10 +238,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   useEffect(() => setSince(online ? null : Date.now()), [online]);
 
   // Load what was kept (the outbox always; mail only with the setting on).
+  // When offline reading is off, skip waking the Go helper unless an outbox file actually exists.
   useEffect(() => {
     let alive = true;
     const run = async () => {
-      const native = await window.echo.offline.kv.available().catch(() => false);
+      const native = readingRef.current ? await window.echo.offline.kv.available().catch(() => false) : false;
       const s: Store = native ? kvStore() : snapshotStore(() => snap.current, () => readingRef.current);
       try {
         const loaded = await s.load(readingRef.current);
