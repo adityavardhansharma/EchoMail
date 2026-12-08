@@ -13,6 +13,7 @@ import { licensesPlugin } from "./scripts/licenses.mjs";
 function contentSecurityPolicy(): Plugin {
   let convexHttps = "https://*.convex.cloud";
   let convexWss = "wss://*.convex.cloud";
+  let edgeOrigin = "";
   try {
     if (process.env.RENDERER_VITE_CONVEX_URL) {
       const host = new URL(process.env.RENDERER_VITE_CONVEX_URL).hostname;
@@ -22,13 +23,20 @@ function contentSecurityPolicy(): Plugin {
   } catch {
     /* keep wildcard fallback */
   }
+  try {
+    if (process.env.RENDERER_VITE_EDGE_BLOB_URL) {
+      edgeOrigin = ` ${new URL(process.env.RENDERER_VITE_EDGE_BLOB_URL).origin}`;
+    }
+  } catch {
+    /* ignore invalid optional URL */
+  }
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    `img-src 'self' data: blob: echoimg: echoblob: https://*.r2.cloudflarestorage.com ${convexHttps} http://127.0.0.1:*`,
-    `connect-src 'self' echoblob: ${convexHttps} ${convexWss} https://*.convex.site https://*.r2.cloudflarestorage.com http://127.0.0.1:* ws://127.0.0.1:*`,
+    `img-src 'self' data: blob: echoimg: echoblob:${edgeOrigin} https://*.workers.dev https://*.r2.cloudflarestorage.com ${convexHttps} http://127.0.0.1:*`,
+    `connect-src 'self' echoblob:${edgeOrigin} https://*.workers.dev ${convexHttps} ${convexWss} https://*.convex.site https://*.r2.cloudflarestorage.com http://127.0.0.1:* ws://127.0.0.1:*`,
     "frame-src 'self' about:",
     "object-src 'none'",
     "base-uri 'none'",
