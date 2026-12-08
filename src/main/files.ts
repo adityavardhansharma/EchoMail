@@ -1,9 +1,11 @@
 // Attachments leaving the app: Save As, and dragging a file out of a message.
 // Only short-lived signed links from our own storage are fetched.
-import { app, dialog, nativeImage, session, type BrowserWindow, type WebContents } from "electron";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { helperJson } from "./helper";
+import { app, dialog, nativeImage, type BrowserWindow, type WebContents } from "electron";
+import { createWriteStream, rmSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { helperJson, isHelperRunning } from "./helper";
 import { sessionToken } from "./sessionStore";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -11,8 +13,17 @@ import { readCapped } from "../../convex/lib/safeFetch";
 
 const MAX_BYTES = 60 * 1024 * 1024;
 const HOSTS = new Set(
-  ((import.meta.env.MAIN_VITE_STORAGE_HOSTS as string | undefined) ?? "")
-    .split(",")
+  [
+    ...((import.meta.env.MAIN_VITE_STORAGE_HOSTS as string | undefined) ?? "").split(","),
+    (() => {
+      try {
+        const u = import.meta.env.MAIN_VITE_EDGE_BLOB_URL as string | undefined;
+        return u ? new URL(u).hostname : "";
+      } catch {
+        return "";
+      }
+    })(),
+  ]
     .map((s) => s.trim())
     .filter(Boolean),
 );
@@ -36,13 +47,42 @@ export function safeFilename(name: string): string {
 
 export async function fetchBytes(url: string): Promise<Buffer> {
   if (!isStorageUrl(url)) throw new Error("Not a storage link.");
-  const res = await session.fromPartition("echomail-files").fetch(url, {
+  const res = await fetch(url, {
     credentials: "omit",
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
-  } as RequestInit);
+  });
   if (!res.ok) throw new Error(`Download failed (${res.status}).`);
   return Buffer.from(await readCapped(res, MAX_BYTES));
+}
+
+/** Streams a storage URL straight to a file via atomic temp + rename (~64 KB RAM, zero sync main-thread writes). */
+async function streamToFile(url: string, dest: string): Promise<void> {
+  if (!isStorageUrl(url)) throw new Error("Not a storage link.");
+  const res = await fetch(url, {
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}).`);
+  const len = Number(res.headers.get("content-length") ?? "NaN");
+  if (Number.isFinite(len) && len > MAX_BYTES) throw new Error("File exceeds maximum size.");
+  const tmp = `${dest}.${randomBytes(4).toString("hex")}.part`;
+  let seen = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      seen += chunk.length;
+      if (seen > MAX_BYTES) cb(new Error("File exceeds maximum size."));
+      else cb(null, chunk);
+    },
+  });
+  try {
+    await pipeline(Readable.fromWeb(res.body as unknown as import("node:stream/web").ReadableStream), cap, createWriteStream(tmp));
+    await rename(tmp, dest);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw e;
+  }
 }
 
 export async function saveAs(win: BrowserWindow | null, url: string, filename: string): Promise<{ ok: boolean; error?: string; path?: string }> {
@@ -51,7 +91,7 @@ export async function saveAs(win: BrowserWindow | null, url: string, filename: s
   const pick = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
   if (pick.canceled || !pick.filePath) return { ok: false };
   try {
-    writeFileSync(pick.filePath, await fetchBytes(url));
+    await streamToFile(url, pick.filePath);
     return { ok: true, path: pick.filePath };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Download failed." };
@@ -66,19 +106,19 @@ function sweep(maxAgeMs = 10 * 60_000) {
   const now = Date.now();
   for (const [t, p] of prepared) {
     if (now - p.at > maxAgeMs) {
-      rmSync(dirname(p.path), { recursive: true, force: true });
+      void rm(dirname(p.path), { recursive: true, force: true }).catch(() => undefined);
       prepared.delete(t);
     }
   }
   while (usedDragDirs.length && now - usedDragDirs[0].at > maxAgeMs) {
     const old = usedDragDirs.shift()!;
-    rmSync(old.dir, { recursive: true, force: true });
+    void rm(old.dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
 export function initDragCleanup(): void {
-  // Off the startup path: last run's leftovers go in the background.
-  void rm(DRAG_ROOT(), { recursive: true, force: true }).catch(() => undefined);
+  // Off the startup path: last run's leftovers go in the background (skip if helper already owns dragDir).
+  if (!isHelperRunning()) void rm(DRAG_ROOT(), { recursive: true, force: true }).catch(() => undefined);
   app.on("will-quit", () => rmSync(DRAG_ROOT(), { recursive: true, force: true }));
 }
 
@@ -110,13 +150,13 @@ export async function prepareDrag(url: string, filename: string): Promise<string
     const oldest = prepared.keys().next().value;
     if (!oldest) break;
     const entry = prepared.get(oldest)!;
-    rmSync(dirname(entry.path), { recursive: true, force: true });
+    void rm(dirname(entry.path), { recursive: true, force: true }).catch(() => undefined);
     prepared.delete(oldest);
   }
   const dir = join(DRAG_ROOT(), randomBytes(8).toString("hex"));
-  mkdirSync(dir, { recursive: true });
+  await mkdir(dir, { recursive: true });
   const path = join(dir, safeFilename(filename));
-  writeFileSync(path, await fetchBytes(url));
+  await streamToFile(url, path);
   const token = randomBytes(12).toString("hex");
   prepared.set(token, { path, at: Date.now() });
   return token;
