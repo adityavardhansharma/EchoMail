@@ -1,7 +1,7 @@
 // Remote images in mail load only when the person asks, and then through this proxy:
 // no cookies, no referrer, a generic user agent, raster images only.
-import { protocol, session } from "electron";
-import { helperRequest, toResponse } from "./helper";
+import { protocol } from "electron";
+import { helperRequest, isHelperRunning, toResponse } from "./helper";
 import { sessionToken } from "./sessionStore";
 import { readCapped, safeFetch, type LookupFn } from "../../convex/lib/safeFetch";
 
@@ -48,38 +48,49 @@ function createSemaphore(max: number) {
 
 export function createImageProxyHandler(fetchImpl: typeof fetch, lookupImpl?: LookupFn) {
   const limit = createSemaphore(MAX_CONCURRENT);
-  return async (req: { url: string }): Promise<Response> => {
+  // Single-flight deduplication: identical concurrent newsletter images share one upstream fetch.
+  const inflight = new Map<string, Promise<{ type: string; bytes: Uint8Array } | null>>();
+  return async (req: { url: string; signal?: AbortSignal }): Promise<Response> => {
     const remote = remoteFrom(req.url);
     if (!remote) return new Response(null, { status: 404 });
-    return limit(async () => {
-      try {
-        const res = await safeFetch(
-          remote,
-          {
-            credentials: "omit",
-            referrerPolicy: "no-referrer",
-            headers: { "User-Agent": "Mozilla/5.0 (EchoMail image proxy)", Accept: "image/*" },
-            allowHttp: true,
-            maxRedirects: 3,
-            timeoutMs: 15_000,
-          },
-          fetchImpl,
-          lookupImpl,
-        );
-        const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
-        if (!res.ok || !RASTER.test(type)) return new Response(null, { status: 404 });
-        const bytes = await readCapped(res, MAX_BYTES);
-        return new Response(bytes, {
-          headers: {
-            "Content-Type": type,
-            "Cache-Control": "private, max-age=3600",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-          },
-        });
-      } catch {
-        return new Response(null, { status: 404 });
-      }
+    let p = inflight.get(remote);
+    if (!p) {
+      p = limit(async () => {
+        try {
+          const res = await safeFetch(
+            remote,
+            {
+              credentials: "omit",
+              referrerPolicy: "no-referrer",
+              headers: { "User-Agent": "Mozilla/5.0 (EchoMail image proxy)", Accept: "image/*" },
+              allowHttp: true,
+              maxRedirects: 3,
+              timeoutMs: 15_000,
+            },
+            fetchImpl,
+            lookupImpl,
+          );
+          const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
+          if (!res.ok || !RASTER.test(type)) return null;
+          const bytes = await readCapped(res, MAX_BYTES);
+          return { type, bytes };
+        } catch {
+          return null;
+        }
+      }).finally(() => {
+        inflight.delete(remote);
+      });
+      inflight.set(remote, p);
+    }
+    const result = await p;
+    if (!result) return new Response(null, { status: 404 });
+    return new Response(new Uint8Array(result.bytes), {
+      headers: {
+        "Content-Type": result.type,
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
     });
   };
 }
@@ -98,22 +109,31 @@ export function blobFrom(requestUrl: string): { kind: "att" | "body"; id: string
 }
 
 export function handleImageScheme(): void {
-  // The in-process proxy, used only when the native helper isn't available.
-  let fallback: ((req: { url: string }) => Promise<Response>) | null = null;
-  const inProcess = () => (fallback ??= createImageProxyHandler((u, i) => session.fromPartition("echomail-image-proxy").fetch(u as string, i as RequestInit)));
+  // Uses Node's built-in fetch (no extra Chromium StoragePartition, no eager Go helper spawn).
+  // Chromium's own bounded 50 MiB HTTP disk cache absorbs repeat opens via Cache-Control: max-age=86400.
+  const inProcess = createImageProxyHandler((u, i) => fetch(u as string, i as RequestInit));
   protocol.handle(IMAGE_SCHEME, async (req) => {
     const remote = remoteFrom(req.url);
     if (!remote) return new Response(null, { status: 404 });
-    // The page dropping the image (j/k past a message) cancels the fetch in the helper too.
-    const r = await helperRequest("GET", `/v1/img?u=${encodeURIComponent(remote)}`, { signal: req.signal });
-    if (!r && req.signal?.aborted) return new Response(null, { status: 499 });
-    return r ? toResponse(r) : inProcess()(req);
+    // If the helper is already running, reuse it; otherwise handle directly in Main without spawning a daemon.
+    if (isHelperRunning()) {
+      const r = await helperRequest("GET", `/v1/img?u=${encodeURIComponent(remote)}`, { signal: req.signal });
+      if (!r && req.signal?.aborted) return new Response(null, { status: 499 });
+      if (r) return toResponse(r);
+    }
+    return inProcess(req);
   });
   protocol.handle(BLOB_SCHEME, async (req) => {
     const b = blobFrom(req.url);
     if (!b) return new Response(null, { status: 404 });
-    const r = await helperRequest("GET", `/v1/blob/${b.kind}/${b.id}`, { session: sessionToken() });
+    const r = await helperRequest("GET", `/v1/blob/${b.kind}/${b.id}`, { session: sessionToken(), signal: req.signal });
+    if (!r && req.signal?.aborted) return new Response(null, { status: 499 });
     if (!r) return new Response(null, { status: 503 });
-    return toResponse(r, { "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" });
+    // Only mark successful 200 responses immutable; never cache 401/404/502 errors for a year!
+    const extra: Record<string, string> =
+      r.status === 200
+        ? { "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" }
+        : { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    return toResponse(r, extra);
   });
 }
