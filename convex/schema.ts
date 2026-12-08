@@ -290,7 +290,8 @@ export default defineSchema({
     catchAllTo: v.optional(v.id("addresses")), // the inbox catch-all aliases deliver to
   })
     .index("by_user", ["userId", "name"])
-    .index("by_resend", ["resendId"]),
+    .index("by_resend", ["resendId"])
+    .index("by_status", ["status"]),
 
   /** One inbox per address on a verified domain. */
   addresses: defineTable({
@@ -343,6 +344,7 @@ export default defineSchema({
     // Release B: a message you sent in it bounced; cleared by the next send
     bounced: v.optional(v.boolean()),
     highlight: v.optional(highlightV), // Release C: the newest highlight in the thread, for the row chip
+    hasMerges: v.optional(v.boolean()), // true while undoable threadMerges exist for this thread
   })
     .index("by_folder", ["userId", "folder", "lastMessageAt"])
     .index("by_user_date", ["userId", "lastMessageAt"])
@@ -454,6 +456,7 @@ export default defineSchema({
     labels: v.array(v.object({ label: v.string(), n: v.number() })), // labels on inbox threads
     drafts: v.number(),
     scheduled: v.number(),
+    aliasesOn: v.optional(v.number()), // active aliases count (kept by trigger, avoids scanning aliases)
     building: v.optional(v.boolean()), // a recount is in progress: counts.ts keeps scanning until it's done
   }).index("by_user", ["userId"]),
 
@@ -829,6 +832,15 @@ export default defineSchema({
     name: v.string(),
     description: v.optional(v.string()),
     createdAt: v.number(),
+    counts: v.optional(
+      v.object({
+        pending: v.number(),
+        subscribed: v.number(),
+        unsubscribed: v.number(),
+        bounced: v.number(),
+        complained: v.number(),
+      }),
+    ),
   }).index("by_user", ["userId", "name"]),
 
   listContacts: defineTable({
@@ -891,7 +903,9 @@ export default defineSchema({
     error: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_user", ["userId", "updatedAt"]),
+  })
+    .index("by_user", ["userId", "updatedAt"])
+    .index("by_thread", ["threadId"]),
 
   /** One per recipient of a broadcast: what Resend reported back about it. */
   broadcastSends: defineTable({
