@@ -39,9 +39,11 @@ export const apply = internalMutation({
       // A bounce needs you: bring the thread back to the inbox, flagged, even if you'd marked it done.
       const t = await ctx.db.get(m.threadId);
       if (t) {
-        await ctx.db.patch(t._id, { bounced: true });
-        if (t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside") await setThreadFields(ctx, t, { folder: "inbox", unread: true });
-        else await setThreadFields(ctx, t, { unread: true });
+        if (t.folder === "archive" || t.folder === "snoozed" || t.folder === "aside") {
+          await setThreadFields(ctx, t, { folder: "inbox", unread: true, bounced: true });
+        } else {
+          await setThreadFields(ctx, t, { unread: true, bounced: true });
+        }
       }
     }
     return true;

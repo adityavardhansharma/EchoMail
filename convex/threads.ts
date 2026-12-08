@@ -53,7 +53,9 @@ async function repoint(ctx: MutationCtx, userId: Id<"users">, from: Id<"threads"
   for (const n of await ctx.db.query("threadNotes").withIndex("by_thread", (i) => i.eq("threadId", from)).collect()) await ctx.db.patch(n._id, { threadId: to });
   for (const d of await ctx.db.query("drafts").withIndex("by_thread", (i) => i.eq("threadId", from)).collect()) await ctx.db.patch(d._id, { threadId: to });
   for (const p of await ctx.db.query("presence").withIndex("by_thread", (i) => i.eq("threadId", from)).collect()) await ctx.db.delete(p._id);
-  for (const b of await ctx.db.query("broadcasts").withIndex("by_user", (i) => i.eq("userId", userId)).collect()) if (b.threadId === from) await ctx.db.patch(b._id, { threadId: to });
+  for (const b of await ctx.db.query("broadcasts").withIndex("by_thread", (i) => i.eq("threadId", from)).collect()) {
+    if (b.userId === userId) await ctx.db.patch(b._id, { threadId: to });
+  }
 }
 
 /** A subject for yourself. Empty puts the real one back. Recipients never see it; replies keep the original. */
@@ -86,6 +88,7 @@ export const merge = mutation({
     await ctx.db.patch(into._id, {
       labels: [...new Set([...(into.labels ?? []), ...(from.labels ?? [])])],
       starred: into.starred || from.starred,
+      ...(mergeId ? { hasMerges: true } : {}),
     });
     await ctx.db.delete(from._id);
     await recomputeThread(ctx, into._id);
@@ -111,6 +114,8 @@ export const unmerge = mutation({
     }
     await moveMessages(ctx, ids, restored!);
     await ctx.db.delete(rec!._id);
+    const remaining = await ctx.db.query("threadMerges").withIndex("by_into", (i) => i.eq("intoId", into._id)).first();
+    if (!remaining && into.hasMerges) await ctx.db.patch(into._id, { hasMerges: false });
     await recomputeThread(ctx, back);
     await recomputeThread(ctx, into._id);
     return back;
@@ -125,16 +130,17 @@ export const split = mutation({
     const m = await ctx.db.get(a.messageId);
     if (!m || m.userId !== userId) fail("That message is gone.");
     const t = await owned(ctx, userId, m!.threadId);
-    const msgs = (await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect()).filter((x) => !x.reaction);
+    const allMsgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    const msgs = allMsgs.filter((x) => !x.reaction);
     const moving = msgs.filter((x) => x.date >= m!.date);
     if (moving.length === msgs.length) fail("Pick a message after the first one.");
     const subject = m!.subject || t.subject;
-    const { _id, _creationTime, customSubject: _c, ...base } = t;
+    const { _id, _creationTime, customSubject: _c, hasMerges: _hm, ...base } = t;
     const fresh = await ctx.db.insert("threads", { ...base, subject, subjectKey: normalizeSubject(subject) });
     const created = await ctx.db.get(fresh);
     const movingIds = new Set(moving.map((x) => x._id));
     // Reactions follow the message they react to.
-    const reactions = (await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect()).filter((x) => x.reaction && movingIds.has(x.reaction.targetId));
+    const reactions = allMsgs.filter((x) => x.reaction && movingIds.has(x.reaction.targetId));
     await moveMessages(ctx, [...moving, ...reactions].map((x) => x._id), created!);
     await recomputeThread(ctx, t._id);
     await recomputeThread(ctx, fresh);

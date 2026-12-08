@@ -323,12 +323,9 @@ async function restore(ctx: MutationCtx, userId: Id<"users">, before: Doc<"agent
       starred: s.starred,
       snoozedUntil: s.snoozedUntil,
       hiddenFromInbox: s.hiddenFromInbox,
-    });
-    await ctx.db.patch(t._id, {
       labels: s.labels?.length ? s.labels : undefined,
       kind: s.kind as Doc<"threads">["kind"],
       followUpAt: s.followUpAt,
-      ...(s.snoozedUntil !== undefined ? { snoozedUntil: s.snoozedUntil } : {}),
     });
     n++;
   }
