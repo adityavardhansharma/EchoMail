@@ -45,8 +45,12 @@ export const all = query({
     const lists = await ctx.db.query("lists").withIndex("by_user", (i) => i.eq("userId", userId)).collect();
     return Promise.all(
       lists.map(async (l) => {
-        const counts: Record<string, number> = { pending: 0, subscribed: 0, unsubscribed: 0, bounced: 0, complained: 0 };
-        for (const s of Object.keys(counts)) counts[s] = (await ctx.db.query("listContacts").withIndex("by_list_status", (i) => i.eq("listId", l._id).eq("status", s as Doc<"listContacts">["status"])).take(10_000)).length;
+        if (l.counts) return { id: l._id, name: l.name, description: l.description ?? null, createdAt: l.createdAt, counts: l.counts };
+        const statuses = ["pending", "subscribed", "unsubscribed", "bounced", "complained"] as const;
+        const lengths = await Promise.all(
+          statuses.map((s) => ctx.db.query("listContacts").withIndex("by_list_status", (i) => i.eq("listId", l._id).eq("status", s)).take(5000).then((r) => r.length)),
+        );
+        const counts: Record<string, number> = Object.fromEntries(statuses.map((s, idx) => [s, lengths[idx]]));
         return { id: l._id, name: l.name, description: l.description ?? null, createdAt: l.createdAt, counts };
       }),
     );
@@ -61,7 +65,13 @@ export const create = mutation({
     if (!name) fail("Give the list a name.");
     const dupe = await ctx.db.query("lists").withIndex("by_user", (i) => i.eq("userId", userId).eq("name", name)).first();
     if (dupe) fail(`You already have a list called “${name}”.`);
-    return ctx.db.insert("lists", { userId, name, description: a.description?.trim().slice(0, 300) || undefined, createdAt: Date.now() });
+    return ctx.db.insert("lists", {
+      userId,
+      name,
+      description: a.description?.trim().slice(0, 300) || undefined,
+      createdAt: Date.now(),
+      counts: { pending: 0, subscribed: 0, unsubscribed: 0, bounced: 0, complained: 0 },
+    });
   },
 });
 
@@ -124,7 +134,9 @@ export const reach = query({
     if (!userId) return 0;
     const l = await ctx.db.get(a.listId);
     if (!l || l.userId !== userId) return 0;
-    const cs = await ctx.db.query("listContacts").withIndex("by_list_status", (i) => i.eq("listId", l._id).eq("status", "subscribed")).take(50_000);
+    const hasSegment = !!(a.segment?.tags?.length || a.segment?.field || a.segment?.engagement);
+    if (!hasSegment && l.counts) return l.counts.subscribed;
+    const cs = await ctx.db.query("listContacts").withIndex("by_list_status", (i) => i.eq("listId", l._id).eq("status", "subscribed")).take(15_000);
     return cs.filter((c) => matchesSegment(c, a.segment as Segment | undefined)).length;
   },
 });

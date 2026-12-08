@@ -50,13 +50,16 @@ async function checkDestinations(ctx: QueryCtx, userId: Id<"users">, toAddressId
   if (!toAddressId && !forwardTo.length) fail("Pick where the alias delivers: an inbox, the Feed, or an outside mailbox.");
 }
 
-async function view(ctx: QueryCtx, a: Doc<"aliases">) {
-  const inbox = a.toAddressId ? await ctx.db.get(a.toAddressId) : null;
-  const outside = [];
-  for (const id of a.forwardTo) {
-    const d = await ctx.db.get(id);
-    if (d) outside.push({ id: d._id, email: d.email, verified: d.verified });
-  }
+function formatAliasView(
+  a: Doc<"aliases">,
+  inboxMap: Map<string, Doc<"addresses">>,
+  destMap: Map<string, Doc<"forwardDestinations">>,
+) {
+  const inbox = a.toAddressId ? inboxMap.get(a.toAddressId) ?? null : null;
+  const outside = a.forwardTo
+    .map((id) => destMap.get(id))
+    .filter((d): d is Doc<"forwardDestinations"> => !!d)
+    .map((d) => ({ id: d._id, email: d.email, verified: d.verified }));
   return {
     id: a._id,
     address: a.address,
@@ -88,11 +91,19 @@ export const list = query({
   handler: async (ctx, a) => {
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return null;
-    const all = (await ctx.db.query("aliases").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(MAX_ALIASES)).filter((x) => x.status !== "deleted");
-    const domains = (await ctx.db.query("domains").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).filter(addressesUnlocked);
+    const [rawAliases, rawDomains, rawAddresses, rawDests] = await Promise.all([
+      ctx.db.query("aliases").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(MAX_ALIASES),
+      ctx.db.query("domains").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
+      ctx.db.query("addresses").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
+      ctx.db.query("forwardDestinations").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
+    ]);
+    const all = rawAliases.filter((x) => x.status !== "deleted");
+    const domains = rawDomains.filter(addressesUnlocked);
+    const inboxMap = new Map(rawAddresses.map((x) => [x._id as string, x]));
+    const destMap = new Map(rawDests.map((x) => [x._id as string, x]));
     const preferred = domains.find((d) => d.forAliases && canReceive(d)) ?? domains.find((d) => d.forAliases) ?? domains.find(canReceive) ?? domains[0] ?? null;
     return {
-      aliases: await Promise.all(all.map((x) => view(ctx, x))),
+      aliases: all.map((x) => formatAliasView(x, inboxMap, destMap)),
       domain: preferred ? { id: preferred._id, name: preferred.name, forAliases: !!preferred.forAliases, catchAll: !!preferred.catchAll } : null,
       domains: domains.map((d) => ({ id: d._id, name: d.name, forAliases: !!d.forAliases })),
       blocked: all.reduce((s, x) => s + x.blocked, 0),
@@ -102,12 +113,14 @@ export const list = query({
   },
 });
 
-/** How many aliases are on, for the sidebar: one index range, without loading every alias and its domain. */
+/** How many aliases are on, for the sidebar: O(1) via userCounters.aliasesOn (fallback scan until backfilled). */
 export const onCount = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, a) => {
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return 0;
+    const c = await ctx.db.query("userCounters").withIndex("by_user", (i) => i.eq("userId", userId)).unique();
+    if (c && c.aliasesOn !== undefined && !c.building) return c.aliasesOn;
     return (await ctx.db.query("aliases").withIndex("by_user_status", (i) => i.eq("userId", userId).eq("status", "on")).take(MAX_ALIASES)).length;
   },
 });
@@ -118,13 +131,17 @@ export const sendable = query({
   handler: async (ctx, a) => {
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return [];
-    const all = (await ctx.db.query("aliases").withIndex("by_user", (i) => i.eq("userId", userId)).take(MAX_ALIASES)).filter((x) => x.status === "on");
-    const out = [];
-    for (const x of all) {
-      const d = await ctx.db.get(x.domainId);
-      out.push({ id: x._id, address: x.address, label: x.label, canSend: !!d && canSend(d) });
-    }
-    return out;
+    const [all, domains] = await Promise.all([
+      ctx.db.query("aliases").withIndex("by_user_status", (i) => i.eq("userId", userId).eq("status", "on")).take(MAX_ALIASES),
+      ctx.db.query("domains").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
+    ]);
+    const canSendByDomain = new Map(domains.map((d) => [d._id as string, canSend(d)]));
+    return all.map((x) => ({
+      id: x._id,
+      address: x.address,
+      label: x.label,
+      canSend: canSendByDomain.get(x.domainId) ?? false,
+    }));
   },
 });
 

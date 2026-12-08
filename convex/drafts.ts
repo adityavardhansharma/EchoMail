@@ -23,6 +23,7 @@ import {
   type Addr,
 } from "./lib/mail";
 import { deleteBlobInMutation, ownsUploadKey, usingR2 } from "./lib/storage";
+import { verifyUploadReceipt } from "./lib/edgeBlob";
 import { firstNameOf, withSignature } from "./lib/templates";
 import { countDone, settingsFor } from "./settings";
 import { touchContacts } from "./people";
@@ -280,6 +281,28 @@ export const attach = mutation({
 export const attachInternal = internalMutation({
   args: { userId: v.id("users"), draftId: v.id("drafts"), blob: blobRef, filename: v.string(), size: v.number(), contentType: v.string() },
   handler: async (ctx, { userId, ...rest }) => attachBlob(ctx, userId, rest),
+});
+
+/** Attaches a file uploaded directly to the Cloudflare R2 Worker using its HMAC-signed receipt (0 Node actions, 0 R2 HEAD). */
+export const attachReceipt = mutation({
+  args: {
+    sessionToken: v.string(),
+    draftId: v.id("drafts"),
+    filename: v.string(),
+    receipt: v.object({ key: v.string(), size: v.number(), contentType: v.string(), exp: v.number(), sig: v.string() }),
+  },
+  handler: async (ctx, a) => {
+    const userId = await requireUser(ctx, a.sessionToken);
+    if (!ownsUploadKey(userId, a.receipt.key)) fail("That upload isn't yours.");
+    if (!(await verifyUploadReceipt(a.receipt))) fail("Upload receipt is invalid or expired.");
+    return attachBlob(ctx, userId, {
+      draftId: a.draftId,
+      blob: { kind: "r2", key: a.receipt.key },
+      filename: a.filename,
+      size: a.receipt.size,
+      contentType: a.receipt.contentType,
+    });
+  },
 });
 
 export const detach = mutation({

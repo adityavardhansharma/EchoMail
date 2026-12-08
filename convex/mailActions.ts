@@ -30,8 +30,15 @@ export const forwardByRule = internalAction({
     const info = await ctx.runQuery(internal.fileData.messageForAction, { messageId: a.messageId });
     if (!info?.from) return "no sendable address";
     const m = info.message;
+    const withBlob = info.attachments.filter((at): at is typeof at & { blob: NonNullable<typeof at.blob> } => !!at.blob);
+    const loaded = await Promise.all(withBlob.map(async (at) => ({ at, bytes: await getBlobBytes(ctx, at.blob) })));
     const attachments: OutgoingAttachment[] = [];
-    for (const at of info.attachments) if (at.blob) attachments.push({ filename: at.filename, content: base64FromBytes(await getBlobBytes(ctx, at.blob)), content_type: at.contentType });
+    let totalBytes = 0;
+    for (const { at, bytes } of loaded) {
+      if (totalBytes + bytes.length > 28 * 1024 * 1024) continue;
+      totalBytes += bytes.length;
+      attachments.push({ filename: at.filename, content: base64FromBytes(bytes), content_type: at.contentType });
+    }
     const text = `${forwardBlock({ from: m.from, to: m.to, date: m.date, subject: m.subject, text: m.text ?? m.snippet })}\n`;
     for (const to of a.to) {
       try {

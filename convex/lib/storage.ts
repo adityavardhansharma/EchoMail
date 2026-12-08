@@ -5,6 +5,7 @@ import { AwsClient } from "aws4fetch";
 import type { GenericActionCtx, GenericMutationCtx } from "convex/server";
 import type { DataModel, Id } from "../_generated/dataModel";
 import { randomToken } from "./crypto";
+import { edgeConfig, gunzipIfNeeded, gzipBytes, signEdgeGet, signEdgePut } from "./edgeBlob";
 
 export type BlobRef = { kind: "r2"; key: string } | { kind: "convex"; storageId: Id<"_storage"> };
 type ActionCtx = GenericActionCtx<DataModel>;
@@ -61,16 +62,35 @@ async function presign(
   return signed.url;
 }
 
-export async function putBlob(ctx: ActionCtx, userId: string, bytes: Uint8Array, contentType: string, prefix = "att"): Promise<BlobRef> {
+const IMMUTABLE_CACHE = "private, max-age=31536000, immutable";
+
+export async function putBlob(
+  ctx: ActionCtx,
+  userId: string,
+  bytes: Uint8Array,
+  contentType: string,
+  prefix = "att",
+  opts: { contentEncoding?: string } = {},
+): Promise<BlobRef> {
   const r = r2();
   if (!r) {
     const storageId = await ctx.storage.store(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: contentType }));
     return { kind: "convex", storageId };
   }
   const key = newKey(userId, prefix);
-  const res = await r.client.fetch(objectUrl(r, key), { method: "PUT", body: bytes as Uint8Array<ArrayBuffer>, headers: { "Content-Type": contentType } });
+  const headers: Record<string, string> = { "Content-Type": contentType, "Cache-Control": IMMUTABLE_CACHE };
+  if (opts.contentEncoding) headers["Content-Encoding"] = opts.contentEncoding;
+  const res = await r.client.fetch(objectUrl(r, key), { method: "PUT", body: bytes as Uint8Array<ArrayBuffer>, headers });
   if (!res.ok) throw new Error(`Storage upload failed (${res.status}).`);
   return { kind: "r2", key };
+}
+
+/** Stores an HTML body: gzip-compressed in R2 (5-8x smaller, $0 egress), raw UTF-8 on local Convex fallback. */
+export async function putHtmlBody(ctx: ActionCtx, userId: string, html: string): Promise<BlobRef> {
+  const raw = new TextEncoder().encode(html);
+  if (!usingR2()) return putBlob(ctx, userId, raw, "text/html; charset=utf-8", "body");
+  const gz = await gzipBytes(raw);
+  return putBlob(ctx, userId, gz, "text/html; charset=utf-8", "body", { contentEncoding: "gzip" });
 }
 
 export async function getBlobBytes(ctx: ActionCtx, ref: BlobRef): Promise<Uint8Array> {
@@ -86,12 +106,22 @@ export async function getBlobBytes(ctx: ActionCtx, ref: BlobRef): Promise<Uint8A
   return new Uint8Array(await res.arrayBuffer());
 }
 
+/** Reads an HTML body blob, transparently handling both gzipped and legacy uncompressed R2 objects. */
+export async function getBodyHtml(ctx: ActionCtx, ref: BlobRef): Promise<string> {
+  const bytes = await getBlobBytes(ctx, ref);
+  return new TextDecoder().decode(await gunzipIfNeeded(bytes));
+}
+
 /** A short-lived link to a private file. Callers check ownership first. */
-export async function signedUrl(ctx: ActionCtx, ref: BlobRef, opts: { filename?: string; download?: boolean } = {}): Promise<string> {
+export async function signedUrl(ctx: ActionCtx, ref: BlobRef, opts: { filename?: string; download?: boolean; useEdge?: boolean } = {}): Promise<string> {
   if (ref.kind === "convex") {
     const url = await ctx.storage.getUrl(ref.storageId);
     if (!url) throw new Error("That file is missing from storage.");
     return url;
+  }
+  if (opts.useEdge) {
+    const edge = await signEdgeGet(ref.key, opts);
+    if (edge) return edge;
   }
   const r = r2();
   if (!r) throw new Error("R2 is not configured on this deployment.");
@@ -103,17 +133,27 @@ export async function signedUrl(ctx: ActionCtx, ref: BlobRef, opts: { filename?:
   return presign(r, ref.key, "GET", q);
 }
 
-export type UploadTarget = { kind: "r2"; url: string; key: string } | { kind: "convex"; url: string };
+export type UploadTarget =
+  | { kind: "edge"; url: string; key: string }
+  | { kind: "r2"; url: string; key: string }
+  | { kind: "convex"; url: string };
 
 /** Where the app uploads a compose attachment directly, without passing bytes through Convex. */
 export async function uploadTarget(
   ctx: ActionCtx,
   userId: string,
-  opts?: { size?: number; contentType?: string },
+  opts?: { size?: number; contentType?: string; preferEdge?: boolean; maxBytes?: number },
 ): Promise<UploadTarget> {
   const r = r2();
   if (!r) return { kind: "convex", url: await ctx.storage.generateUploadUrl() };
   const key = newKey(userId, "up");
+  if (opts?.preferEdge && edgeConfig()) {
+    const url = await signEdgePut(key, {
+      maxBytes: opts.size ?? opts.maxBytes ?? 30 * 1024 * 1024,
+      contentType: opts.contentType || "application/octet-stream",
+    });
+    if (url) return { kind: "edge", key, url };
+  }
   const headers =
     opts?.size && opts?.contentType
       ? { "Content-Length": String(opts.size), "Content-Type": opts.contentType }
@@ -151,11 +191,29 @@ export async function deleteBlobInMutation(ctx: MutationCtx, ref: BlobRef): Prom
 }
 
 export async function deleteR2Keys(keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  const edge = edgeConfig();
+  if (edge) {
+    for (let i = 0; i < keys.length; i += 1000) {
+      const res = await fetch(`${edge.url}/admin/delete`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${edge.secret}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ keys: keys.slice(i, i + 1000) }),
+      });
+      if (!res.ok) throw new Error(`Edge storage delete failed (${res.status}).`);
+    }
+    return;
+  }
   const r = r2();
   if (!r) return;
-  for (const key of keys) {
-    const res = await r.client.fetch(objectUrl(r, key), { method: "DELETE" });
-    if (!res.ok && res.status !== 404) throw new Error(`Storage delete failed (${res.status}).`);
+  const CONCURRENCY = 16;
+  for (let i = 0; i < keys.length; i += CONCURRENCY) {
+    await Promise.all(
+      keys.slice(i, i + CONCURRENCY).map(async (key) => {
+        const res = await r.client.fetch(objectUrl(r, key), { method: "DELETE" });
+        if (!res.ok && res.status !== 404) throw new Error(`Storage delete failed (${res.status}).`);
+      }),
+    );
   }
 }
 

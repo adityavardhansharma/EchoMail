@@ -14,8 +14,7 @@ export const list = query({
     const userId = await maybeUser(ctx, a.sessionToken);
     if (!userId) return null;
     const atts = await ctx.db.query("attachments").withIndex("by_user", (i) => i.eq("userId", userId)).order("desc").take(SCAN);
-    const msgCache = new Map<string, Doc<"messages"> | null>();
-    const rows: Omit<FileRow, "copies" | "versions" | "superseded">[] = [];
+    const kept = [];
     let clutter = 0;
     for (const x of atts) {
       if (!x.messageId || x.inline || x.status !== "stored") continue;
@@ -23,8 +22,14 @@ export const list = query({
         clutter++;
         continue;
       }
-      if (!msgCache.has(x.messageId)) msgCache.set(x.messageId, await ctx.db.get(x.messageId));
-      const m = msgCache.get(x.messageId);
+      kept.push(x);
+    }
+    const uniqueMsgIds = [...new Set(kept.map((x) => x.messageId!))];
+    const msgDocs = await Promise.all(uniqueMsgIds.map((id) => ctx.db.get(id)));
+    const msgCache = new Map<string, Doc<"messages"> | null>(uniqueMsgIds.map((id, idx) => [id, msgDocs[idx]]));
+    const rows: Omit<FileRow, "copies" | "versions" | "superseded">[] = [];
+    for (const x of kept) {
+      const m = msgCache.get(x.messageId!);
       if (!m || m.userId !== userId || m.folder === "spam" || m.folder === "trash") continue;
       rows.push({
         id: x._id,

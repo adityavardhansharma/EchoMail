@@ -48,11 +48,11 @@ async function deliverDraft(ctx: ActionCtx, userId: Id<"users">, connectionId: I
       headers["In-Reply-To"] = s.original.messageId;
       headers["References"] = references.join(" ");
     }
+    const stored = s.attachments.filter((at): at is typeof at & { blob: NonNullable<typeof at.blob> } => !!at.blob);
+    const loaded = await Promise.all(stored.map(async (at) => ({ at, bytes: await getBlobBytes(ctx, at.blob) })));
     const attachments: OutgoingAttachment[] = [];
     let totalBytes = 0;
-    for (const at of s.attachments) {
-      if (!at.blob) continue;
-      const bytes = await getBlobBytes(ctx, at.blob);
+    for (const { at, bytes } of loaded) {
       totalBytes += bytes.length;
       if (totalBytes > 30 * 1024 * 1024) throw new Error("Attachments can add up to 30 MB per email.");
       attachments.push({ filename: at.filename, content: base64FromBytes(bytes), content_type: at.contentType });

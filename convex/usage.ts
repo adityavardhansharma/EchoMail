@@ -39,17 +39,22 @@ export const record = internalMutation({
       at: now,
     };
     if (prev) {
-      // Most calls report the same numbers: don't rewrite (and re-run every usage subscriber) for nothing.
-      const { _id, _creationTime, connectionId: _c, userId: _u, at: prevAt, ...old } = prev;
-      const { at: _a, ...fresh } = next;
-      if (JSON.stringify(old) === JSON.stringify(Object.fromEntries(Object.entries(fresh).filter(([, x]) => x !== undefined))) && now - prevAt < 3_600_000) return;
+      // Skip patching on rate-limit header jitter (1 <-> 0 during bursts) when quota numbers & stopped state haven't
+      // changed, so always-subscribed usage.status isn't invalidated on every Resend call.
+      const sameQuota =
+        prev.day === next.day &&
+        prev.month === next.month &&
+        prev.dailyUsed === next.dailyUsed &&
+        prev.monthlyUsed === next.monthlyUsed &&
+        JSON.stringify(prev.stopped ?? null) === JSON.stringify(next.stopped ?? null);
+      if (sameQuota && now - prev.at < 3_600_000) return;
       await ctx.db.patch(prev._id, next);
     }
     else await ctx.db.insert("usage", { connectionId, userId: conn.userId, ...next });
   },
 });
 
-const STORAGE_SCAN = 20_000;
+const STORAGE_SCAN = 10_000;
 
 /** Everything Settings › Usage and limits shows. Limits are known on Free; paid plans report usage only. */
 export const get = query({

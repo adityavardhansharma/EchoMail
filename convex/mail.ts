@@ -19,6 +19,7 @@ import { listEntries, setListEntry, touchContacts } from "./people";
 import { matchesSender, noteInbound } from "./senderInboxes";
 import { matchesOperators, parseSearch } from "./lib/searchQuery";
 import { deleteBlobInMutation } from "./lib/storage";
+import { edgeConfig, signEdgeGet } from "./lib/edgeBlob";
 
 export type Box = "inbox" | "later" | "aside" | "snoozed" | "screener" | "spam" | "archive" | "trash" | "starred" | "sent";
 const box = v.union(
@@ -180,23 +181,79 @@ export const thread = query({
   },
 });
 
+const SMALL_INLINE_BODY_MAX = 8_192;
+
 /** A thread with its messages and files, for the reading pane. Shared inboxes reuse it for members. */
-export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bodies?: boolean } = {}) {
+export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bodies?: boolean; inlineSmallBodies?: boolean } = {}) {
   const withBodies = opts.bodies !== false;
+  const inlineSmall = !withBodies && opts.inlineSmallBodies === true;
   const userId = t.userId;
+  const edge = edgeConfig();
   {
-    const all = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    const [all, allowedRows, al, mergeHit] = await Promise.all([
+      ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect(),
+      ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
+      t.aliasId ? ctx.db.get(t.aliasId) : Promise.resolve(null),
+      t.hasMerges !== undefined
+        ? Promise.resolve(t.hasMerges)
+        : ctx.db.query("threadMerges").withIndex("by_into", (i) => i.eq("intoId", t._id)).first().then(Boolean),
+    ]);
     // Reactions aren't shown as mail: they hang off the message they react to.
     const msgs = all.filter((m) => !m.reaction);
     const reactionsOf = new Map<string, { emoji: string; from: typeof all[number]["from"]; date: number }[]>();
     for (const r of all) if (r.reaction) reactionsOf.set(r.reaction.targetId, [...(reactionsOf.get(r.reaction.targetId) ?? []), { emoji: r.reaction.emoji, from: r.from, date: r.date }]);
-    const allowed = new Set(
-      (await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect()).map((x) => x.sender),
+    const allowed = new Set(allowedRows.map((x) => x.sender));
+    // Deduplicate sentBy user lookups across messages in the same thread.
+    const sentByIds = [...new Set(msgs.map((m) => m.sentBy).filter((x): x is Id<"users"> => !!x))];
+    const sentByUsers = new Map<string, string | null>(
+      await Promise.all(sentByIds.map(async (id) => [id, (await ctx.db.get(id))?.username ?? null] as const)),
     );
+    // For inlineSmallBodies, only inline the messages that open by default (last + first unread) when tiny,
+    // so short personal replies open with 0 extra round-trips while keeping threadMeta small on long threads.
+    const autoOpenIds = new Set<string>();
+    if (inlineSmall && msgs.length) {
+      autoOpenIds.add(msgs[msgs.length - 1]._id);
+      const firstUnread = msgs.find((m) => m.unread);
+      if (firstUnread) autoOpenIds.add(firstUnread._id);
+    }
     const messages = await Promise.all(
       msgs.map(async (m) => {
         const atts = await ctx.db.query("attachments").withIndex("by_message", (i) => i.eq("messageId", m._id)).collect();
-        const body = withBodies ? await bodyOf(ctx, m) : { text: null, html: null };
+        let body: { text: string | null; html: string | null } = { text: null, html: null };
+        let bodyIncluded = withBodies;
+        if (withBodies) {
+          body = await bodyOf(ctx, m);
+        } else if (inlineSmall && !m.bodyBlob && autoOpenIds.has(m._id)) {
+          const b = await bodyOf(ctx, m);
+          const totalLen = (b.text?.length ?? 0) + (b.html?.length ?? 0);
+          if (totalLen <= SMALL_INLINE_BODY_MAX) {
+            body = b;
+            bodyIncluded = true;
+          }
+        }
+        const bodyUrl =
+          edge && m.bodyBlob?.kind === "r2" ? await signEdgeGet(m.bodyBlob.key, {}, edge) : null;
+        const attachments = await Promise.all(
+          atts.map(async (x) => {
+            const url = edge && x.status === "stored" && x.blob?.kind === "r2"
+              ? await signEdgeGet(x.blob.key, { filename: x.filename, download: false }, edge)
+              : null;
+            const downloadUrl = edge && !x.inline && x.status === "stored" && x.blob?.kind === "r2"
+              ? await signEdgeGet(x.blob.key, { filename: x.filename, download: true }, edge)
+              : null;
+            return {
+              id: x._id,
+              filename: x.filename,
+              contentType: x.contentType,
+              size: x.size,
+              inline: x.inline,
+              contentId: x.contentId ?? null,
+              status: x.status,
+              url,
+              downloadUrl,
+            };
+          }),
+        );
         return {
           id: m._id,
           direction: m.direction,
@@ -212,41 +269,34 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bo
           text: body.text,
           html: body.html,
           bodyInStorage: !!m.bodyBlob,
+          bodyUrl,
           /** False when this payload was built without bodies: fetch them with mail.body (they never change). */
-          bodyIncluded: withBodies,
+          bodyIncluded,
           auth: m.auth ?? null,
           unread: m.unread,
           unsubscribe: m.unsubscribe ?? null,
           unsubscribedAt: m.unsubscribedAt ?? null,
           invite: m.invite ?? null,
           spam: m.spam ?? null,
-          sentBy: m.sentBy ? ((await ctx.db.get(m.sentBy))?.username ?? null) : null,
+          sentBy: m.sentBy ? (sentByUsers.get(m.sentBy) ?? null) : null,
           listId: m.listId ?? null,
           delivery: m.direction === "out" ? (m.delivery ?? null) : null,
           reactions: reactionsOf.get(m._id) ?? [],
           highlight: m.highlight ?? null,
           imagesAllowed: allowed.has(m.from.address) || allowed.has(`@${domainOf(m.from.address)}`) || m.direction === "out",
-          attachments: atts.map((x) => ({
-            id: x._id,
-            filename: x.filename,
-            contentType: x.contentType,
-            size: x.size,
-            inline: x.inline,
-            contentId: x.contentId ?? null,
-            status: x.status,
-          })),
+          attachments,
         };
       }),
     );
-    const al = t.aliasId ? await ctx.db.get(t.aliasId) : null;
     const alias = al && al.status !== "deleted" ? { id: al._id, address: al.address, label: al.label, on: al.status === "on", leak: al.leak ?? null } : null;
-    return { ...row(t), messages, alias };
+    return { ...row(t), hasMerges: mergeHit, messages, alias };
   }
 }
 
 /**
- * The reading pane without bodies: a few KB per message, so marking read, starring or a delivery update re-sends
- * little. Bodies come from `body` (immutable, cached by the client forever).
+ * The reading pane without heavy bodies: a few KB per message, so marking read, starring or a delivery update
+ * re-sends little. Tiny replies (<= 8 KB) open with 0 extra hops; rich HTML bodies come directly from Cloudflare
+ * Edge / R2 (bodyUrl) or one-shot `body`.
  */
 export const threadMeta = query({
   args: { sessionToken: v.string(), threadId: v.id("threads") },
@@ -255,7 +305,7 @@ export const threadMeta = query({
     if (!userId) return null;
     const t = await ownedThread(ctx, userId, a.threadId);
     if (!t) return null;
-    return threadPayload(ctx, t, { bodies: false });
+    return threadPayload(ctx, t, { bodies: false, inlineSmallBodies: true });
   },
 });
 
@@ -329,10 +379,11 @@ export const search = query({
       hits.push({ threadId: m.threadId, messageId: m._id, snippet: m.snippet, date: m.date });
       if (hits.length >= 60) break;
     }
+    const fetched = await Promise.all(hits.map((h) => ctx.db.get(h.threadId)));
     const results = [];
-    for (const h of hits) {
-      const t = await ctx.db.get(h.threadId);
-      if (t) results.push({ ...row(t), matchSnippet: h.snippet, matchDate: h.date });
+    for (let i = 0; i < hits.length; i++) {
+      const t = fetched[i];
+      if (t) results.push({ ...row(t), matchSnippet: hits[i].snippet, matchDate: hits[i].date });
     }
     return { results, errors: p.errors, scanned: candidates.length };
   },
@@ -340,22 +391,33 @@ export const search = query({
 
 // ---------- triage ----------
 
-export async function setThreadFields(ctx: MutationCtx, t: Doc<"threads">, patch: Partial<Pick<Doc<"threads">, "folder" | "unread" | "starred" | "snoozedUntil" | "hiddenFromInbox">>) {
+export async function setThreadFields(
+  ctx: MutationCtx,
+  t: Doc<"threads">,
+  patch: Partial<
+    Pick<
+      Doc<"threads">,
+      "folder" | "unread" | "starred" | "snoozedUntil" | "hiddenFromInbox" | "kind" | "bounced" | "followUpAt" | "noReply" | "labels"
+    >
+  >,
+) {
   const now = Date.now();
   const threadPatch: Partial<Doc<"threads">> = { ...patch };
   if (patch.folder === "trash" && t.folder !== "trash") threadPatch.trashedAt = now;
   if (patch.folder && patch.folder !== "trash") threadPatch.trashedAt = undefined;
-  if (patch.folder && patch.folder !== "snoozed") threadPatch.snoozedUntil = undefined;
-  if (patch.folder && patch.folder !== "inbox") threadPatch.noReply = undefined;
+  if (patch.folder && patch.folder !== "snoozed" && !("snoozedUntil" in patch)) threadPatch.snoozedUntil = undefined;
+  if (patch.folder && patch.folder !== "inbox" && !("noReply" in patch)) threadPatch.noReply = undefined;
   await ctx.db.patch(t._id, threadPatch);
-  const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
-  for (const m of msgs) {
-    const mp: Partial<Doc<"messages">> = {};
-    if (patch.folder !== undefined && m.folder !== patch.folder) mp.folder = patch.folder;
-    if (patch.starred !== undefined && m.starred !== patch.starred) mp.starred = patch.starred;
-    if (patch.unread === false && m.unread) mp.unread = false;
-    if (patch.unread === true && m === msgs[msgs.length - 1] && !m.unread) mp.unread = true;
-    if (Object.keys(mp).length) await ctx.db.patch(m._id, mp);
+  if (patch.folder !== undefined || patch.starred !== undefined || patch.unread !== undefined) {
+    const msgs = await ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect();
+    for (const m of msgs) {
+      const mp: Partial<Doc<"messages">> = {};
+      if (patch.folder !== undefined && m.folder !== patch.folder) mp.folder = patch.folder;
+      if (patch.starred !== undefined && m.starred !== patch.starred) mp.starred = patch.starred;
+      if (patch.unread === false && m.unread) mp.unread = false;
+      if (patch.unread === true && m === msgs[msgs.length - 1] && !m.unread) mp.unread = true;
+      if (Object.keys(mp).length) await ctx.db.patch(m._id, mp);
+    }
   }
 }
 
@@ -425,6 +487,8 @@ export const snooze = mutation({
     if (a.until > Date.now() + 2 * 365 * DAY) fail("Snooze for at most two years.");
     const ts = await ownedThreads(ctx, a.sessionToken, a.threadIds);
     for (const t of ts) await setThreadFields(ctx, t, { folder: "snoozed", snoozedUntil: a.until });
+    // Exact wake-up so snoozes return on time even with a low-frequency safety cron.
+    if (ts.length) await ctx.scheduler.runAt(a.until, internal.mail.wakeDue, {});
   },
 });
 
@@ -481,8 +545,7 @@ export const screen = mutation({
     let n = 0;
     for (const w of waiting) {
       if (w.lastFromAddress !== sender) continue;
-      if (a.approve && a.kind) await ctx.db.patch(w._id, { kind: a.kind });
-      await setThreadFields(ctx, w, { folder: a.approve ? "inbox" : "spam" });
+      await setThreadFields(ctx, w, { folder: a.approve ? "inbox" : "spam", ...(a.approve && a.kind ? { kind: a.kind } : {}) });
       n++;
     }
     return { sender, moved: n };
@@ -507,9 +570,11 @@ export const wakeDue = internalMutation({
     const follow = await ctx.db.query("threads").withIndex("by_followup", (i) => i.gt("followUpAt", 0).lte("followUpAt", now)).take(200);
     for (const t of follow) {
       const answered = (t.lastInboundAt ?? 0) > (t.lastSentAt ?? 0);
-      await ctx.db.patch(t._id, { followUpAt: undefined, ...(answered ? {} : { noReply: true }) });
-      if (!answered && t.folder !== "trash" && t.folder !== "spam") await setThreadFields(ctx, { ...t, noReply: true }, { folder: "inbox", unread: true });
-      if (!answered) await ctx.db.patch(t._id, { noReply: true });
+      if (!answered && t.folder !== "trash" && t.folder !== "spam") {
+        await setThreadFields(ctx, t, { folder: "inbox", unread: true, followUpAt: undefined, noReply: true });
+      } else {
+        await ctx.db.patch(t._id, { followUpAt: undefined, ...(answered ? {} : { noReply: true }) });
+      }
     }
     return { snoozed: snoozed.length, followUps: follow.length };
   },
@@ -573,6 +638,20 @@ export const purgeOldTrash = internalMutation({
 export const seen = internalQuery({
   args: { resendId: v.string() },
   handler: async (ctx, { resendId }) => (await ctx.db.query("inboundSeen").withIndex("by_resend", (i) => i.eq("resendId", resendId)).first())?.outcome ?? null,
+});
+
+/** Batch dedupe check for reconciliation (1 query instead of 50 sequential action→query hops). */
+export const seenBatch = internalQuery({
+  args: { resendIds: v.array(v.string()) },
+  handler: async (ctx, { resendIds }) => {
+    const hits = await Promise.all(
+      resendIds.map(async (id) => {
+        const row = await ctx.db.query("inboundSeen").withIndex("by_resend", (i) => i.eq("resendId", id)).first();
+        return row ? id : null;
+      }),
+    );
+    return hits.filter((x): x is string => x !== null);
+  },
 });
 
 export const markSeen = internalMutation({

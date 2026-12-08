@@ -1,0 +1,14 @@
+name = "echomail-blobs"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# Bind your existing EchoMail R2 bucket here.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "echomail-blobs"
+
+# Set the shared secret with:
+#   wrangler secret put EDGE_BLOB_SECRET
+# And set the same EDGE_BLOB_SECRET + EDGE_BLOB_URL on Convex:
+#   pnpm exec convex env set --prod EDGE_BLOB_URL https://blobs.yourdomain.com
+#   pnpm exec convex env set --prod EDGE_BLOB_SECRET <same-secret>

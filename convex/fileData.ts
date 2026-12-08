@@ -16,12 +16,16 @@ export async function canRead(ctx: QueryCtx, userId: Id<"users">, ownerId: Id<"u
 export const ownedAttachments = internalQuery({
   args: { userId: v.id("users"), ids: v.array(v.id("attachments")) },
   handler: async (ctx, { userId, ids }) => {
-    const out = [];
-    for (const id of ids) {
-      const a = await ctx.db.get(id);
-      if (a && a.status === "stored" && (await canRead(ctx, userId, a.userId, a.messageId))) out.push({ id: a._id, filename: a.filename, blob: a.blob ?? null });
-    }
-    return out;
+    const rows = await Promise.all(
+      ids.map(async (id) => {
+        const a = await ctx.db.get(id);
+        if (a && a.status === "stored" && (await canRead(ctx, userId, a.userId, a.messageId))) {
+          return { id: a._id, filename: a.filename, blob: a.blob ?? null };
+        }
+        return null;
+      }),
+    );
+    return rows.filter((x): x is NonNullable<typeof x> => x !== null);
   },
 });
 
