@@ -100,9 +100,6 @@ func (kv *KV) Put(ns, key string, r io.Reader, max int64, mtime int64) (int64, e
 	if err := w.Close(); err != nil {
 		return fail(err)
 	}
-	if err := f.Sync(); err != nil {
-		return fail(err)
-	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmp)
 		return 0, err
