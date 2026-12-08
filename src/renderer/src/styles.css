@@ -66,7 +66,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* fields */
 .label { display: block; margin: 0 0 6px; font-size: 11.5px; font-weight: 500; color: var(--ink-faint); }
-.inp { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--well); transition: border-color .12s, box-shadow .12s; }
+.inp { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--well); transition: border-color .12s; }
 .inp:focus-within { border-color: var(--ink-faint); box-shadow: 0 0 0 3px var(--ring); }
 .inp input { all: unset; flex: 1; min-width: 0; font-size: 14px; color: var(--ink); }
 .inp input::placeholder { color: var(--ink-faint); }
@@ -168,7 +168,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .si .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .panes { display: flex; min-width: 0; min-height: 0; flex: 1; }
-.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; contain: layout style; }
+.pane[aria-busy]:empty { position: relative; }
+.pane[aria-busy]:empty::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--ink-faint), transparent); animation: hist-sweep 1.2s var(--ease-out) infinite; opacity: .5; }
 /* a pane with one centered moment (empty states, lessons), rings centered behind it */
 .pane.stage { display: grid; place-items: center; position: relative; overflow: hidden; padding: 32px 24px; }
 .pane.stage > .rings { position: absolute; inset: 0; pointer-events: none; }
@@ -238,7 +240,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .scroll::-webkit-scrollbar-thumb { background: var(--lift); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
 
 /* rows */
-.r { display: block; position: relative; margin: 1px 6px; padding: 8px 10px 9px 30px; border-radius: 9px; color: var(--ink-soft); cursor: default; height: 54px; box-sizing: border-box; border: 0; width: calc(100% - 12px); text-align: left; background: none; }
+.r { display: block; position: relative; margin: 1px 6px; padding: 8px 10px 9px 30px; border-radius: 9px; color: var(--ink-soft); cursor: default; height: 54px; box-sizing: border-box; border: 0; width: calc(100% - 12px); text-align: left; background: none; contain: layout style paint; }
 .r:hover { background: color-mix(in srgb, var(--lift) 55%, transparent); }
 .r .g { position: absolute; left: 12px; top: 14px; }
 .r .a { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -382,7 +384,7 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 .foot-toggle[aria-checked="true"] { color: var(--ink); }
 .foot-toggle .sw { width: 26px; height: 16px; }
 .foot-toggle .sw::after { width: 12px; height: 12px; }
-.foot-toggle .sw.on::after { left: 12px; }
+.foot-toggle .sw.on::after { transform: translateX(10px); }
 .compose-words { min-width: 62px; padding: 0 4px; text-align: right; }
 /* as the footer narrows it sheds detail: tool keycaps (the echo line lists them), the count, then labels */
 /* (the keycaps' wrapper goes with them, so a hidden group doesn't still cost the button's gap) */
@@ -481,9 +483,9 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 /* ---------------- Phase 2 ---------------- */
 .menu.static { position: static; min-width: 0; border: 0; background: none; padding: 0; box-shadow: none; animation: none; }
 .sw { width: 30px; height: 18px; border-radius: 99px; background: var(--edge); position: relative; flex: none; display: inline-block; border: 0; padding: 0; }
-.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-soft); transition: left .12s; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-soft); transition: transform .12s var(--ease-out); }
 .sw.on { background: var(--ink); }
-.sw.on::after { left: 14px; background: var(--window); }
+.sw.on::after { transform: translateX(12px); background: var(--window); }
 .tabs { display: flex; gap: 4px; align-items: center; height: 46px; flex: none; padding: 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tab { display: inline-flex; gap: 7px; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; color: var(--ink-soft); font-weight: 500; font-size: 12.5px; border: 0; background: none; white-space: nowrap; }
 .tab:hover { color: var(--ink); }
@@ -501,7 +503,7 @@ button.link { border: 0; padding: 0; background: none; color: var(--ink); text-d
 .row-setting:last-child { border-bottom: 0; }
 textarea.plain { all: unset; display: block; width: 100%; box-sizing: border-box; min-height: 90px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--well); font: 13px/20px var(--font-sans); color: var(--ink); white-space: pre-wrap; user-select: text; }
 textarea.plain:focus { border-color: var(--ink-faint); box-shadow: 0 0 0 3px var(--ring); }
-.feed-item { padding: 22px 28px; border-bottom: 1px solid var(--line); }
+.feed-item { padding: 22px 28px; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .feed-item.cur { background: color-mix(in srgb, var(--lift) 45%, transparent); }
 .focus-wrap { max-width: 760px; margin: 0 auto; padding: 36px 28px 60px; }
 
