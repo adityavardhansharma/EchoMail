@@ -29,10 +29,13 @@ import { parseListId, parseUnsubscribe, spamScore, SPAM_THRESHOLD } from "./lib/
 import { reverseLocal } from "./lib/aliases";
 import { randomToken, sha256Hex } from "./lib/crypto";
 import { randomInt, randomUUID } from "node:crypto";
-import { base64FromBytes, bytesFromBase64, putBlob, type BlobRef } from "./lib/storage";
+import { base64FromBytes, bytesFromBase64, putBlob, putHtmlBody, type BlobRef } from "./lib/storage";
 
-/** HTML bodies above this go to blob storage (Convex documents max out at 1 MB). */
-export const INLINE_HTML_MAX = 500_000;
+/**
+ * HTML bodies above this go to blob storage (gzipped in R2: 5-8x smaller, $0 egress, keeps Convex DB lean).
+ * Tiny replies (<= 8 KB) stay inline so personal mail opens with zero extra round-trips.
+ */
+export const INLINE_HTML_MAX = 8_192;
 const INLINE_TEXT_MAX = 200_000;
 const ATTACHMENT_MAX = 50 * 1024 * 1024;
 /** Resend's 40 MB per email is after base64; keep forwarded files under ~28 MB of raw bytes. */
@@ -131,29 +134,34 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
   let reaction: string | null = null;
   if ((email.attachments ?? []).length) {
     const metas = await withResend(ctx, connectionId, (b) => listReceivedAttachments(b, emailId));
-    for (const m of metas) {
-      const row: AttachmentRow = {
-        filename: (m.filename || "attachment").slice(0, 255),
-        contentType: m.content_type || "application/octet-stream",
-        size: m.size ?? 0,
-        contentId: m.content_id ? m.content_id.replace(/^<|>$/g, "") : undefined,
-        inline: m.content_disposition === "inline" && !!m.content_id,
-        status: "failed",
-      };
-      const f: Downloaded = { row };
-      try {
-        if (!m.download_url) throw new Error("No download link.");
-        f.bytes = await download(m.download_url);
-        if (!reaction && isReactionPart(row.contentType, m.content_disposition ?? undefined) && f.bytes.length < 4096) {
-          reaction = parseReaction(new TextDecoder().decode(f.bytes));
-          if (reaction) continue; // the reaction part isn't a file
+    const downloaded = await Promise.all(
+      metas.map(async (m) => {
+        const row: AttachmentRow = {
+          filename: (m.filename || "attachment").slice(0, 255),
+          contentType: m.content_type || "application/octet-stream",
+          size: m.size ?? 0,
+          contentId: m.content_id ? m.content_id.replace(/^<|>$/g, "") : undefined,
+          inline: m.content_disposition === "inline" && !!m.content_id,
+          status: "failed",
+        };
+        const f: Downloaded = { row };
+        try {
+          if (!m.download_url) throw new Error("No download link.");
+          f.bytes = await download(m.download_url);
+          row.size = f.bytes.length;
+        } catch {
+          /* kept as failed: the message still arrives, the file shows as unavailable */
         }
-        if (!invite && (/text\/calendar/i.test(row.contentType) || /\.ics$/i.test(row.filename)) && f.bytes.length < 512_000) {
-          invite = parseInvite(new TextDecoder().decode(f.bytes));
-        }
-        row.size = f.bytes.length;
-      } catch {
-        /* kept as failed: the message still arrives, the file shows as unavailable */
+        return { f, disposition: m.content_disposition ?? undefined };
+      }),
+    );
+    for (const { f, disposition } of downloaded) {
+      if (f.bytes && !reaction && isReactionPart(f.row.contentType, disposition) && f.bytes.length < 4096) {
+        reaction = parseReaction(new TextDecoder().decode(f.bytes));
+        if (reaction) continue; // the reaction part isn't a file
+      }
+      if (f.bytes && !invite && (/text\/calendar/i.test(f.row.contentType) || /\.ics$/i.test(f.row.filename)) && f.bytes.length < 512_000) {
+        invite = parseInvite(new TextDecoder().decode(f.bytes));
       }
       files.push(f);
     }
@@ -267,19 +275,18 @@ async function ingestOne(ctx: ActionCtx, connectionId: Id<"resendConnections">, 
     return finish("forwarded");
   }
 
-  const attachments: AttachmentRow[] = [];
-  for (const f of files) {
-    if (f.bytes) {
-      f.row.blob = await putBlob(ctx, userId, f.bytes, f.row.contentType);
-      f.row.status = "stored";
-    }
-    attachments.push(f.row);
-  }
-  let bodyBlob: BlobRef | undefined;
-  if (html && html.length > INLINE_HTML_MAX) {
-    bodyBlob = await putBlob(ctx, userId, new TextEncoder().encode(html), "text/html; charset=utf-8", "body");
-    html = undefined;
-  }
+  const uploadFiles = Promise.all(
+    files.map(async (f) => {
+      if (f.bytes) {
+        f.row.blob = await putBlob(ctx, userId, f.bytes, f.row.contentType);
+        f.row.status = "stored";
+      }
+      return f.row;
+    }),
+  );
+  const uploadBody = html && html.length > INLINE_HTML_MAX ? putHtmlBody(ctx, userId, html) : Promise.resolve(undefined);
+  const [attachments, bodyBlob] = await Promise.all([uploadFiles, uploadBody]);
+  if (bodyBlob) html = undefined;
   const visibleNames = attachments.filter((a) => !a.inline).map((a) => a.filename);
   // Queued, not written here: the user's drain applies it with whatever else arrived alongside (convex/inbound.ts),
   // marks it seen, and records the alias stats in the same transaction.
@@ -350,8 +357,10 @@ export const reconcile = internalAction({
     for (const c of conns) {
       try {
         const recent = await withResend(ctx, c.id, (b) => listReceivedEmails(b, 50));
+        if (!recent.length) continue;
+        const already = new Set(await ctx.runQuery(internal.mail.seenBatch, { resendIds: recent.map((r) => r.id) }));
         for (const r of recent) {
-          if (await ctx.runQuery(internal.mail.seen, { resendId: r.id })) continue;
+          if (already.has(r.id)) continue;
           await ctx.scheduler.runAfter(scheduled * 250, internal.ingest.received, { connectionId: c.id, emailId: r.id });
           scheduled++;
         }

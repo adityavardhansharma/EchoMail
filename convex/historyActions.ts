@@ -12,7 +12,7 @@ import { isReactionPart } from "./lib/reactions";
 import { parseListId, spamScore, SPAM_THRESHOLD } from "./lib/inboundSignals";
 import { explainResendError, getReceivedEmail, getSentEmail, listReceivedAttachments, listReceivedPage, listSentPage, ResendError } from "./lib/resend";
 import { withResend } from "./lib/resendAuth";
-import { bytesFromBase64, deleteBlob, putBlob } from "./lib/storage";
+import { bytesFromBase64, deleteBlob, putBlob, putHtmlBody } from "./lib/storage";
 import { MAX_SCAN_PAGES, Pacer, receivedFor, resendTime, retryDelay, sentFrom, sentToMessage, type HistoryFile, type HistoryMessage } from "./lib/history";
 
 /** A step works this long, then a fresh one carries on (actions stop at 10 minutes). */
@@ -192,10 +192,10 @@ async function download(url: string): Promise<Uint8Array> {
   return out;
 }
 
-/** Big HTML goes to storage, as for received mail (documents max out at 1 MB). */
+/** Rich HTML goes to blob storage (gzipped in R2), keeping Convex DB lean. */
 async function moveBigBody(ctx: ActionCtx, owner: Id<"users">, m: HistoryMessage): Promise<HistoryMessage> {
   if (!m.html || m.html.length <= INLINE_HTML_MAX) return m;
-  const bodyBlob = await putBlob(ctx, owner, new TextEncoder().encode(m.html), "text/html; charset=utf-8", "body");
+  const bodyBlob = await putHtmlBody(ctx, owner, m.html);
   return { ...m, html: undefined, bodyBlob };
 }
 
@@ -252,7 +252,7 @@ async function fetchReceived(ctx: ActionCtx, run: Run, pacer: Pacer, id: string)
   const text = (email.text ?? (html ? htmlToText(html) : "")).slice(0, 200_000);
   let bodyBlob: HistoryMessage["bodyBlob"];
   if (html && html.length > INLINE_HTML_MAX) {
-    bodyBlob = await putBlob(ctx, owner, new TextEncoder().encode(html), "text/html; charset=utf-8", "body");
+    bodyBlob = await putHtmlBody(ctx, owner, html);
     html = undefined;
   }
   const spam = spamScore({ from: n.from, replyTo: n.replyTo, subject: n.subject, text, auth: email.authentication ?? undefined }).score >= SPAM_THRESHOLD;
