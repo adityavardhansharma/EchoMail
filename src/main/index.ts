@@ -26,10 +26,17 @@ if (process.platform === "linux" && !app.commandLine.hasSwitch("password-store")
   app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
-// `EchoMail --mcp`: run as the MCP server for an AI agent (stdio), with no window. See src/mcp.
+// Keep Chromium's memory and background subsystem footprint lean across platforms.
 const MCP_MODE = process.argv.includes("--mcp");
-
-if (!MCP_MODE) registerImageScheme();
+if (!MCP_MODE) {
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256 --optimize-for-size");
+  app.commandLine.appendSwitch("disk-cache-size", String(50 * 1024 * 1024));
+  app.commandLine.appendSwitch(
+    "disable-features",
+    "AutofillServerCommunication,Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions",
+  );
+  registerImageScheme();
+}
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
 const OAUTH_CLIENT_ID = import.meta.env.MAIN_VITE_RESEND_OAUTH_CLIENT_ID as string | undefined;
