@@ -1,6 +1,10 @@
 # EchoMail
 
-Electron desktop mail client (electron-vite + React renderer) on a Convex backend (`convex/`), Resend for mail, R2 for storage. Packaged with electron-builder; released by `.github/workflows/release.yml`.
+Electron desktop mail client (electron-vite + React renderer) on a Convex backend (`convex/`), Resend for mail, Cloudflare (R2 + Workers) for storage/edge delivery. Packaged with electron-builder; released by `.github/workflows/release.yml`.
+
+## Stack constraints
+
+- **Never stop using Electron or Cloudflare.** Keep Electron (Chromium rendering/typography/sandboxing) for the desktop app and Cloudflare (R2/Workers) for blob storage and edge delivery; optimize within this stack rather than proposing replacements like Tauri/WebView or dropping Cloudflare.
 
 ## Shipping to `main`: keep the backend in step
 
