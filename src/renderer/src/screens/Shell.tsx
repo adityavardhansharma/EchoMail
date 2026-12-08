@@ -1665,8 +1665,8 @@ function SearchBox({
   useEffect(() => {
     current.current = query;
     onHasQuery(!!query);
-    const t = setTimeout(() => onSettled(query.trim()), 120);
-    return () => clearTimeout(t);
+    // Immediate handoff for <1 ms memoized local search (useSearch debounces the Convex server request).
+    onSettled(query.trim());
   }, [query, current, onHasQuery, onSettled]);
   return (
     <div className="ph h-[56px]">
