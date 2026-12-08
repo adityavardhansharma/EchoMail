@@ -66,7 +66,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { status: "signedIn", token, me: me ?? undefined };
   }, [token, me]);
 
-  return <Ctx.Provider value={{ state, begin, signOut, persisted }}>{children}</Ctx.Provider>;
+  const value = useMemo(() => ({ state, begin, signOut, persisted }), [state, begin, signOut, persisted]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export function useSession(): SessionApi {
