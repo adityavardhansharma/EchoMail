@@ -1,0 +1,200 @@
+package com.echomail.android.data
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+
+/**
+ * The phone's thread store, the same design as desktop (src/renderer/src/lib/syncStore.tsx): draw from the copy
+ * kept on the phone, then a first page from the server, then one small live query on the change log after the
+ * last sequence number. Every list is filtered from here, never subscribed one by one. Actions edit rows here at
+ * once; the server's own change for that thread replaces the edit moments later.
+ */
+object ThreadStore {
+  private const val FIRST_PAGE = 200
+  private const val PAGE = 200
+  private const val KEEP_ON_PHONE = 600
+  private const val FILE = "threads-v1.json"
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private val rows = LinkedHashMap<String, SyncRow>()
+  private lateinit var file: File
+  private var token: String? = null
+  private var job: Job? = null
+  private var saveJob: Job? = null
+  private var head = 0L
+  private var cursor: String? = null
+  private var complete = false
+  private var loadingOlder = false
+
+  private val _version = MutableStateFlow(0)
+  /** Bumps on every change; lists recompute from it. */
+  val version: StateFlow<Int> = _version
+  val ready = MutableStateFlow(false)
+
+  fun init(context: Context) {
+    file = File(context.filesDir, FILE)
+  }
+
+  fun start(t: String) {
+    if (token == t) return
+    stop()
+    token = t
+    job = scope.launch {
+      readDisk()
+      while (isActive && token == t) {
+        val ok = runCatching { firstPage(t) }.isSuccess
+        if (ok) break
+        delay(3_000)
+      }
+      follow(t)
+    }
+  }
+
+  fun stop() {
+    job?.cancel()
+    job = null
+    token = null
+  }
+
+  /** Signing out forgets everything held for that account. */
+  fun clear() {
+    stop()
+    rows.clear()
+    head = 0
+    cursor = null
+    complete = false
+    ready.value = false
+    runCatching { file.delete() }
+    bump(save = false)
+  }
+
+  private suspend fun readDisk() {
+    val saved = withContext(Dispatchers.IO) { runCatching { parseJson(file.readText()) as? JsonObject }.getOrNull() } ?: return
+    val list = saved.os("rows").map(SyncRow::of)
+    if (list.isEmpty()) return
+    rows.clear()
+    list.forEach { rows[it.id] = it }
+    head = saved.long("head")
+    ready.value = true
+    bump(save = false)
+  }
+
+  private suspend fun firstPage(t: String) {
+    val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to FIRST_PAGE, "cursor" to JsonNull))) as JsonObject
+    if (t != token) return
+    rows.clear()
+    res.os("page").forEach { val r = SyncRow.of(it); rows[r.id] = r }
+    head = res.long("head")
+    complete = res.bool("isDone")
+    cursor = res.str("continueCursor")
+    ready.value = true
+    bump()
+  }
+
+  /** Follows the change log: each answer moves `after` to the new head and asks again. */
+  private suspend fun follow(t: String) {
+    while (token == t) {
+      val after = head
+      val live = Session.convex.watch("sync:changes", args("sessionToken" to t, "after" to after))
+        .filterIsInstance<Live.Value>()
+        .first { v ->
+          val o = v.value as? JsonObject
+          o == null || o.bool("reset") || o.long("head") != after || o.os("changes").isNotEmpty()
+        }
+      if (t != token) return
+      val res = live.value as? JsonObject ?: return // signed out
+      if (res.bool("reset")) {
+        runCatching { firstPage(t) }
+        continue
+      }
+      for (c in res.os("changes")) {
+        val row = c.o("row")
+        if (row != null) rows[c.s("id")] = SyncRow.of(row) else rows.remove(c.s("id"))
+      }
+      head = res.long("head")
+      bump()
+    }
+  }
+
+  /** Older threads, a page at a time, when a list reaches its end. */
+  fun loadOlder() {
+    val t = token ?: return
+    val c = cursor ?: return
+    if (complete || loadingOlder) return
+    loadingOlder = true
+    scope.launch {
+      runCatching {
+        val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to PAGE, "cursor" to c))) as JsonObject
+        if (t == token) {
+          res.os("page").forEach { val r = SyncRow.of(it); if (!rows.containsKey(r.id)) rows[r.id] = r }
+          complete = res.bool("isDone")
+          cursor = res.str("continueCursor")
+          bump()
+        }
+      }
+      loadingOlder = false
+    }
+  }
+
+  val canLoadOlder: Boolean get() = !complete && cursor != null
+
+  private fun bump(save: Boolean = true) {
+    _version.value++
+    if (!save) return
+    saveJob?.cancel()
+    saveJob = scope.launch {
+      delay(1_500)
+      if (token == null) return@launch
+      val keep = rows.values.sortedByDescending { it.lastMessageAt }.take(KEEP_ON_PHONE).map { it.toJson() }
+      val text = args("head" to head, "rows" to JsonArray(keep)).encode()
+      withContext(Dispatchers.IO) { runCatching { file.writeText(text) } }
+    }
+  }
+
+  operator fun get(id: String): SyncRow? = rows[id]
+  fun all(): Collection<SyncRow> = rows.values
+
+  /** Optimistic edit: shows at once; the server's change replaces it. */
+  fun patch(ids: Collection<String>, edit: (SyncRow) -> SyncRow) {
+    for (id in ids) rows[id]?.let { rows[id] = edit(it) }
+    bump()
+  }
+
+  fun restore(list: Collection<SyncRow>) {
+    list.forEach { rows[it.id] = it }
+    bump()
+  }
+
+  /** The rows of one place, newest first. */
+  fun select(box: Box, addressId: String? = null, label: String? = null): List<SyncRow> {
+    val out = rows.values.filter { r ->
+      val inPlace = when (box) {
+        Box.Pinned -> r.starred && r.folder != "trash" && r.folder != "spam"
+        Box.Sent -> r.sentAt > 0 && r.folder != "trash"
+        Box.Drafts -> false
+        Box.Inbox -> r.folder == "inbox" && !r.hidden
+        else -> r.folder == box.key
+      }
+      inPlace && (addressId == null || r.addressId == addressId) && (label == null || label in r.labels)
+    }
+    return if (box == Box.Sent) out.sortedByDescending { it.sentAt } else out.sortedByDescending { it.lastMessageAt }
+  }
+
+  fun unread(box: Box, addressId: String? = null) = select(box, addressId).count { it.unread }
+  fun labels(): List<String> = rows.values.flatMap { it.labels }.distinct().sorted()
+}
