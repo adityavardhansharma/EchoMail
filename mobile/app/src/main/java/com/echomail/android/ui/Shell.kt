@@ -81,7 +81,8 @@ import kotlinx.coroutines.launch
 
 // ---------------- the dock ----------------
 
-data class DockItem(@DrawableRes val icon: Int, val label: String, val active: Boolean = false, val dot: Boolean = false, val onClick: () -> Unit)
+/** [lit] fills the button white (ink): the action a gesture is about to do, like Done while a card is dragged right. */
+data class DockItem(@DrawableRes val icon: Int, val label: String, val active: Boolean = false, val dot: Boolean = false, val lit: Boolean = false, val onClick: () -> Unit)
 
 /** What the dock shows for a page. [key] decides when the dock's content changes (and animates). */
 data class DockSpec(val key: String, val items: List<DockItem>, @DrawableRes val circle: Int? = null, val onCircle: (() -> Unit)? = null)
@@ -171,19 +172,22 @@ private fun DockBar(spec: DockSpec) {
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.DockButton(item: DockItem) {
   val p = c
-  val bgAlpha by animateFloatAsState(if (item.active) 1f else 0f, tween(200), label = "a")
+  val bgAlpha by animateFloatAsState(if (item.active || item.lit) 1f else 0f, tween(160), label = "a")
+  val bg by androidx.compose.animation.animateColorAsState(if (item.lit) p.ink else p.key, tween(140), label = "bg")
+  val fg by androidx.compose.animation.animateColorAsState(if (item.lit) p.onPrimary else if (item.active) p.ink else p.inkSoft, tween(140), label = "fg")
+  val pop by animateFloatAsState(if (item.lit) 1.06f else 1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), label = "pop")
   Box(
     Modifier
       .weight(1f)
       .height(48.dp)
+      .graphicsLayer { scaleX = pop; scaleY = pop }
       .clip(RoundedCornerShape(24.dp))
-      .graphicsLayer { }
-      .background(p.key.copy(alpha = bgAlpha))
-      .border(1.dp, p.edge.copy(alpha = bgAlpha), RoundedCornerShape(24.dp))
+      .background(bg.copy(alpha = bgAlpha))
+      .border(1.dp, (if (item.lit) p.ink else p.edge).copy(alpha = bgAlpha), RoundedCornerShape(24.dp))
       .press(scaleTo = 0.9f) { haptic(Haptic.Select); item.onClick() },
     contentAlignment = Alignment.Center,
   ) {
-    Icon(item.icon, 22.dp, if (item.active) p.ink else p.inkSoft)
+    Icon(item.icon, 22.dp, fg)
     if (item.dot) Box(Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = 10.dp).size(7.dp).clip(CircleShape).background(p.ink))
   }
 }
