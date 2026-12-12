@@ -28,7 +28,7 @@ bun run start            # dev server; press a to open on a connected phone
 
 ## Signed release APKs
 
-`.github/workflows/android.yml` builds a signed universal APK on every push to `mobile/` and attaches it to a
+`.github/workflows/android.yml` builds a signed arm64 APK (every current Android phone) on every push to `mobile/` and attaches it to a
 GitHub release on `main`, named with the desktop version (`v0.4.4` → `EchoMail-0.4.4-android.apk`). All builds
 are signed with one key, and `versionCode` is the run number, so each
 APK installs over the previous one as a normal update.
