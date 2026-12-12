@@ -35,6 +35,12 @@ One-off data jobs after a deploy that adds them (each is idempotent and safe to 
 - The package ships no `node_modules`: main/preload/renderer bundle every dependency (`externalizeDeps: false`), so all packages are devDependencies. `pnpm build` also writes `out/THIRD_PARTY_LICENSES.txt` (scripts/licenses.mjs), shipped in resources. Tray icons are generated from `build/icon.svg` by `scripts/tray-icons.mjs`.
 - `pnpm bench` measures (needs the local backend with `ECHOMAIL_BENCH=1`; the app benchmark opens windows), `pnpm bench:check` compares results with `scripts/bench/budgets.json`. CI checks the HTML pipeline budget.
 
+## Android app (`mobile/`)
+
+- Nitro UI (Hermes, native views), Bun, its own lockfile; not part of the pnpm workspace or the desktop typecheck. Run `bun run typecheck` in `mobile/`.
+- Same Convex functions as desktop, by name (`mobile/src/api.ts`); talks to production. The backend-compatibility rule above covers the phone too: released APKs keep calling what they were built against.
+- `.github/workflows/android.yml` builds a signed APK (secrets from `mobile/scripts/signing-key.sh`; the key lives in `~/.echomail/`). Version name = the desktop version in `package.json`, versionCode = run number; pushes to `main` attach `EchoMail-<version>-android.apk` to the `v<version>` release. Bumping the desktop version bumps the phone too.
+
 ## Gotchas
 
 - `.env.local` points at the **dev** deployment (`shocking-cobra-976`). A local `pnpm build` + `electron-builder` package talks to dev, not production. Session tokens are stored per deployment (`session-<host>.bin` in userData), so a local build can't sign the installed app out, but don't use a local package to judge production behaviour; set `RENDERER_VITE_CONVEX_URL` to production for that.

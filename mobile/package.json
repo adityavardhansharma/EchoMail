@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "convex": "1.51.0",
+    "nitro-links": "0.6.1",
+    "nitro-mmkv": "0.6.1",
+    "nitro-networking": "0.6.1",
+    "nitro-ui-cli": "0.6.1",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "react": "19.3.0",
+    "app-haptics": "workspace:*"
+  },
+  "workspaces": [
+    "Modules/*"
+  ],
+  "name": "echomail-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "android": "nitro-ui android",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}
