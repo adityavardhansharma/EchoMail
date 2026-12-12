@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -274,6 +276,10 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       mounted = false
     }
   }
+  // The gesture bar and keyboard as the app's own window sees them (the dock uses the same numbers and sits
+  // right). The dialog's window doesn't reliably report them, so the sheet takes the larger of both readings.
+  val outerNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val outerIme = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     SideEffect {
@@ -307,7 +313,7 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       Column(
         Modifier
           .align(Alignment.BottomCenter)
-          .padding(bottom = bottomDp)
+          .padding(bottom = maxOf(bottomDp, outerNav, outerIme))
           .padding(8.dp)
           .fillMaxWidth()
           .graphicsLayer {
