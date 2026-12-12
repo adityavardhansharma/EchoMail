@@ -24,9 +24,10 @@ on:
 permissions:
   contents: read
 
+# On main, builds queue instead of cancelling, so every merge gets its APK. Branch pushes replace older builds.
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   apk:
@@ -102,7 +103,8 @@ jobs:
           ECHOMAIL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ECHOMAIL_VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
-          bun run android --build-only --release 2>&1 | tee build.log
+          # arm64-v8a only: every current Android phone, and a third of the native compile of a universal APK.
+          bun run android --build-only --release --abi arm64-v8a 2>&1 | tee build.log
           apk=$(sed -n 's/^Built com.echomail.android: //p' build.log | tail -1)
           [ -f "$apk" ] || { echo "::error::No APK found in the build output"; exit 1; }
           cp "$apk" "$GITHUB_WORKSPACE/EchoMail-${{ steps.version.outputs.name }}-android.apk"
