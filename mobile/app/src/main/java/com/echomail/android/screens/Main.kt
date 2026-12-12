@@ -55,6 +55,8 @@ import com.echomail.android.data.Actions
 import com.echomail.android.data.Api
 import com.echomail.android.data.Box as Place
 import com.echomail.android.data.Kind
+import com.echomail.android.data.Lessons
+import com.echomail.android.data.num
 import com.echomail.android.data.SyncRow
 import com.echomail.android.data.ThreadStore
 import com.echomail.android.data.bool
@@ -126,7 +128,7 @@ fun placesDock(compose: () -> Unit): DockSpec {
       DockItem(s.icon, s.label, active = active, dot = s.place == Place.Later && laterDot) {
         if (s.isSearch && Places.search && atMain) Places.search = false else openSlot(s, nav, shell)
       }
-    } + DockItem(if (shell.panel) R.drawable.ic_close else R.drawable.ic_grid, "Places", active = shell.panel) { shell.panel = !shell.panel },
+    } + DockItem(if (shell.panel) R.drawable.ic_close else R.drawable.ic_grid, "Places", active = shell.panel) { shell.panel = !shell.panel; if (shell.panel) Lessons.hit("places") },
     circle = R.drawable.ic_compose,
     onCircle = { shell.panel = false; compose() },
   )
@@ -196,9 +198,12 @@ fun MainScreen(route: Route.Main) {
     nav.push(Route.Thread(r.id))
   }
   fun toggle(r: SyncRow) {
+    if (sel.isEmpty()) Lessons.hit("select")
     if (r.id in sel) sel.remove(r.id) else sel.add(r.id)
   }
   fun onAct(r: SyncRow, a: Act) {
+    when (a) { Act.Done -> "done"; Act.Pin -> "pin"; Act.Later -> "later"; Act.Snooze -> "snooze"; else -> null }?.let { Lessons.hit(it) }
+    if (place == Place.Screener) Lessons.hit("screener")
     when {
       a == Act.Snooze -> { pending = listOf(r.id); sheet = MainSheet.Snooze }
       a == Act.Delete -> { pending = listOf(r.id); sheet = MainSheet.EmptyBox }
@@ -209,7 +214,7 @@ fun MainScreen(route: Route.Main) {
   }
   fun focus() {
     val first = shown.firstOrNull { it.unread } ?: shown.firstOrNull()
-    if (first == null) echo("Nothing here to focus on") else nav.push(Route.Thread(first.id, focus = place))
+    if (first == null) echo("Nothing here to focus on") else { Lessons.hit("focus"); nav.push(Route.Thread(first.id, focus = place)) }
   }
 
   BackHandler(sel.isNotEmpty()) { sel.clear() }
@@ -226,7 +231,7 @@ fun MainScreen(route: Route.Main) {
       sel.isNotEmpty() -> DockSpec(
         key = "bulk",
         items = listOf(
-          DockItem(R.drawable.ic_check, "Done") { Actions.act(sel.toList(), Act.Done); sel.clear() },
+          DockItem(R.drawable.ic_check, "Done") { Lessons.hit("bulk"); Actions.act(sel.toList(), Act.Done); sel.clear() },
           DockItem(R.drawable.ic_later, "Reply later") { Actions.act(sel.toList(), Act.Later); sel.clear() },
           DockItem(R.drawable.ic_snooze, "Snooze") { pending = sel.toList(); sheet = MainSheet.Snooze },
           DockItem(R.drawable.ic_more, "More") { sheet = MainSheet.BulkMore },
@@ -252,7 +257,7 @@ fun MainScreen(route: Route.Main) {
         }
         2 -> SearchHeader()
         else -> Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Column(Modifier.weight(1f).press(scaleTo = 0.98f) { haptic(Haptic.Select); sheet = MainSheet.Picker }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Column(Modifier.weight(1f).press(scaleTo = 0.98f) { haptic(Haptic.Select); Lessons.hit("picker"); sheet = MainSheet.Picker }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               T(title, Modifier.weight(1f, fill = false), size = 30f, weight = W.Semi, lineHeight = 36f, lines = 1)
               Icon(R.drawable.ic_down, 18.dp, p.inkFaint, Modifier.padding(top = 4.dp))
@@ -435,6 +440,7 @@ fun MainScreen(route: Route.Main) {
   )
 
   EditDockSheet()
+  FirstRunLessons(settings.num("phoneLessonsAt")?.toLong(), settings != null)
 }
 
 @Composable

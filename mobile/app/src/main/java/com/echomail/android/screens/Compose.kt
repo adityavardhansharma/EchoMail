@@ -127,6 +127,7 @@ fun ComposeScreen(route: Route.Compose) {
 
   // Start (or open) the draft.
   LaunchedEffect(Unit) {
+    com.echomail.android.data.Lessons.hit("compose")
     if (draftId == null) {
       draftId = runCatching {
         Api.m("drafts:start", "mode" to route.mode, "messageId" to route.messageId, "to" to route.to).text

@@ -31,7 +31,7 @@ object Api {
    * Fire and forget: runs [block], and if it throws, says so in the echo with the server's sentence.
    * [done] runs on success with the result.
    */
-  fun run(done: String? = null, block: suspend () -> Any?) {
+  fun run(done: String? = null, quiet: Boolean = false, block: suspend () -> Any?) {
     scope.launch {
       try {
         block()
@@ -40,6 +40,7 @@ object Api {
           echo(done)
         }
       } catch (e: Exception) {
+        if (quiet) return@launch
         haptic(Haptic.Reject)
         echo("That didn’t go through", e.message?.take(90))
       }

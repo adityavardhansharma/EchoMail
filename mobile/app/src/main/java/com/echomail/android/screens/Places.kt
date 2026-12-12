@@ -118,6 +118,7 @@ object DockSlots {
     if (other >= 0 && other != index) next[other] = next[index]
     next[index] = slot
     slots = next
+    com.echomail.android.data.Lessons.hit("editdock")
     Prefs.putString("dockSlots", next.joinToString(",") { it.key })
   }
 
@@ -161,6 +162,7 @@ fun openSlot(slot: Slot, nav: Nav, shell: ShellState) {
     slot.isSearch -> {
       if (nav.entries.size > 1) nav.home()
       Places.search = true
+      com.echomail.android.data.Lessons.hit("search")
     }
   }
 }

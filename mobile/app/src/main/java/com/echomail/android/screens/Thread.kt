@@ -46,6 +46,7 @@ import com.echomail.android.data.Actions
 import com.echomail.android.data.Api
 import com.echomail.android.data.Box as Place
 import com.echomail.android.data.Kind
+import com.echomail.android.data.Lessons
 import com.echomail.android.data.Live
 import com.echomail.android.data.SyncRow
 import com.echomail.android.data.ThreadStore
@@ -113,6 +114,7 @@ fun ThreadScreen(route: Route.Thread) {
   val opened = remember(route.id) { mutableStateListOf<String>() }
   var showImages by remember(route.id) { mutableStateOf(false) }
 
+  LaunchedEffect(route.id) { Lessons.hit("open") }
   // Opening a thread reads it, quietly.
   LaunchedEffect(route.id, row?.unread) {
     if (row?.unread == true) Actions.act(listOf(route.id), Act.Read, silent = true)
@@ -154,13 +156,13 @@ fun ThreadScreen(route: Route.Thread) {
     ) else DockSpec(
       key = "thread",
       items = listOf(
-        DockItem(R.drawable.ic_check, "Done") { act(Act.Done) },
+        DockItem(R.drawable.ic_check, "Done") { Lessons.hit("threaddone"); act(Act.Done) },
         DockItem(R.drawable.ic_later, "Reply later") { act(Act.Later) },
         DockItem(R.drawable.ic_snooze, "Snooze") { sheet = ThreadSheet.Snooze },
         DockItem(R.drawable.ic_more, "More") { sheet = ThreadSheet.More },
       ),
       circle = R.drawable.ic_reply,
-      onCircle = { reply("reply") },
+      onCircle = { Lessons.hit("reply"); reply("reply") },
     ),
   )
 

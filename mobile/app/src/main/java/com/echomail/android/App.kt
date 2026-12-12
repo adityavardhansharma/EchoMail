@@ -15,6 +15,7 @@ import com.echomail.android.auth.AuthFlow
 import com.echomail.android.data.Session
 import com.echomail.android.screens.CatchUpScreen
 import com.echomail.android.screens.ComposeScreen
+import com.echomail.android.screens.LessonBanner
 import com.echomail.android.screens.LessonsScreen
 import com.echomail.android.screens.MainScreen
 import com.echomail.android.screens.PlacesPanel
@@ -61,6 +62,7 @@ fun Shell() {
       }
       PlacesPanel(shell, nav)
       val dockShown = shell.docks[nav.top.id] != null
+      LessonBanner(nav)
       EchoStrip(dockShown, shell.echoLift)
       DockHost(nav, shell)
     }

@@ -133,6 +133,7 @@ fun MailRow(
   var lane by remember(row.id) { mutableIntStateOf(0) }
   var side by remember(row.id) { mutableIntStateOf(1) }
   var leaving by remember(row.id) { mutableStateOf(false) }
+  var peak by remember(row.id) { mutableIntStateOf(0) }
   val map = swipesFor(box).map { if (it == Act.Pin && row.starred) Act.Unpin else it }
   val act by rememberUpdatedState(onAct)
   val px = { dp: Float -> with(density) { dp.dp.toPx() } }
@@ -153,6 +154,7 @@ fun MailRow(
         else -> haptic(if (nextSide > 0) (if (nextLane == 2) Haptic.Tick2 else Haptic.Tick) else if (nextLane == 2) Haptic.Low2 else Haptic.Low)
       }
       lane = nextLane
+      if (nextLane > peak) peak = nextLane
     }
     side = nextSide
   }
@@ -197,7 +199,7 @@ fun MailRow(
           state = dragState,
           orientation = Orientation.Horizontal,
           enabled = swipe && !selMode && !leaving,
-          onDragStarted = { lane = 0 },
+          onDragStarted = { lane = 0; peak = 0 },
           onDragStopped = { velocity ->
             val v = x.value
             val dpv = with(density) { velocity.toDp().value }
@@ -206,6 +208,7 @@ fun MailRow(
             val finalLane = if (lane > 0) lane else if (flick) 1 else 0
             lane = 0
             if (finalLane == 0) {
+              if (peak > 0) com.echomail.android.data.Lessons.hit("cancel")
               x.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
               return@draggable
             }

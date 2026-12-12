@@ -201,6 +201,7 @@ private fun NewAliasSheet(visible: Boolean, data: JsonObject?, addresses: List<J
             haptic(Haptic.Confirm)
             if (copyIt) copy(ctx, if (mode == "random") suggested ?: address else address)
             echo("Alias saved", address)
+            com.echomail.android.data.Lessons.hit("alias")
             onClose()
           } catch (e: Exception) {
             error = e.message

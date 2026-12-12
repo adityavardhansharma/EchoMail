@@ -231,7 +231,7 @@ fun BoxScope.EchoStrip(dockShown: Boolean, lift: Dp) {
       val undo = e.undo
       if (undo != null) {
         Row(
-          Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(p.base).border(1.dp, p.line, RoundedCornerShape(18.dp)).press { haptic(Haptic.Back); undo() }.padding(horizontal = 14.dp),
+          Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(p.base).border(1.dp, p.line, RoundedCornerShape(18.dp)).press { haptic(Haptic.Back); com.echomail.android.data.Lessons.hit("undo"); undo() }.padding(horizontal = 14.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

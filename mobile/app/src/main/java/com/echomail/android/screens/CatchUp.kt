@@ -51,6 +51,7 @@ import com.echomail.android.data.Act
 import com.echomail.android.data.Actions
 import com.echomail.android.data.Box as Place
 import com.echomail.android.data.Kind
+import com.echomail.android.data.Lessons
 import com.echomail.android.data.SyncRow
 import com.echomail.android.data.ThreadStore
 import com.echomail.android.data.snoozeOptions
@@ -118,6 +119,7 @@ fun CatchUpScreen(route: Route.CatchUp) {
   val tally = remember { mutableStateMapOf("done" to 0, "later" to 0, "snooze" to 0, "aside" to 0) }
   val current: SyncRow? = remember(version, idx) { ids.getOrNull(idx)?.let { ThreadStore[it] } }
   val end = idx >= ids.size
+  androidx.compose.runtime.LaunchedEffect(Unit) { Lessons.hit("cuopen") }
   // A thread that left the set some other way (done on desktop) is skipped.
   if (!end && current == null) idx++
 
@@ -128,7 +130,9 @@ fun CatchUpScreen(route: Route.CatchUp) {
     tally[key] = (tally[key] ?: 0) + 1
     snoozing = false
     idx = at + 1
+    Lessons.hit("cu$key")
     echo(label, "${row.participants.firstOrNull()?.short ?: ""} · ${at + 1} of ${ids.size}", undo = {
+      Lessons.hit("cuundo")
       idx = at
       tally[key] = maxOf(0, (tally[key] ?: 1) - 1)
       if (key != "later") Actions.act(listOf(row.id), Act.Inbox, silent = true)
@@ -194,7 +198,7 @@ fun CatchUpScreen(route: Route.CatchUp) {
                 Dir.Up -> snoozing = true
               }
             },
-            onTap = { nav.push(Route.Thread(row.id)) },
+            onTap = { Lessons.hit("cuthread"); nav.push(Route.Thread(row.id)) },
           )
         }
       }
