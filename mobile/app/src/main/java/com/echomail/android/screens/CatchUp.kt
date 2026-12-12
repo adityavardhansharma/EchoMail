@@ -116,6 +116,8 @@ fun CatchUpScreen(route: Route.CatchUp) {
   val ids = remember { pick(route.set) }
   var idx by remember { mutableIntStateOf(0) }
   var snoozing by remember { mutableStateOf(false) }
+  /** Where the card is being dragged, and whether it's past the line: the matching dock button lights up. */
+  var drag by remember { mutableStateOf<Pair<Dir, Boolean>?>(null) }
   val tally = remember { mutableStateMapOf("done" to 0, "later" to 0, "snooze" to 0, "aside" to 0) }
   val current: SyncRow? = remember(version, idx) { ids.getOrNull(idx)?.let { ThreadStore[it] } }
   val end = idx >= ids.size
@@ -150,10 +152,10 @@ fun CatchUpScreen(route: Route.CatchUp) {
     if (end || current == null) null else DockSpec(
       key = "catchup",
       items = listOf(
-        DockItem(R.drawable.ic_later, "Later", onClick = later),
-        DockItem(R.drawable.ic_aside, "Set aside", onClick = aside),
-        DockItem(R.drawable.ic_snooze, "Snooze", active = snoozing) { snoozing = !snoozing },
-        DockItem(R.drawable.ic_check, "Done", onClick = done),
+        DockItem(R.drawable.ic_later, "Later", active = drag?.first == Dir.Left, lit = drag == (Dir.Left to true), onClick = later),
+        DockItem(R.drawable.ic_aside, "Set aside", active = drag?.first == Dir.Down, lit = drag == (Dir.Down to true), onClick = aside),
+        DockItem(R.drawable.ic_snooze, "Snooze", active = snoozing || drag?.first == Dir.Up, lit = drag == (Dir.Up to true)) { snoozing = !snoozing },
+        DockItem(R.drawable.ic_check, "Done", active = drag?.first == Dir.Right, lit = drag == (Dir.Right to true), onClick = done),
       ),
       circle = R.drawable.ic_reply,
       onCircle = { current.let { nav.push(Route.Compose(mode = "new", to = it.participants.firstOrNull()?.address, threadId = it.id)) } },
@@ -199,6 +201,7 @@ fun CatchUpScreen(route: Route.CatchUp) {
               }
             },
             onTap = { Lessons.hit("cuthread"); nav.push(Route.Thread(row.id)) },
+            onDrag = { drag = it },
           )
         }
       }
@@ -235,7 +238,7 @@ fun CatchUpScreen(route: Route.CatchUp) {
 }
 
 @Composable
-private fun Card(row: SyncRow, enabled: Boolean, onSwipe: (Dir) -> Unit, onTap: () -> Unit) {
+private fun Card(row: SyncRow, enabled: Boolean, onSwipe: (Dir) -> Unit, onTap: () -> Unit, onDrag: (Pair<Dir, Boolean>?) -> Unit) {
   val p = c
   val scope = rememberCoroutineScope()
   val density = LocalDensity.current
@@ -265,13 +268,14 @@ private fun Card(row: SyncRow, enabled: Boolean, onSwipe: (Dir) -> Unit, onTap: 
         .pointerInput(enabled) {
           if (!enabled) return@pointerInput
           detectDragGestures(
-            onDragStart = { axis = null; stamp = null },
+            onDragStart = { axis = null; stamp = null; onDrag(null) },
             onDragEnd = {
               val dx = x.value
               val dy = y.value
               val d = if (axis != null) dirOf(dx, dy) else null
               val armed = d != null && (if (axis == 'x') abs(dx) >= armX else abs(dy) >= armY)
               stamp = null
+              onDrag(null)
               scope.launch {
                 if (d == null || !armed || d == Dir.Up) {
                   if (armed && d == Dir.Up) onSwipe(Dir.Up)
@@ -289,6 +293,7 @@ private fun Card(row: SyncRow, enabled: Boolean, onSwipe: (Dir) -> Unit, onTap: 
             },
             onDragCancel = {
               stamp = null
+              onDrag(null)
               scope.launch { launch { x.animateTo(0f, spring()) }; y.animateTo(0f, spring()) }
             },
           ) { change, drag ->
@@ -310,6 +315,7 @@ private fun Card(row: SyncRow, enabled: Boolean, onSwipe: (Dir) -> Unit, onTap: 
                 haptic(if (!armed) Haptic.Deactivate else when (d) { Dir.Right -> Haptic.Tick; Dir.Left -> Haptic.Low; Dir.Up -> Haptic.Tick2; Dir.Down -> Haptic.Low2 })
               }
               stamp = d to armed
+              onDrag(d to armed)
             }
           }
         }
