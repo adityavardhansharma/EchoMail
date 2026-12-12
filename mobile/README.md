@@ -1,37 +1,40 @@
 # EchoMail for Android
 
-The phone app, built with [Nitro UI](https://nitro-ui.com) (React and TypeScript on native Android views).
-It talks to the same Convex functions as the desktop app and follows the design canvas
-(Overview, Gesture grammar, Haptic language, Catch up).
+The phone app, in Kotlin with Jetpack Compose. It talks to the same Convex functions as the desktop app, by name,
+and follows the design canvas (Overview, Gesture grammar, Haptic language, Catch up, Lessons).
 
 ## Layout
 
-- `src/` app code. `index.tsx` loads `runtime/shims.ts` first (a browser-style WebSocket over
-  `nitro-networking`, plus `TextEncoder`/`randomUUID`), so the stock Convex client runs on Hermes.
-- `src/store.ts` the thread store: copy on the phone, first page, then the `sync:changes` log, like desktop.
-- `src/actions.ts` triage with instant updates and Undo in the echo strip.
-- `src/rows.tsx` swipe rows (90 dp short lane, 200 dp far lane, haptics per lane).
-- `Modules/Haptics` a Kotlin Nitro module for the haptic language.
-- `android/` the native project (committed; Nitro UI has no generated native projects).
+- `app/src/main/java/com/echomail/android/`
+  - `data/` the Convex client (`Convex.kt`: HTTP calls plus live queries over Convex's sync WebSocket), the session,
+    the thread store (`ThreadStore.kt`: the copy on the phone, a first page, then the `sync:changes` log, like
+    desktop), triage actions with Undo, and the lessons.
+  - `ui/` theme tokens and Geist type, the kit (buttons, fields, switches, tool rows), the page stack (`Nav.kt`:
+    slide transitions and predictive back), and the shell (`Shell.kt`: one dock that stays across pages, the echo
+    strip, sheets), and the haptic language (`Haptics.kt`).
+  - `screens/` the list and places, swipe rows, thread, compose, Catch up, lessons.
+  - `auth/` sign in, two-factor, sign-up with Resend (OAuth + PKCE through a Custom Tab and a 127.0.0.1 redirect,
+    or an API key), password reset, recovery codes.
+  - `settings/` and `tools/` the ten settings sections and every tool (aliases, domains, contacts, files, cleanup,
+    broadcasts, lists, team).
+- `icons/` the canvas icon set; `scripts/icons.py` turns it into `res/drawable/ic_*.xml`.
 
-## Run locally
+## Build locally
 
-Needs Bun, JDK 17, Android SDK 36, NDK 29.0.14206865 and CMake 3.22.1 (`nitro-ui-cli/docs/installation.md`).
+Needs JDK 17+, Gradle 8.11 and the Android SDK (platform 35, build-tools 35).
 
 ```bash
-bun install
-bun run typecheck
-bun run start            # dev server; press a to open on a connected phone
+gradle :app:assembleDebug
 ```
 
-`src/config.ts` points at production, like released desktop builds.
+`ECHOMAIL_CONVEX_URL` overrides the deployment (production by default, like released desktop builds), and
+`ECHOMAIL_RESEND_CLIENT_ID` turns on "Connect with Resend" (otherwise sign-up takes an API key).
 
 ## Signed release APKs
 
-`.github/workflows/android.yml` builds a signed arm64 APK (every current Android phone) on every push to `mobile/` and attaches it to a
-GitHub release on `main`, named with the desktop version (`v0.4.4` → `EchoMail-0.4.4-android.apk`). All builds
-are signed with one key, and `versionCode` is the run number, so each
-APK installs over the previous one as a normal update.
+`.github/workflows/android.yml` builds a signed arm64 APK on every push to `mobile/` and attaches it to the GitHub
+release on `main`, named with the desktop version (`v0.4.4` → `EchoMail-0.4.4-android.apk`). All builds are signed
+with one key and `versionCode` is the run number, so each APK installs over the previous one as a normal update.
 
 Create the key and the repository secrets once:
 
@@ -42,6 +45,4 @@ mobile/scripts/signing-key.sh --generate   # random password, saved to ~/.echoma
 
 It creates `~/.echomail/echomail-release.jks` (once) and stores four secrets: `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Back up the `.jks` file and its
-password: without them no phone can install an update.
-
-Release builds refuse to fall back to the debug key.
+password: without them no phone can install an update. Release builds refuse to build without the key.

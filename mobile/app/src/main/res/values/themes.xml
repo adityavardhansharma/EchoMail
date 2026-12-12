@@ -1,0 +1,9 @@
+<resources>
+  <!-- The window behind Compose: the screen base grey, so a cold start never flashes white. -->
+  <style name="EchoTheme" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/base</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowLightStatusBar">false</item>
+  </style>
+</resources>

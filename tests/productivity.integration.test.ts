@@ -126,6 +126,15 @@ run("Phase 2 productivity on a live deployment", () => {
     expect(await client.query(api.settings.get, { sessionToken: token })).toMatchObject({ viewMode: "tabs", undoSeconds: 2 });
   });
 
+  it("remembers the phone lessons separately from desktop onboarding", async () => {
+    // Onboarded on desktop above, but a first phone still gets its lessons.
+    expect((await client.query(api.settings.get, { sessionToken: token }))?.phoneLessonsAt).toBeUndefined();
+    await client.mutation(api.settings.update, { sessionToken: token, phoneLessons: true });
+    expect((await client.query(api.settings.get, { sessionToken: token }))?.phoneLessonsAt).toBeGreaterThan(0);
+    await client.mutation(api.settings.update, { sessionToken: token, phoneLessons: false });
+    expect((await client.query(api.settings.get, { sessionToken: token }))?.phoneLessonsAt).toBeUndefined();
+  });
+
   it("runs rules at ingest: label, file away, mark read, forward", async () => {
     await expect(client.mutation(api.rules.save, { sessionToken: token, name: "", enabled: true, when: {}, then: { markRead: true } })).rejects.toThrow(/condition/);
     await client.mutation(api.rules.save, { sessionToken: token, name: "CI", enabled: true, when: { from: "orbit.ci" }, then: { label: "CI", moveTo: "archive", markRead: true, forwardTo: "ops@team.test" } });

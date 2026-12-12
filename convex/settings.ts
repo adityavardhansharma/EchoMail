@@ -37,8 +37,12 @@ export const update = mutation({
     usageWarnAt: v.optional(v.number()),
     notifyLowQuota: v.optional(v.boolean()),
     bundles: v.optional(v.boolean()),
+    /** The phone app: true marks the phone lessons as seen (now), false asks for them again. */
+    phoneLessons: v.optional(v.boolean()),
   },
-  handler: async (ctx, { sessionToken, ...patch }) => {
+  handler: async (ctx, { sessionToken, phoneLessons, ...rest }) => {
+    const patch: Partial<Settings> = { ...rest };
+    if (phoneLessons !== undefined) patch.phoneLessonsAt = phoneLessons ? Date.now() : undefined;
     const userId = await requireUser(ctx, sessionToken);
     if (patch.undoSeconds !== undefined) patch.undoSeconds = Math.max(0, Math.min(30, Math.round(patch.undoSeconds)));
     if (patch.followUpDays !== undefined) patch.followUpDays = Math.max(0, Math.min(60, Math.round(patch.followUpDays)));

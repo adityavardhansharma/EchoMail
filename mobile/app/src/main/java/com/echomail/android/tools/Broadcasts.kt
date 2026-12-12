@@ -1,0 +1,251 @@
+package com.echomail.android.tools
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.echomail.android.R
+import com.echomail.android.data.Api
+import com.echomail.android.data.bool
+import com.echomail.android.data.int
+import com.echomail.android.data.live
+import com.echomail.android.data.long
+import com.echomail.android.data.o
+import com.echomail.android.data.obj
+import com.echomail.android.data.objs
+import com.echomail.android.data.os
+import com.echomail.android.data.s
+import com.echomail.android.data.snoozeOptions
+import com.echomail.android.data.str
+import com.echomail.android.data.text
+import com.echomail.android.settings.Loading
+import com.echomail.android.ui.Btn
+import com.echomail.android.ui.Button
+import com.echomail.android.ui.Caption
+import com.echomail.android.ui.Chip
+import com.echomail.android.ui.ConfirmSheet
+import com.echomail.android.ui.Empty
+import com.echomail.android.ui.Field
+import com.echomail.android.ui.Haptic
+import com.echomail.android.ui.Icon
+import com.echomail.android.ui.LocalNav
+import com.echomail.android.ui.Note
+import com.echomail.android.ui.Pill
+import com.echomail.android.ui.Route
+import com.echomail.android.ui.Sheet
+import com.echomail.android.ui.SheetRow
+import com.echomail.android.ui.T
+import com.echomail.android.ui.ToolRow
+import com.echomail.android.ui.W
+import com.echomail.android.ui.c
+import com.echomail.android.ui.echo
+import com.echomail.android.ui.haptic
+import com.echomail.android.ui.kc
+import com.echomail.android.ui.press
+import com.echomail.android.ui.shortTime
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+/** Broadcasts: one email to a list, each person getting their own copy through Resend. */
+@Composable
+fun BroadcastsTool(id: String?) {
+  if (id != null) return BroadcastEditor(id)
+  val nav = LocalNav.current
+  val scope = rememberCoroutineScope()
+  val list = live("broadcasts:list")
+  var filter by remember { mutableStateOf("all") }
+  val all = list.objs
+  val shown = when (filter) {
+    "drafts" -> all.filter { it.s("status") == "draft" && !it.bool("isTemplate") }
+    "sent" -> all.filter { it.s("status") == "sent" || it.s("status") == "sending" }
+    "templates" -> all.filter { it.bool("isTemplate") }
+    else -> all.filter { !it.bool("isTemplate") }
+  }
+  ToolPage(
+    "Broadcasts", list?.let { "${all.count { it.s("status") == "sent" }} sent · ${all.count { it.s("status") == "draft" }} drafts" },
+    action = "New",
+    onAction = {
+      scope.launch { runCatching { Api.m("broadcasts:create").text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
+    },
+    chips = listOf("all" to "All", "drafts" to "Drafts", "sent" to "Sent", "templates" to "Templates"), chip = filter, onChip = { filter = it },
+  ) {
+    when {
+      list == null -> Loading()
+      shown.isEmpty() -> Empty("No broadcasts", "Write once, send to a list. Replies come back to your inbox.")
+      else -> shown.forEach { b ->
+        val st = b.o("stats")
+        ToolRow(
+          b.s("name").ifBlank { b.s("subject").ifBlank { "Untitled" } },
+          when (b.s("status")) {
+            "sent" -> "sent ${shortTime(b.long("sentAt"))} · ${b.int("recipients")} people · ${st.int("opened")} opened · ${st.int("clicked")} clicked"
+            "scheduled" -> "sends ${shortTime(b.long("sendAt"))} · ${b.str("list") ?: "no list"}"
+            "sending" -> "sending · ${b.int("sentCount")} of ${b.int("recipients")}"
+            else -> "draft · ${b.str("list") ?: "no list yet"}"
+          },
+          icon = R.drawable.ic_broadcast,
+          right = b.s("status"),
+          rightStrong = b.s("status") == "sent",
+          chevron = true,
+        ) { nav.push(Route.Tool("broadcasts", b.s("id"))) }
+      }
+    }
+  }
+}
+
+private data class Block(val type: String, val text: String = "", val url: String = "", val href: String = "", val label: String = "", val alt: String = "")
+
+private fun blockOf(o: JsonObject) = Block(o.s("type"), o.s("text"), o.s("url"), o.s("href"), o.s("label"), o.s("alt"))
+private fun Block.json(): Map<String, String?> = mapOf("type" to type, "text" to text.ifBlank { null }, "url" to url.ifBlank { null }, "href" to href.ifBlank { null }, "label" to label.ifBlank { null }, "alt" to alt.ifBlank { null })
+
+/** A broadcast: its fields and blocks while a draft, its report once sent. */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Composable
+private fun BroadcastEditor(id: String) {
+  val p = c
+  val nav = LocalNav.current
+  val b = live("broadcasts:get", "id" to id).obj
+  val lists = live("lists:all").objs
+  val addresses = live("domains:addresses").objs.filter { it.bool("canSend") }
+  var loaded by remember { mutableStateOf(false) }
+  var name by remember { mutableStateOf("") }
+  var subject by remember { mutableStateOf("") }
+  var preheader by remember { mutableStateOf("") }
+  val blocks = remember { mutableStateListOf<Block>() }
+  var sheet by remember { mutableStateOf<String?>(null) }
+  var testTo by remember { mutableStateOf("") }
+  var del by remember { mutableStateOf(false) }
+
+  LaunchedEffect(b != null) {
+    if (b == null || loaded) return@LaunchedEffect
+    name = b.s("name"); subject = b.s("subject"); preheader = b.s("preheader")
+    blocks.clear(); blocks.addAll(b.os("blocks").map(::blockOf))
+    loaded = true
+  }
+  LaunchedEffect(loaded) {
+    if (!loaded) return@LaunchedEffect
+    snapshotFlow { listOf(name, subject, preheader, blocks.toList()) }.drop(1).debounce(700).collect {
+      runCatching { Api.m("broadcasts:save", "id" to id, "name" to name, "subject" to subject, "preheader" to preheader, "blocks" to blocks.map { it.json() }) }
+    }
+  }
+  if (b == null) {
+    ToolPage("Broadcast", null) { Loading() }
+    return
+  }
+  if (b.s("status") != "draft") return BroadcastReport(id, b)
+
+  ToolPage(name.ifBlank { "New broadcast" }, "draft · saved as you type") {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Field("Name (only you see it)", name, { name = it }, placeholder = "December update")
+      Field("Subject", subject, { subject = it }, autoCaps = true)
+      Field("Preview text", preheader, { preheader = it }, hint = "The line inboxes show after the subject.")
+      T("From", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        addresses.forEach { a -> Chip(a.s("address"), on = b.str("fromAddressId") == a.s("id"), mono = true, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "fromAddressId" to a.s("id")) } } }
+      }
+      T("To", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+      if (lists.isEmpty()) Note("Make a list in Lists first.")
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        lists.forEach { l -> Chip("${l.s("name")} · ${l.o("counts").int("subscribed")}", on = b.str("listId") == l.s("id"), height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "listId" to l.s("id")) } } }
+      }
+      Caption("Message", Modifier.padding(top = 8.dp))
+      blocks.forEachIndexed { i, blk ->
+        Column(Modifier.fillMaxWidth().kc(RoundedCornerShape(16.dp), p).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            T(blk.type, Modifier.weight(1f), size = 11.5f, mono = true, color = p.inkFaint)
+            if (i > 0) Icon(R.drawable.ic_up, 16.dp, p.inkFaint, Modifier.press { val x = blocks.removeAt(i); blocks.add(i - 1, x) }.padding(4.dp))
+            Icon(R.drawable.ic_close, 16.dp, p.inkFaint, Modifier.press { blocks.removeAt(i) }.padding(4.dp))
+          }
+          when (blk.type) {
+            "heading" -> Field(null, blk.text, { blocks[i] = blk.copy(text = it) }, placeholder = "Heading")
+            "text" -> Field(null, blk.text, { blocks[i] = blk.copy(text = it) }, minLines = 3, placeholder = "Write something")
+            "button" -> {
+              Field(null, blk.label, { blocks[i] = blk.copy(label = it) }, placeholder = "Button label")
+              Field(null, blk.href, { blocks[i] = blk.copy(href = it) }, placeholder = "https://", mono = true, keyboard = KeyboardType.Uri)
+            }
+            "image" -> {
+              Field(null, blk.url, { blocks[i] = blk.copy(url = it) }, placeholder = "Image URL", mono = true, keyboard = KeyboardType.Uri)
+              Field(null, blk.alt, { blocks[i] = blk.copy(alt = it) }, placeholder = "Describe it")
+            }
+            else -> T("A line between sections", size = 12.5f, color = p.inkSoft)
+          }
+        }
+      }
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("heading" to "Heading", "text" to "Text", "button" to "Button", "image" to "Image", "divider" to "Divider").forEach { (t, l) -> Pill(l, R.drawable.ic_plus, height = 34.dp) { blocks.add(Block(t)) } }
+      }
+      Button("Send test to myself", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) { sheet = "test" }
+      Button("Send now", Modifier.fillMaxWidth(), enabled = subject.isNotBlank() && b.str("listId") != null && b.str("fromAddressId") != null) { sheet = "now" }
+      Button("Schedule", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp, enabled = subject.isNotBlank() && b.str("listId") != null) { sheet = "later" }
+      Button("Save as template", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { Api.run("Saved as a template") { Api.m("broadcasts:save", "id" to id, "isTemplate" to true) } }
+      Button("Delete draft", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { del = true }
+    }
+  }
+  Sheet(sheet == "test", { sheet = null }, title = "Send a test") {
+    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Field("To", testTo, { testTo = it }, keyboard = KeyboardType.Email, placeholder = "you@example.com")
+      Button("Send test", Modifier.fillMaxWidth(), enabled = testTo.contains('@')) {
+        sheet = null
+        Api.run { val r = Api.a("broadcastActions:sendTest", "id" to id, "to" to testTo.trim()); Api.errorOf(r)?.let { echo("Test didn’t send", it) } ?: echo("Test sent", testTo) }
+      }
+    }
+  }
+  ConfirmSheet(sheet == "now", "Send to ${lists.firstOrNull { it.s("id") == b.str("listId") }?.o("counts").int("subscribed")} people?", "Each person gets their own copy through Resend. It can’t be unsent.", "Send now", onConfirm = {
+    sheet = null
+    Api.run { Api.m("broadcasts:save", "id" to id, "name" to name, "subject" to subject, "preheader" to preheader, "blocks" to blocks.map { it.json() }); Api.m("broadcasts:schedule", "id" to id); haptic(Haptic.Confirm); echo("Sending") }
+  }, onDismiss = { sheet = null })
+  Sheet(sheet == "later", { sheet = null }, title = "Send at") {
+    snoozeOptions().forEach { o -> SheetRow(o.label, detail = o.whenText) { sheet = null; Api.run("Scheduled for ${o.whenText}") { Api.m("broadcasts:schedule", "id" to id, "at" to o.at) } } }
+  }
+  ConfirmSheet(del, "Delete this draft?", "It’s gone for good.", "Delete", onConfirm = { del = false; nav.pop(); Api.run("Deleted") { Api.m("broadcasts:remove", "id" to id) } }, onDismiss = { del = false })
+}
+
+@Composable
+private fun BroadcastReport(id: String, b: JsonObject) {
+  val p = c
+  var filter by remember { mutableStateOf("all") }
+  val r = live("broadcasts:report", "id" to id, "filter" to filter).obj
+  val st = b.o("stats")
+  ToolPage(
+    b.s("name").ifBlank { b.s("subject") },
+    "${b.s("status")} · ${b.int("recipients")} people${b.long("sentAt").takeIf { it > 0 }?.let { " · ${shortTime(it)}" } ?: ""}",
+    chips = listOf("all" to "All", "opened" to "Opened", "clicked" to "Clicked", "bounced" to "Bounced", "complained" to "Spam", "failed" to "Failed"),
+    chip = filter, onChip = { filter = it },
+  ) {
+    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.line), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+      listOf("delivered" to "Delivered", "opened" to "Opened", "clicked" to "Clicked", "bounced" to "Bounced").forEach { (k, l) ->
+        Column(Modifier.weight(1f).background(p.raised).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          T("${st.int(k)}", size = 20f, mono = true, weight = W.Medium)
+          T(l, size = 11.5f, color = p.inkSoft)
+        }
+      }
+    }
+    if (b.s("status") == "scheduled") Row(Modifier.padding(16.dp)) { Pill("Cancel the send") { Api.run("Back to draft") { Api.m("broadcasts:cancel", "id" to id) } } }
+    if (r != null) {
+      Caption("${r.int("replies")} replies · ${r.int("total")} sends")
+      r.os("rows").forEach { s ->
+        ToolRow(s.s("email"), listOfNotNull(s.s("status"), s.long("openedAt").takeIf { it > 0 }?.let { "opened ${shortTime(it)}" }, s.long("clickedAt").takeIf { it > 0 }?.let { "clicked" }, s.str("error")).joinToString(" · "), mono = s.s("email").take(1).uppercase())
+      }
+    } else Loading()
+  }
+}
