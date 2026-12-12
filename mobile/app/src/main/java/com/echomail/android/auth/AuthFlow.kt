@@ -129,7 +129,7 @@ private fun Frame(kicker: String, title: String, text: String, content: @Composa
 }
 
 @Composable
-private fun Error(text: String?) {
+fun AuthError(text: String?) {
   if (text == null) return
   Row(Modifier.fillMaxWidth().kc(RoundedCornerShape(14.dp), c).padding(horizontal = 14.dp, vertical = 12.dp)) {
     T(text, size = 13.5f, lineHeight = 19f)
@@ -165,7 +165,7 @@ private fun SignIn(onCode: (String) -> Unit, onCreate: () -> Unit, onReset: () -
   Frame("Sign in", "Welcome back", "Use the username and password from your EchoMail account. New on this phone? Lessons start after you sign in.") {
     Field("Username", username, { username = it }, mono = true, keyboard = KeyboardType.Ascii)
     Field("Password", password, { password = it }, password = true, ime = ImeAction.Go, onDone = ::submit)
-    Error(error)
+    AuthError(error)
     Button("Sign in", Modifier.fillMaxWidth(), busy = busy, enabled = username.isNotBlank() && password.isNotEmpty()) { submit() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       Button("Forgot password", kind = Btn.Ghost, height = 44.dp) { onReset() }
@@ -197,7 +197,7 @@ private fun SecondFactor(ticket: String, back: () -> Unit) {
   }
   Frame("Two-factor", "Enter your code", "The six digits from your authenticator app, or one of your recovery codes.") {
     Field("Code", code, { code = it }, mono = true, keyboard = KeyboardType.Ascii, ime = ImeAction.Go, onDone = ::submit, placeholder = "123 456")
-    Error(error)
+    AuthError(error)
     Button("Continue", Modifier.fillMaxWidth(), busy = busy, enabled = code.isNotBlank()) { submit() }
     Button("Back", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp, onClick = back)
   }
@@ -205,7 +205,7 @@ private fun SecondFactor(ticket: String, back: () -> Unit) {
 
 /** Connect Resend: a Custom Tab to Resend (preferred) or a pasted full-access API key. */
 @Composable
-private fun ConnectResend(cta: String, onGrant: suspend (Grant) -> String?) {
+fun ConnectResend(cta: String, onGrant: suspend (Grant) -> String?) {
   val p = c
   val ctx = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -237,7 +237,7 @@ private fun ConnectResend(cta: String, onGrant: suspend (Grant) -> String?) {
     Button(busy ?: "Continue", Modifier.fillMaxWidth(), busy = busy != null, enabled = key.isNotBlank()) { go { Grant.ApiKey(key.trim()) } }
     if (ResendOAuth.available) Button("Connect with Resend instead", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp, enabled = busy == null) { useKey = false }
   }
-  Error(error)
+  AuthError(error)
 }
 
 @Composable
@@ -292,7 +292,7 @@ private fun CreateAccount(back: () -> Unit, created: (String, List<String>) -> U
       Field("Username", username, { username = it }, mono = true, keyboard = KeyboardType.Ascii, hint = "Letters, numbers, dots, dashes or underscores.")
       Field("Password", password, { password = it }, password = true, hint = "At least 10 characters.")
       Field("Password again", confirm, { confirm = it }, password = true, ime = ImeAction.Go, onDone = ::submit)
-      Error(error)
+      AuthError(error)
       Button("Create account", Modifier.fillMaxWidth(), busy = busy, enabled = username.isNotBlank() && password.isNotEmpty() && confirm.isNotEmpty()) { submit() }
     }
     Button("Back to sign in", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp, onClick = back)
@@ -355,7 +355,7 @@ private fun ResetPassword(back: () -> Unit, onCode: (String) -> Unit) {
       } else Note("Enter your username and a new password, then verify with Resend.")
     } else {
       Field("Recovery code", code, { code = it }, mono = true, placeholder = "XXXX-XXXX", keyboard = KeyboardType.Ascii, ime = ImeAction.Go, onDone = ::withCode)
-      Error(error)
+      AuthError(error)
       Button("Reset password", Modifier.fillMaxWidth(), busy = busy, enabled = ready && code.isNotBlank()) { withCode() }
     }
     Button("Back to sign in", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp, onClick = back)
