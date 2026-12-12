@@ -24,9 +24,10 @@ on:
 permissions:
   contents: read
 
+# On main, builds queue instead of cancelling, so every merge gets its APK. Branch pushes replace older builds.
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   apk:
