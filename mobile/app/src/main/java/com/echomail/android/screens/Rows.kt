@@ -220,6 +220,11 @@ fun MailRow(
               leaving = true
               x.animateTo(sign(v) * px(520f), tween(170, easing = com.echomail.android.ui.EmphasizedAccel))
               act(a)
+              // Most actions take the row out of this list and this composable goes with it. When the row
+              // still belongs here (Done on a pinned thread, say), bring it back instead of leaving it off-screen.
+              kotlinx.coroutines.delay(450)
+              x.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+              leaving = false
             }
           },
         )

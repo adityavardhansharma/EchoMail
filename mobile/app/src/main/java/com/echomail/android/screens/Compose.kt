@@ -229,7 +229,7 @@ fun ComposeScreen(route: Route.Compose) {
     }
   }
 
-  BackHandler { if (sheet != null) sheet = null else close() }
+  BackHandler(com.echomail.android.ui.isTopPage()) { if (sheet != null) sheet = null else close() }
 
   val title = when (route.mode) { "reply" -> "Reply"; "replyAll" -> "Reply all"; "forward" -> "Forward"; else -> "New message" }
   val fromLabel = fromAliasId?.let { a -> aliases.firstOrNull { it.s("id") == a }?.s("address") }

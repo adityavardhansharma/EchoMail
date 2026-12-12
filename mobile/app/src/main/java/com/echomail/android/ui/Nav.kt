@@ -101,6 +101,13 @@ class Nav(start: Route) {
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 val LocalEntry = staticCompositionLocalOf<Long> { -1L }
 
+/**
+ * Whether the calling page is the one in front. Pages under it stay composed, so their own back handlers
+ * must only listen while they're on top.
+ */
+@Composable
+fun isTopPage(): Boolean = LocalNav.current.top.id == LocalEntry.current
+
 @Composable
 fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
   val scope = rememberCoroutineScope()

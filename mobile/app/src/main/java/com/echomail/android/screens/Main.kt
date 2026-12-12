@@ -217,9 +217,10 @@ fun MainScreen(route: Route.Main) {
     if (first == null) echo("Nothing here to focus on") else { Lessons.hit("focus"); nav.push(Route.Thread(first.id, focus = place)) }
   }
 
-  BackHandler(sel.isNotEmpty()) { sel.clear() }
-  BackHandler(Places.search && sel.isEmpty()) { Places.search = false }
-  BackHandler(!Places.search && sel.isEmpty() && (place != Place.Inbox || Places.senderInbox != null || Places.label != null || Places.addressId != null)) {
+  val top = com.echomail.android.ui.isTopPage()
+  BackHandler(top && sel.isNotEmpty()) { sel.clear() }
+  BackHandler(top && Places.search && sel.isEmpty()) { Places.search = false }
+  BackHandler(top && !Places.search && sel.isEmpty() && (place != Place.Inbox || Places.senderInbox != null || Places.label != null || Places.addressId != null)) {
     Places.go(Place.Inbox)
     Places.addressId = null
     Places.addressLabel = null
