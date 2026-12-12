@@ -276,6 +276,21 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       window?.setDimAmount(0f)
       window?.setWindowAnimations(0)
     }
+    // A dialog window doesn't always hand Compose its insets, so the sheet reads the gesture bar and the
+    // keyboard from the window itself and stays above both.
+    val view = LocalView.current
+    var bottomInset by remember { mutableStateOf(0) }
+    DisposableEffect(view) {
+      androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+        val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+        val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+        bottomInset = maxOf(nav, ime)
+        insets
+      }
+      androidx.core.view.ViewCompat.requestApplyInsets(view)
+      onDispose { androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view, null) }
+    }
+    val bottomDp = with(density) { bottomInset.toDp() }
     ClampFontScale {
     Box(Modifier.fillMaxSize()) {
       Box(
@@ -288,8 +303,7 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       Column(
         Modifier
           .align(Alignment.BottomCenter)
-          .imePadding()
-          .navigationBarsPadding()
+          .padding(bottom = bottomDp)
           .padding(8.dp)
           .fillMaxWidth()
           .graphicsLayer {
