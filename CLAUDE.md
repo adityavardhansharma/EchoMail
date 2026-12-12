@@ -37,8 +37,11 @@ One-off data jobs after a deploy that adds them (each is idempotent and safe to 
 
 ## Android app (`mobile/`)
 
-- Nitro UI (Hermes, native views), Bun, its own lockfile; not part of the pnpm workspace or the desktop typecheck. Run `bun run typecheck` in `mobile/`.
-- Same Convex functions as desktop, by name (`mobile/src/api.ts`); talks to production. The backend-compatibility rule above covers the phone too: released APKs keep calling what they were built against.
+- Kotlin + Jetpack Compose, built with Gradle (no wrapper: Gradle 8.11.1 in CI). Not part of the pnpm workspace or the desktop typecheck; `gradle :app:compileDebugKotlin` in `mobile/` checks it.
+- Same Convex functions as desktop, by name (`Api.q/m/a` and `live(...)` add the session token); talks to production. The backend-compatibility rule above covers the phone too: released APKs keep calling what they were built against, so add optional args only.
+- Lists come from the phone's own thread store (`data/ThreadStore.kt`), fed by `sync:snapshot` and `sync:changes` like desktop. Don't add a per-list subscription.
+- The dock belongs to the shell (`ui/Shell.kt`); a page sets its contents with `ProvideDock`. Pages slide in `ui/Nav.kt`; every page in the stack stays composed.
+- `settings.phoneLessonsAt` records that an account has seen the phone lessons (separate from desktop `onboarded`).
 - `.github/workflows/android.yml` builds a signed APK (secrets from `mobile/scripts/signing-key.sh`; the key lives in `~/.echomail/`). Version name = the desktop version in `package.json`, versionCode = run number; pushes to `main` attach `EchoMail-<version>-android.apk` to the `v<version>` release. Bumping the desktop version bumps the phone too.
 
 ## Gotchas

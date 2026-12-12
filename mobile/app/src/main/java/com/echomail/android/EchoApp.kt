@@ -1,0 +1,26 @@
+package com.echomail.android
+
+import android.app.Application
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.echomail.android.data.Config
+import com.echomail.android.data.Convex
+import com.echomail.android.data.Prefs
+import com.echomail.android.data.Session
+import com.echomail.android.data.ThreadStore
+
+class EchoApp : Application() {
+  override fun onCreate() {
+    super.onCreate()
+    Prefs.init(this)
+    ThreadStore.init(this)
+    val convex = Convex(Config.url)
+    Session.init(convex)
+    // The live connection sleeps a while after the app goes to the background and wakes when it comes back.
+    ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) = convex.resume()
+      override fun onStop(owner: LifecycleOwner) = convex.pause()
+    })
+  }
+}

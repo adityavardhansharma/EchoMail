@@ -1,10 +1,7 @@
-node_modules/
-.nitro/
+.gradle/
+.kotlin/
+build/
+local.properties
+*.iml
+.idea/
 .DS_Store
-*.tsbuildinfo
-**/xcuserdata/
-android/.gradle/
-android/.kotlin/
-android/local.properties
-android/**/build/
-android/**/.cxx/

@@ -1,0 +1,168 @@
+package com.echomail.android.screens
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.echomail.android.data.Api
+import com.echomail.android.data.bool
+import com.echomail.android.data.obj
+import com.echomail.android.data.s
+import com.echomail.android.data.str
+import com.echomail.android.ui.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import kotlinx.serialization.json.JsonObject
+
+/** A message body: text, html, and whether it's still on its way. */
+data class Body(val text: String?, val html: String?)
+
+private val http by lazy { OkHttpClient() }
+private val bodyCache = HashMap<String, Body>()
+
+/**
+ * Loads one message's body the way desktop does: inline in threadMeta when small, straight from Cloudflare
+ * (bodyUrl) for rich bodies in R2, or once from mail.body / files.loadBody otherwise. Bodies never change, so
+ * each is fetched once per app run.
+ */
+@Composable
+fun rememberBody(m: JsonObject): Body? {
+  val id = m.s("id")
+  var body by remember(id) { mutableStateOf(bodyCache[id] ?: if (m.bool("bodyIncluded")) Body(m.str("text"), m.str("html")) else null) }
+  LaunchedEffect(id, m.bool("bodyIncluded")) {
+    if (body != null && (body?.html != null || !m.bool("bodyInStorage"))) return@LaunchedEffect
+    val loaded = runCatching {
+      var html: String? = null
+      val url = m.str("bodyUrl")
+      if (m.bool("bodyInStorage") && url != null) {
+        html = withContext(Dispatchers.IO) { http.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }
+      }
+      if (html == null && m.bool("bodyInStorage")) {
+        html = Api.a("files:loadBody", "messageId" to id).obj.str("html")
+      }
+      if (html == null) {
+        val b = Api.q("mail:body", "messageId" to id).obj
+        Body(b.str("text") ?: m.str("text"), b.str("html"))
+      } else Body(m.str("text"), html)
+    }.getOrNull()
+    if (loaded != null) {
+      bodyCache[id] = loaded
+      body = loaded
+    }
+  }
+  return body
+}
+
+/**
+ * Builds the page a message renders in. Mail is untrusted: scripts never run (JavaScript is off), forms
+ * can't submit anywhere, and remote images stay blocked until the sender is allowed.
+ */
+fun mailDocument(html: String, p: Palette, inline: Map<String, String>): String {
+  var body = html
+  // cid: images that came with the message point at their signed attachment URLs.
+  for ((cid, url) in inline) body = body.replace("cid:$cid", url)
+  body = body.replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+  val bg = css(p.base)
+  val ink = css(p.ink)
+  val link = css(p.inkSoft)
+  return """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="${if (p.dark) "dark light" else "light"}">
+<style>
+html,body{margin:0;padding:0;background:$bg;color:$ink;font:15px/1.6 -apple-system,Roboto,'Segoe UI',sans-serif;word-wrap:break-word;overflow-wrap:anywhere}
+body{padding:2px 0 8px}
+img{max-width:100%!important;height:auto!important}
+table{max-width:100%!important}
+a{color:$ink;text-decoration-color:$link}
+pre,code{white-space:pre-wrap}
+blockquote{margin:8px 0;padding-left:12px;border-left:2px solid ${css(p.edge)};color:${css(p.inkSoft)}}
+</style></head><body>$body</body></html>"""
+}
+
+private fun css(c: Color): String = "#%06X".format(c.toArgb() and 0xFFFFFF)
+
+/** Plain text mail, shown the same way: escaped, with links clickable. */
+fun textDocument(text: String, p: Palette): String {
+  val esc = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+  val linked = esc.replace(Regex("(https?://[^\\s<]+)")) { "<a href=\"${it.value}\">${it.value}</a>" }
+  return mailDocument("<div style=\"white-space:pre-wrap\">$linked</div>", p, emptyMap())
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun MailWebView(doc: String, allowImages: Boolean, dark: Boolean, modifier: Modifier = Modifier, onMailto: (String) -> Unit = {}) {
+  val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
+  AndroidView(
+    modifier = modifier.fillMaxWidth(),
+    factory = { ctx ->
+      WebView(ctx).apply {
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        isVerticalScrollBarEnabled = false
+        overScrollMode = WebView.OVER_SCROLL_NEVER
+        settings.apply {
+          javaScriptEnabled = false
+          allowFileAccess = false
+          allowContentAccess = false
+          domStorageEnabled = false
+          setSupportZoom(false)
+          loadWithOverviewMode = true
+          useWideViewPort = false
+          cacheMode = WebSettings.LOAD_DEFAULT
+          textZoom = 100
+          mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        webViewClient = object : WebViewClient() {
+          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val u = request.url
+            if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
+            return true
+          }
+        }
+      }
+    },
+    update = { w ->
+      w.settings.blockNetworkImage = !allowImages
+      w.settings.loadsImagesAutomatically = true
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        // Mail designed for light pages gets darkened to match the app at night; dark-aware mail keeps its own.
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
+      }
+      val key = doc.hashCode() * 31 + if (allowImages) 1 else 0
+      if (w.tag != key) {
+        w.tag = key
+        w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+      }
+    },
+  )
+}
+
+fun openLink(context: Context, uri: Uri) {
+  runCatching {
+    when (uri.scheme) {
+      "mailto" -> context.startActivity(Intent(Intent.ACTION_SENDTO, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      "http", "https" -> androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
+      else -> context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+}
