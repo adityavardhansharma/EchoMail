@@ -158,7 +158,20 @@ fun openSlot(slot: Slot, nav: Nav, shell: ShellState) {
       if (nav.entries.size > 1) nav.home()
       Places.go(place)
     }
-    tool != null -> nav.push(Route.Tool(tool.key))
+    tool != null -> {
+      // From the panel or the dock, tools take each other's place instead of stacking: Settings, then
+      // Settings again, is one page, and Back from any tool goes straight to the list.
+      val top = nav.top.route
+      when {
+        top is Route.Tool && top.tool == tool.key && top.arg == null -> Unit
+        top is Route.Tool || top == Route.Lessons -> {
+          while (nav.entries.size > 2) nav.entries.removeAt(nav.entries.lastIndex - 1)
+          nav.replace(Route.Tool(tool.key))
+        }
+        nav.entries.size > 1 -> { nav.home(); nav.push(Route.Tool(tool.key)) }
+        else -> nav.push(Route.Tool(tool.key))
+      }
+    }
     slot.isSearch -> {
       if (nav.entries.size > 1) nav.home()
       Places.search = true
