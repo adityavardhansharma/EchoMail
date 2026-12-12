@@ -260,7 +260,7 @@ fun BoxScope.PlacesPanel(shell: ShellState, nav: Nav) {
         }
       }
       Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        T("Lessons", Modifier.press { shell.panel = false; nav.push(Route.Lessons) }, size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        T("Lessons", Modifier.press { shell.panel = false; if (nav.top.route != Route.Lessons) { if (nav.entries.size > 1) nav.replace(Route.Lessons) else nav.push(Route.Lessons) } }, size = 12.5f, weight = W.Medium, color = p.inkSoft)
         Box(Modifier.weight(1f))
         T("Edit dock", Modifier.press { shell.panel = false; Places.dockEdit = true }, size = 12.5f, weight = W.Medium, color = p.inkSoft)
       }
