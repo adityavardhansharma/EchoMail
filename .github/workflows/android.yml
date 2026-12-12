@@ -1,6 +1,6 @@
 name: Android APK
 
-# Builds the Android app (mobile/) as a signed release APK.
+# Builds the Android app (mobile/, Kotlin and Jetpack Compose) as a signed release APK.
 # - The version name is the desktop app's version (root package.json), so phone and desktop share one number.
 # - Every build is signed with the same key (repository secrets), so each APK installs over the last as an update.
 # - versionCode is the run number, so every build is newer than the one before, even within one version.
@@ -9,7 +9,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main, android-app]
+    branches: [main, android-app, android-compose]
     paths:
       - "mobile/**"
       - ".github/workflows/android.yml"
@@ -64,31 +64,22 @@ jobs:
         working-directory: .
         run: echo "name=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
 
-      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: 1.4.5
-
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: "17"
 
-      # GitHub's Ubuntu runners ship the Android SDK and its command-line tools; add what NitroUI needs.
+      # GitHub's Ubuntu runners ship the Android SDK and its command-line tools; make sure the app's platform is there.
       - name: Install Android SDK packages
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
-          "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
+          "$sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Install Ninja
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Typecheck
-        run: bun run typecheck
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "8.11.1"
 
       - name: Restore the signing key
         env:
@@ -102,16 +93,17 @@ jobs:
           ECHOMAIL_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ECHOMAIL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ECHOMAIL_VERSION_NAME: ${{ steps.version.outputs.name }}
+          # Resend's OAuth client id, the same public id the desktop build uses. Unset = sign-up by API key only.
+          ECHOMAIL_RESEND_CLIENT_ID: ${{ vars.MAIN_VITE_RESEND_OAUTH_CLIENT_ID }}
         run: |
-          # arm64-v8a only: every current Android phone, and a third of the native compile of a universal APK.
-          bun run android --build-only --release --abi arm64-v8a 2>&1 | tee build.log
-          apk=$(sed -n 's/^Built com.echomail.android: //p' build.log | tail -1)
+          gradle :app:assembleRelease --console=plain
+          apk=app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || { echo "::error::No APK found in the build output"; exit 1; }
           cp "$apk" "$GITHUB_WORKSPACE/EchoMail-${{ steps.version.outputs.name }}-android.apk"
 
       - name: Verify the signature
         run: |
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$GITHUB_WORKSPACE/EchoMail-${{ steps.version.outputs.name }}-android.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$GITHUB_WORKSPACE/EchoMail-${{ steps.version.outputs.name }}-android.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
           rm -f "$RUNNER_TEMP/echomail-release.jks"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
