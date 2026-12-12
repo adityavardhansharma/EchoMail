@@ -571,6 +571,9 @@ export default defineSchema({
     usageWarnAt: v.optional(v.number()), // percent of a Resend limit before the echo line says anything (70, 80 or 90)
     notifyLowQuota: v.optional(v.boolean()), // desktop notification when 5 emails are left today
     bundles: v.optional(v.boolean()), // group mail from the same non-person sender into one inbox row; unset = on
+    // When this account first finished (or skipped) the phone lessons. The phone UI differs from desktop, so a
+    // desktop user still gets lessons on their first phone; unset = not yet.
+    phoneLessonsAt: v.optional(v.number()),
   }).index("by_user", ["userId"]),
 
   /** Built from correspondence; ranks autocomplete and decides who skips the Screener. */
