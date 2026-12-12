@@ -46,8 +46,10 @@ fun toJson(v: Any?): JsonElement = when (v) {
   is JsonElement -> v
   is String -> JsonPrimitive(v)
   is Boolean -> JsonPrimitive(v)
-  is Int -> JsonPrimitive(v.toDouble())
-  is Long -> JsonPrimitive(v.toDouble())
+  // Whole numbers stay whole: the sync protocol's ids and versions must be integers ("0", never "0.0"),
+  // or the server drops the socket. Convex reads either as a number in function arguments.
+  is Int -> JsonPrimitive(v)
+  is Long -> JsonPrimitive(v)
   is Number -> JsonPrimitive(v.toDouble())
   is Map<*, *> -> JsonObject(v.entries.mapNotNull { (k, x) -> if (x == null) null else k.toString() to toJson(x) }.toMap())
   is Iterable<*> -> JsonArray(v.map { toJson(it) })
