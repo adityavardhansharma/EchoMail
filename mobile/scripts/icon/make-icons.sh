@@ -3,7 +3,7 @@
 # is the dark gradient and whose foreground is the envelope, inside the 66 dp safe zone. Needs rsvg-convert.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-res="$here/../../android/app/src/main/res"
+res="$here/../../app/src/main/res"
 for pair in mdpi:108 hdpi:162 xhdpi:216 xxhdpi:324 xxxhdpi:432; do
   d="${pair%%:*}"; px="${pair##*:}"
   mkdir -p "$res/mipmap-$d"
