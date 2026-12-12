@@ -276,6 +276,7 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       window?.setDimAmount(0f)
       window?.setWindowAnimations(0)
     }
+    ClampFontScale {
     Box(Modifier.fillMaxSize()) {
       Box(
         Modifier
@@ -310,6 +311,7 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
         if (title != null) T(title, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), size = 17f, weight = W.Semi)
         if (scroll) Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) { content() } else content()
       }
+    }
     }
   }
 }

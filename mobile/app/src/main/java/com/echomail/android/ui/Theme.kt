@@ -8,7 +8,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -104,8 +106,22 @@ val GeistMono = FontFamily(
 @Composable
 fun EchoTheme(content: @Composable () -> Unit) {
   val palette = if (isSystemInDarkTheme()) DarkPalette else LightPalette
-  CompositionLocalProvider(LocalPalette provides palette, content = content)
+  CompositionLocalProvider(LocalPalette provides palette) { ClampFontScale(content) }
 }
+
+/**
+ * Text follows the phone's font size, up to 115%. Past that the canvas layout (three-column lattices, a
+ * 68 dp row, the dock) breaks: labels truncate and rows clip. Dialog windows get their own density, so sheets
+ * call this too.
+ */
+@Composable
+fun ClampFontScale(content: @Composable () -> Unit) {
+  val d = LocalDensity.current
+  if (d.fontScale <= MAX_FONT_SCALE) return content()
+  CompositionLocalProvider(LocalDensity provides Density(d.density, MAX_FONT_SCALE), content = content)
+}
+
+private const val MAX_FONT_SCALE = 1.15f
 
 enum class W(val weight: FontWeight) { Regular(FontWeight.Normal), Medium(FontWeight.Medium), Semi(FontWeight.SemiBold) }
 
