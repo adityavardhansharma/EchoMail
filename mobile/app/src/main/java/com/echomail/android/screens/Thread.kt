@@ -122,6 +122,7 @@ fun ThreadScreen(route: Route.Thread) {
   /** The message a long press opened the menu for. */
   var menuFor by remember(route.id) { mutableStateOf<JsonObject?>(null) }
   var contactFor by remember(route.id) { mutableStateOf<String?>(null) }
+  var rule by remember(route.id) { mutableStateOf<com.echomail.android.settings.RuleDraft?>(null) }
 
   LaunchedEffect(route.id) { Lessons.hit("open") }
   // Opening a thread reads it, quietly.
@@ -266,6 +267,10 @@ fun ThreadScreen(route: Route.Thread) {
     if (meta.bool("hasMerges")) SheetRow("Merged into this thread", R.drawable.ic_stack) { sheet = ThreadSheet.Merged }
     if (messages.any { it.has("unsubscribe") && !it.has("unsubscribedAt") }) SheetRow("Unsubscribe", R.drawable.ic_out) { sheet = ThreadSheet.Unsubscribe }
     last?.o("from")?.s("address")?.let { addr ->
+      SheetRow("Make a rule for ${addr.substringBefore('@')}", R.drawable.ic_rule) {
+        sheet = null
+        rule = com.echomail.android.settings.RuleDraft(name = last.o("from").str("name") ?: addr, from = addr)
+      }
       SheetRow("Block ${addr.substringBefore('@')}", R.drawable.ic_shield) {
         sheet = null
         Api.run("Blocked $addr") { Api.m("people:setSender", "address" to addr, "list" to "block") }
@@ -331,6 +336,7 @@ fun ThreadScreen(route: Route.Thread) {
   }
 
   com.echomail.android.tools.ContactSheet(contactFor) { contactFor = null }
+  com.echomail.android.settings.RuleEditor(rule) { rule = it }
 
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
     snoozeOptions().forEach { o ->

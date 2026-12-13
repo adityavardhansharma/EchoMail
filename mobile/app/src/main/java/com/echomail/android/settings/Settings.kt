@@ -302,7 +302,7 @@ private fun Writing() {
 
 // ---------------- rules ----------------
 
-private data class RuleDraft(
+data class RuleDraft(
   val id: String? = null, val name: String = "", val enabled: Boolean = true, val from: String = "", val to: String = "", val subject: String = "",
   val files: Boolean = false, val list: Boolean = false, val label: String = "", val moveTo: String = "", val markRead: Boolean = false,
   val star: Boolean = false, val kind: String = "", val forwardTo: String = "",
@@ -335,29 +335,39 @@ private fun Rules() {
     ToolRow(r.s("name"), "${r.s("summary")} · ${r.int("hits")} matched", icon = R.drawable.ic_rule, switch = r.bool("enabled"), onSwitch = { on -> saveRule(ruleOf(r).copy(enabled = on), null) }) { draft = ruleOf(r) }
   }
   Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) { Pill("New rule", R.drawable.ic_plus) { draft = RuleDraft() } }
+  RuleEditor(draft) { draft = it }
+}
+
+/**
+ * The rule editor sheet. [draft] null = closed; [onChange] gets edits, and null when it closes.
+ * Threads open it prefilled with a sender (Make a rule).
+ */
+@Composable
+fun RuleEditor(draft: RuleDraft?, onChange: (RuleDraft?) -> Unit) {
   val d = draft
-  Sheet(d != null, { draft = null }, title = if (d?.id == null) "New rule" else "Edit rule", scroll = true) {
+  Sheet(d != null, { onChange(null) }, title = if (d?.id == null) "New rule" else "Edit rule", scroll = true) {
     if (d == null) return@Sheet
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Field("Name (optional)", d.name, { draft = d.copy(name = it) })
+      Field("Name (optional)", d.name, { onChange(d.copy(name = it)) })
       T("When mail…", size = 11.5f, mono = true, color = c.inkFaint)
-      Field("From contains", d.from, { draft = d.copy(from = it) }, placeholder = "orbit.ci", mono = true)
-      Field("To contains", d.to, { draft = d.copy(to = it) }, placeholder = "support@", mono = true)
-      Field("Subject contains", d.subject, { draft = d.copy(subject = it) })
-      SettingRow("Has attachments") { Switch(d.files, { draft = d.copy(files = it) }) }
-      SettingRow("From a mailing list") { Switch(d.list, { draft = d.copy(list = it) }) }
+      Field("From contains", d.from, { onChange(d.copy(from = it)) }, placeholder = "orbit.ci", mono = true)
+      Field("To contains", d.to, { onChange(d.copy(to = it)) }, placeholder = "support@", mono = true)
+      Field("Subject contains", d.subject, { onChange(d.copy(subject = it)) })
+      SettingRow("Has attachments") { Switch(d.files, { onChange(d.copy(files = it)) }) }
+      SettingRow("From a mailing list") { Switch(d.list, { onChange(d.copy(list = it)) }) }
       T("…then", size = 11.5f, mono = true, color = c.inkFaint)
-      Segments(listOf("" to "Stay", "archive" to "Done", "aside" to "Aside", "later" to "Later", "trash" to "Trash"), d.moveTo, { draft = d.copy(moveTo = it) })
-      Segments(listOf("" to "Any") + Kind.entries.map { it.key to it.label }, d.kind, { draft = d.copy(kind = it) })
-      SettingRow("Mark read") { Switch(d.markRead, { draft = d.copy(markRead = it) }) }
-      SettingRow("Pin") { Switch(d.star, { draft = d.copy(star = it) }) }
-      Field("Add label", d.label, { draft = d.copy(label = it) })
-      Field("Forward to", d.forwardTo, { draft = d.copy(forwardTo = it) }, placeholder = "name@example.com", keyboard = KeyboardType.Email, hint = "A confirmed outside mailbox (Senders and privacy).")
-      Button("Save rule", Modifier.fillMaxWidth(), enabled = d.from.isNotBlank() || d.to.isNotBlank() || d.subject.isNotBlank() || d.files || d.list) { saveRule(d); draft = null }
-      if (d.id != null) Button("Delete rule", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { val id = d.id; draft = null; Api.run("Rule deleted") { Api.m("rules:remove", "id" to id) } }
+      Segments(listOf("" to "Stay", "archive" to "Done", "aside" to "Aside", "later" to "Later", "trash" to "Trash"), d.moveTo, { onChange(d.copy(moveTo = it)) })
+      Segments(listOf("" to "Any") + Kind.entries.map { it.key to it.label }, d.kind, { onChange(d.copy(kind = it)) })
+      SettingRow("Mark read") { Switch(d.markRead, { onChange(d.copy(markRead = it)) }) }
+      SettingRow("Pin") { Switch(d.star, { onChange(d.copy(star = it)) }) }
+      Field("Add label", d.label, { onChange(d.copy(label = it)) })
+      Field("Forward to", d.forwardTo, { onChange(d.copy(forwardTo = it)) }, placeholder = "name@example.com", keyboard = KeyboardType.Email, hint = "A confirmed outside mailbox (Senders and privacy).")
+      Button("Save rule", Modifier.fillMaxWidth(), enabled = d.from.isNotBlank() || d.to.isNotBlank() || d.subject.isNotBlank() || d.files || d.list) { saveRule(d); onChange(null) }
+      if (d.id != null) Button("Delete rule", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { val id = d.id; onChange(null); Api.run("Rule deleted") { Api.m("rules:remove", "id" to id) } }
     }
   }
 }
+
 
 // ---------------- senders and privacy ----------------
 
