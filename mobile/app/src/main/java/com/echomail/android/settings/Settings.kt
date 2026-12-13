@@ -118,13 +118,23 @@ fun SettingsScreen(section: String?) {
   val nav = LocalNav.current
   ProvideDock(placesDock { nav.push(Route.Compose()) })
   val s = Section.of(section)
+  val phone = PhoneSection.entries.firstOrNull { it.key == section }
+  if (phone != null) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+      Row(Modifier.padding(start = 16.dp, top = 6.dp)) { RoundButton(R.drawable.ic_back) { nav.pop() } }
+      PageHeader(phone.title, phone.note)
+      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = DockClearance)) { PhoneSectionPage(phone) }
+    }
+    return
+  }
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     if (s == null) {
       Row(Modifier.padding(start = 16.dp, top = 6.dp)) { RoundButton(R.drawable.ic_back) { nav.pop() } }
       PageHeader("Settings", Session.me.collectAsState().value?.username?.let { "signed in as $it" })
       Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = DockClearance)) {
         Section.entries.forEach { x -> ToolRow(x.title, x.note, icon = x.icon, chevron = true) { nav.push(Route.Tool("settings", x.key)) } }
-        Caption("App")
+        Caption("This phone")
+        PhoneSection.entries.forEach { x -> ToolRow(x.title, x.note, icon = x.icon, chevron = true) { nav.push(Route.Tool("settings", x.key)) } }
         ToolRow("Lessons", "Every gesture and mode, practised on the real screen", icon = R.drawable.ic_finger, chevron = true) { nav.push(Route.Lessons) }
         ToolRow("Edit dock", "Pick the two middle buttons", icon = R.drawable.ic_grid, chevron = true) { Places.dockEdit = true }
         T("EchoMail for Android ${com.echomail.android.BuildConfig.VERSION_NAME} · ${Config.host.substringBefore('.')}", Modifier.padding(20.dp), size = 11.5f, mono = true, color = c.inkFaint)

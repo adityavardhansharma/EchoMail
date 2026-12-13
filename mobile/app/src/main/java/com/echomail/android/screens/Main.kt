@@ -449,6 +449,23 @@ fun MainScreen(route: Route.Main) {
 
   EditDockSheet()
   FirstRunLessons(settings.num("phoneLessonsAt")?.toLong(), settings != null)
+  AskForNotifications()
+}
+
+/** Android 13+: ask once for notifications, after the first look at the inbox. */
+@Composable
+private fun AskForNotifications() {
+  if (android.os.Build.VERSION.SDK_INT < 33) return
+  val ctx = androidx.compose.ui.platform.LocalContext.current
+  val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+    com.echomail.android.data.Notifier.setEnabled(ctx, ok)
+  }
+  LaunchedEffect(Unit) {
+    if (com.echomail.android.data.Prefs.flag("askedNotify") || com.echomail.android.data.Notifier.allowed(ctx)) return@LaunchedEffect
+    delay(4_000)
+    com.echomail.android.data.Prefs.putFlag("askedNotify", true)
+    ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+  }
 }
 
 @Composable
