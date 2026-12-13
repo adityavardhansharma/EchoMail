@@ -719,5 +719,93 @@ private fun DayCells(used: Int, limit: Int, line: Int) {
 
 @Composable
 private fun ImportMail() {
-  T("An .mbox file (from a takeout or another app) or .eml files are read on the desktop app, which keeps their attachments.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
+  val ctx = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var placeIn by remember { mutableStateOf("archive") }
+  var progress by remember { mutableStateOf<String?>(null) }
+  val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      try {
+        progress = "Reading…"
+        importFile(ctx, uri, placeIn) { progress = it }
+        progress = null
+      } catch (e: Exception) {
+        progress = null
+        echo("Import stopped", e.message)
+      }
+    }
+  }
+  T("An .mbox file (from a takeout or another app) or an .eml file, read on this phone and sent in batches. Duplicates are skipped by Message-ID, threads are rebuilt, labels kept, and no Resend quota is used. Attachments come along when you import on the desktop app.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
+  Segments(listOf("archive" to "Put in Done", "inbox" to "Put in Inbox"), placeIn, { placeIn = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+  Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (progress != null) { Spinner(14.dp); T(progress ?: "", size = 12.5f, mono = true, color = c.inkSoft) }
+    else Pill("Choose a file", R.drawable.ic_upload) { pick.launch(arrayOf("*/*")) }
+  }
+}
+
+/** Reads an mbox (resuming at the server's offset) or one .eml, and sends it in batches of up to ~2.5 MB. */
+private suspend fun importFile(ctx: android.content.Context, uri: android.net.Uri, placeIn: String, say: (String) -> Unit) {
+  val cr = ctx.contentResolver
+  var name = "mail"
+  var size = 0L
+  cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c0 ->
+    if (c0.moveToFirst()) { c0.getString(0)?.let { name = it }; size = c0.getLong(1) }
+  }
+  val format = if (name.lowercase().endsWith(".eml")) "eml" else "mbox"
+  val fingerprint = withContext(Dispatchers.IO) {
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    cr.openInputStream(uri)?.use { s -> val buf = ByteArray(1 shl 20); val n = s.read(buf); if (n > 0) md.update(buf, 0, n) }
+    md.update(size.toString().toByteArray())
+    md.digest().joinToString("") { "%02x".format(it) }
+  }
+  val imp = Api.m("imports:start", "name" to name, "format" to format, "size" to size, "fingerprint" to fingerprint, "placeIn" to placeIn).obj
+  val id = imp.s("id")
+  var imported = imp.int("imported")
+  suspend fun send(messages: List<Map<String, Any?>>, offset: Long, failed: Int) {
+    val r = Api.m("imports:addBatch", "importId" to id, "offset" to offset, "messages" to messages, "failed" to failed.takeIf { it > 0 }).obj
+    imported += r.int("imported")
+  }
+  if (format == "eml") {
+    val bin = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { String(it.readBytes(), Charsets.ISO_8859_1) } } ?: ""
+    send(listOf(com.echomail.android.data.Mime.parse(bin).toArg()), 1, 0)
+  } else {
+    var offset = imp.long("offset")
+    withContext(Dispatchers.IO) {
+      cr.openInputStream(uri)?.use { input ->
+        var skipped = 0L
+        while (skipped < offset) { val n = input.skip(offset - skipped); if (n <= 0) break; skipped += n }
+        var carry = ""
+        val buf = ByteArray(4 shl 20)
+        while (true) {
+          val n = input.read(buf)
+          val eof = n <= 0
+          val chunk = carry + (if (eof) "" else String(buf, 0, n, Charsets.ISO_8859_1))
+          val (raw, consumed) = com.echomail.android.data.Mime.splitMbox(chunk, eof)
+          var batch = mutableListOf<Map<String, Any?>>()
+          var bytes = 0
+          var failed = 0
+          raw.forEachIndexed { i, m ->
+            val parsed = runCatching { com.echomail.android.data.Mime.parse(m).toArg() }.getOrNull()
+            if (parsed == null) failed++ else { batch.add(parsed); bytes += m.length }
+            // Mid-chunk batches record the chunk's start: a resume re-reads at most one chunk, and the server
+            // skips what it already has by Message-ID.
+            if (bytes > 2_500_000 || batch.size >= 40) {
+              kotlinx.coroutines.runBlocking { send(batch, offset, failed) }
+              batch = mutableListOf(); bytes = 0; failed = 0
+              withContext(Dispatchers.Main) { say("$imported imported · ${if (size > 0) (offset * 100 / size) else 0}%") }
+            }
+          }
+          offset += consumed
+          if (batch.isNotEmpty() || failed > 0 || (eof && raw.isEmpty())) kotlinx.coroutines.runBlocking { send(batch, offset, failed) }
+          withContext(Dispatchers.Main) { say("$imported imported · ${if (size > 0) (offset * 100 / size) else 100}%") }
+          carry = chunk.substring(consumed)
+          if (eof) break
+        }
+      }
+    }
+  }
+  Api.m("imports:setStatus", "importId" to id, "status" to "done")
+  com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Confirm)
+  echo("Imported $name", plural(imported, "message"))
 }
