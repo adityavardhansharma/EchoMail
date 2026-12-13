@@ -234,12 +234,18 @@ private fun BroadcastEditor(id: String) {
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("heading" to "Heading", "text" to "Text", "button" to "Button", "image" to "Image", "divider" to "Divider").forEach { (t, l) -> Pill(l, R.drawable.ic_plus, height = 34.dp) { blocks.add(Block(t)) } }
       }
+      Button("Preview", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) { sheet = "preview" }
       Button("Send test to myself", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) { sheet = "test" }
       Button("Send now", Modifier.fillMaxWidth(), enabled = subject.isNotBlank() && b.str("listId") != null && b.str("fromAddressId") != null) { sheet = "now" }
       Button("Schedule", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp, enabled = subject.isNotBlank() && b.str("listId") != null) { sheet = "later" }
       Button("Save as template", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { Api.run("Saved as a template") { Api.m("broadcasts:save", "id" to id, "isTemplate" to true) } }
       Button("Delete draft", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { del = true }
     }
+  }
+  // What a reader sees: the blocks as an email, on a light page like most mail apps show it.
+  val postal = live("settings:get").obj.s("postalAddress")
+  Sheet(sheet == "preview", { sheet = null }, title = subject.ifBlank { "Preview" }, scroll = true) {
+    com.echomail.android.screens.MailWebView(previewHtml(blocks, preheader, postal), allowImages = true, dark = false, modifier = Modifier.padding(horizontal = 6.dp))
   }
   Sheet(sheet == "test", { sheet = null }, title = "Send a test") {
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -289,4 +295,24 @@ private fun BroadcastReport(id: String, b: JsonObject) {
       }
     } else Loading()
   }
+}
+
+private fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+/** An approximation of the sent email, from the blocks: headings, text, images, buttons, dividers. */
+private fun previewHtml(blocks: List<Block>, preheader: String, postal: String): String {
+  val body = blocks.joinToString("") { b ->
+    when (b.type) {
+      "heading" -> "<h2 style=\"font:600 22px/1.3 sans-serif;margin:24px 0 8px\">${esc(b.text)}</h2>"
+      "text" -> "<p style=\"font:16px/1.6 sans-serif;margin:0 0 14px\">${esc(b.text).replace("\n", "<br>")}</p>"
+      "image" -> if (b.url.isNotBlank()) "<img src=\"${esc(b.url)}\" alt=\"${esc(b.alt)}\" style=\"max-width:100%;border-radius:8px;margin:8px 0\">" else ""
+      "button" -> "<p style=\"margin:18px 0\"><a href=\"${esc(b.href)}\" style=\"display:inline-block;background:#111113;color:#fff;padding:12px 20px;border-radius:999px;font:600 15px sans-serif;text-decoration:none\">${esc(b.label.ifBlank { "Open" })}</a></p>"
+      "divider" -> "<hr style=\"border:0;border-top:1px solid #e7e7ea;margin:20px 0\">"
+      else -> ""
+    }
+  }
+  return "<div style=\"background:#fff;color:#111113;padding:20px;border-radius:16px\">" +
+    (if (preheader.isNotBlank()) "<div style=\"color:#6e6e76;font:12px sans-serif;margin-bottom:12px\">${esc(preheader)}</div>" else "") +
+    body.ifEmpty { "<p style=\"color:#6e6e76\">Add blocks to see them here.</p>" } +
+    "<div style=\"color:#6e6e76;font:12px/1.5 sans-serif;margin-top:28px;border-top:1px solid #e7e7ea;padding-top:12px\">${esc(postal).replace("\n", "<br>")}<br>Unsubscribe</div></div>"
 }
