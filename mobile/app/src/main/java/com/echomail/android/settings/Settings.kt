@@ -433,64 +433,6 @@ private fun BroadcastSettings() {
   }
 }
 
-// ---------------- agents ----------------
-
-@Composable
-private fun Agents() {
-  val keys = live("agentKeys:list").objs
-  val activity = live("agentKeys:activity", "limit" to 30).objs
-  var creating by remember { mutableStateOf(false) }
-  var name by remember { mutableStateOf("") }
-  var made by remember { mutableStateOf<String?>(null) }
-  var revoke by remember { mutableStateOf<JsonObject?>(null) }
-  val ctx = LocalContext.current
-  val scope = rememberCoroutineScope()
-  Note("Agent keys let an AI agent (through EchoMail’s MCP server) read and act on your mail with limits: sends wait before leaving, and every action can be undone here.")
-  keys.forEach { k ->
-    ToolRow(
-      k.s("name"),
-      "${k.s("prefix")}… · ${if (k.bool("active")) (k.long("lastUsedAt").takeIf { it > 0 }?.let { "used ${ago(it)}" } ?: "never used") else "revoked"} · ${k.int("callsToday")} calls today",
-      icon = R.drawable.ic_key, faded = !k.bool("active"), right = if (k.bool("active")) "Revoke" else "Delete",
-    ) { revoke = k }
-  }
-  Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) { Pill("New key", R.drawable.ic_plus) { creating = true } }
-  if (activity.isNotEmpty()) {
-    Caption("What agents did")
-    activity.forEach { a ->
-      ToolRow(a.s("summary"), "${a.s("keyName")} · ${a.s("tool")} · ${ago(a.long("at"))}${if (a.str("undoneAt") != null || a.long("undoneAt") > 0) " · undone" else ""}", icon = R.drawable.ic_finger, right = if (a.bool("undoable")) "Undo" else null) {
-        if (a.bool("undoable")) Api.run("Undone") { Api.m("agentKeys:undo", "actionId" to a.s("id")) }
-      }
-    }
-  }
-  Sheet(creating, { creating = false; made = null }, title = if (made == null) "New agent key" else "Copy the key now") {
-    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      if (made == null) {
-        Field("Name", name, { name = it }, placeholder = "Claude on my laptop", hint = "Sends wait 5 minutes and stop at 20 an hour. Change limits on desktop.")
-        Button("Create key", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
-          scope.launch {
-            runCatching { Api.m("agentKeys:create", "name" to name.trim()).obj }
-              .onSuccess { r -> if (r.bool("ok")) { made = r.s("key"); name = "" } else echo("Couldn’t create it", r.s("error")) }
-              .onFailure { echo("Couldn’t create it", it.message) }
-          }
-        }
-      } else {
-        T("It’s shown only once. Paste it into your agent’s EchoMail connector.", size = 13f, color = c.inkSoft, lineHeight = 19f)
-        T(made ?: "", Modifier.fillMaxWidth().kc(RoundedCornerShape(14.dp), c).padding(14.dp), size = 13f, mono = true)
-        Button("Copy key", Modifier.fillMaxWidth()) { copy(ctx, made ?: ""); creating = false; made = null }
-      }
-    }
-  }
-  val r = revoke
-  ConfirmSheet(
-    r != null,
-    if (r?.bool("active") == true) "Revoke ${r.s("name")}?" else "Delete ${r?.s("name")}?",
-    if (r?.bool("active") == true) "The agent using it stops working at once. Its history stays." else "Its history is removed too.",
-    if (r?.bool("active") == true) "Revoke" else "Delete",
-    onConfirm = { val k = r; revoke = null; if (k != null) Api.run("Done") { Api.m(if (k.bool("active")) "agentKeys:revoke" else "agentKeys:remove", "id" to k.s("id")) } },
-    onDismiss = { revoke = null },
-  )
-}
-
 // ---------------- usage ----------------
 
 @Composable
