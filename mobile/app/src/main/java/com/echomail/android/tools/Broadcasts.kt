@@ -36,6 +36,7 @@ import com.echomail.android.data.os
 import com.echomail.android.data.s
 import com.echomail.android.data.snoozeOptions
 import com.echomail.android.data.str
+import com.echomail.android.data.strs
 import com.echomail.android.data.text
 import com.echomail.android.settings.Loading
 import com.echomail.android.ui.Btn
@@ -168,6 +169,28 @@ private fun BroadcastEditor(id: String) {
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         lists.forEach { l -> Chip("${l.s("name")} · ${l.o("counts").int("subscribed")}", on = b.str("listId") == l.s("id"), height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "listId" to l.s("id")) } } }
       }
+      // Who on the list: everyone subscribed, or a segment by tag and engagement. The count is live.
+      val listId = b.str("listId")
+      if (listId != null) {
+        val seg = b.o("segment")
+        val tagsOn = seg.strs("tags")
+        val engagement = seg.str("engagement")
+        val allTags = live("lists:contacts", "listId" to listId).obj.strs("tags")
+        val segArg: Any = if (tagsOn.isEmpty() && engagement == null) kotlinx.serialization.json.JsonNull else mapOf("tags" to tagsOn.ifEmpty { null }, "engagement" to engagement)
+        val reach = live("lists:reach", "listId" to listId, "segment" to (if (segArg is kotlinx.serialization.json.JsonNull) null else segArg))?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+        T("Who · ${reach ?: "…"} people${b.str("segmentLabel")?.let { l -> if (l.isNotBlank()) " · $l" else "" } ?: ""}", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        fun saveSeg(tags: List<String>, eng: String?) {
+          val v: Any = if (tags.isEmpty() && eng == null) kotlinx.serialization.json.JsonNull else mapOf("tags" to tags.ifEmpty { null }, "engagement" to eng)
+          Api.run { Api.m("broadcasts:save", "id" to id, "segment" to v) }
+        }
+        com.echomail.android.ui.Segments(
+          listOf("" to "Everyone", "opened" to "Opened", "clicked" to "Clicked", "notOpened" to "Never opened"),
+          engagement ?: "", { e -> saveSeg(tagsOn, e.ifEmpty { null }) },
+        )
+        if (allTags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          allTags.forEach { t -> Chip(t, on = t in tagsOn, height = 32.dp) { saveSeg(if (t in tagsOn) tagsOn - t else tagsOn + t, engagement) } }
+        }
+      }
       Caption("Message", Modifier.padding(top = 8.dp))
       blocks.forEachIndexed { i, blk ->
         Column(Modifier.fillMaxWidth().kc(RoundedCornerShape(16.dp), p).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +233,8 @@ private fun BroadcastEditor(id: String) {
       }
     }
   }
-  ConfirmSheet(sheet == "now", "Send to ${lists.firstOrNull { it.s("id") == b.str("listId") }?.o("counts").int("subscribed")} people?", "Each person gets their own copy through Resend. It can’t be unsent.", "Send now", onConfirm = {
+  val reachNow = live("lists:reach", "listId" to (b.str("listId") ?: ""), "segment" to b.o("segment"), enabled = b.str("listId") != null)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+  ConfirmSheet(sheet == "now", "Send to ${reachNow ?: lists.firstOrNull { it.s("id") == b.str("listId") }?.o("counts").int("subscribed")} people?", "Each person gets their own copy through Resend. It can’t be unsent.", "Send now", onConfirm = {
     sheet = null
     Api.run { Api.m("broadcasts:save", "id" to id, "name" to name, "subject" to subject, "preheader" to preheader, "blocks" to blocks.map { it.json() }); Api.m("broadcasts:schedule", "id" to id); haptic(Haptic.Confirm); echo("Sending") }
   }, onDismiss = { sheet = null })
