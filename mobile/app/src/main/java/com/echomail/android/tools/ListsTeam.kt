@@ -164,6 +164,17 @@ private fun ListDetail(id: String) {
       T(ct.str("name") ?: ct.s("email"), size = 18f, weight = W.Semi)
       T("${ct.s("email")} · ${ct.int("opens")} opens · ${ct.int("clicks")} clicks · joined ${ago(ct.long("createdAt"))}", size = 11.5f, mono = true, color = p.inkFaint)
       Segments(listOf("subscribed" to "Subscribed", "unsubscribed" to "Unsubscribed"), ct.s("status"), { s -> open = null; Api.run { Api.m("lists:updateContact", "contactId" to ct.s("id"), "status" to s) } })
+      var cname by remember(ct.s("id")) { mutableStateOf(ct.s("name")) }
+      var tags by remember(ct.s("id")) { mutableStateOf(ct.strs("tags").joinToString(", ")) }
+      var fields by remember(ct.s("id")) { mutableStateOf(ct.o("fields")?.entries?.joinToString("\n") { (k, v) -> "$k=${(v as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""}" } ?: "") }
+      Field("Name", cname, { cname = it })
+      Field("Tags", tags, { tags = it }, placeholder = "customer, beta", hint = "Separate with commas. Segments and forms use them.")
+      Field("Fields", fields, { fields = it }, minLines = 2, mono = true, placeholder = "company=Harbor\ncity=Bristol", hint = "One per line, as name=value. Broadcasts can merge them in.")
+      Button("Save", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) {
+        val map = fields.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0].trim() to it[1].trim() } }.toMap()
+        open = null
+        Api.run("Saved") { Api.m("lists:updateContact", "contactId" to ct.s("id"), "name" to cname, "tags" to tags, "fields" to map) }
+      }
       SheetRow("Remove from list", R.drawable.ic_trash) { open = null; Api.run("Removed") { Api.m("lists:removeContacts", "contactIds" to listOf(ct.s("id"))) } }
     }
   }
