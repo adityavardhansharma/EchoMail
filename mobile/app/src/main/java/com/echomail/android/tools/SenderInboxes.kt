@@ -62,7 +62,7 @@ fun SenderInboxesTool() {
       }
     }
   }
-  SenderInboxSheet(edit) { edit = null }
+  SenderInboxSheet(edit, order = list.objs.map { it.s("id") }) { edit = null }
   NewSenderInboxSheet(creating) { creating = false }
 }
 
@@ -104,7 +104,7 @@ fun NewSenderInboxSheet(visible: Boolean, start: String = "", onClose: () -> Uni
 }
 
 @Composable
-private fun SenderInboxSheet(s: JsonObject?, onClose: () -> Unit) {
+private fun SenderInboxSheet(s: JsonObject?, order: List<String>, onClose: () -> Unit) {
   var name by remember(s?.s("id")) { mutableStateOf(s.s("name")) }
   var match by remember(s?.s("id")) { mutableStateOf(s.os("match").map { it.s("kind") to it.s("value") }) }
   var add by remember(s?.s("id")) { mutableStateOf("") }
@@ -134,6 +134,18 @@ private fun SenderInboxSheet(s: JsonObject?, onClose: () -> Unit) {
       Button("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && match.isNotEmpty()) {
         onClose()
         Api.run("Saved") { Api.m("senderInboxes:update", "id" to s.s("id"), "name" to name.trim(), "match" to match.map { mapOf("kind" to it.first, "value" to it.second) }) }
+      }
+      // Order: the picker lists sender inboxes in this order.
+      val at = order.indexOf(s.s("id"))
+      if (order.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        fun move(by: Int) {
+          val next = order.toMutableList()
+          val to = (at + by).coerceIn(0, order.lastIndex)
+          next.add(to, next.removeAt(at))
+          Api.run("Moved") { Api.m("senderInboxes:reorder", "ids" to next) }
+        }
+        Button("Move up", Modifier.weight(1f), kind = Btn.Secondary, height = 44.dp, enabled = at > 0) { move(-1) }
+        Button("Move down", Modifier.weight(1f), kind = Btn.Secondary, height = 44.dp, enabled = at in 0 until order.lastIndex) { move(1) }
       }
       Button("Remove this inbox", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { del = true }
     }
