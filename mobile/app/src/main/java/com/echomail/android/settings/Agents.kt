@@ -70,6 +70,10 @@ fun Agents() {
   val activity = live("agentKeys:activity", "limit" to 30).objs
   var creating by remember { mutableStateOf(false) }
   var name by remember { mutableStateOf("") }
+  var newScopes by remember { mutableStateOf(listOf("read", "organize", "draft")) }
+  var newHold by remember { mutableStateOf(5) }
+  var newRate by remember { mutableStateOf(20) }
+  var newExpiry by remember { mutableStateOf(0) }
   var made by remember { mutableStateOf<String?>(null) }
   var revoke by remember { mutableStateOf<JsonObject?>(null) }
   var editing by remember { mutableStateOf<String?>(null) }
@@ -115,13 +119,27 @@ fun Agents() {
     }
   }
 
-  Sheet(creating, { creating = false; made = null }, title = if (made == null) "New agent key" else "Copy the key now") {
+  Sheet(creating, { creating = false; made = null }, title = if (made == null) "New agent key" else "Copy the key now", scroll = true) {
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       if (made == null) {
-        Field("Name", name, { name = it }, placeholder = "Claude on my laptop", hint = "Reads, organizes and drafts. Change what it may do after.")
-        Button("Create key", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
+        Field("Key name", name, { name = it }, placeholder = "Claude on my laptop")
+        ScopeEditor(newScopes) { newScopes = it }
+        if ("send" in newScopes) {
+          T("Hold sends for", size = 12.5f, color = c.inkSoft)
+          Segments(HOLDS, newHold, { newHold = it })
+          T("At most, per hour", size = 12.5f, color = c.inkSoft)
+          Segments(RATES, newRate, { newRate = it })
+        }
+        T("Expires", size = 12.5f, color = c.inkSoft)
+        Segments(listOf(0 to "Never", 30 to "30 days", 90 to "90 days", 365 to "1 year"), newExpiry, { newExpiry = it })
+        Button("Create key", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && newScopes.isNotEmpty()) {
           scope.launch {
-            runCatching { Api.m("agentKeys:create", "name" to name.trim()).obj }
+            runCatching {
+              Api.m(
+                "agentKeys:create", "name" to name.trim(), "scopes" to newScopes, "sendHoldMinutes" to newHold, "sendsPerHour" to newRate,
+                "expiresInDays" to newExpiry.takeIf { it > 0 },
+              ).obj
+            }
               .onSuccess { r -> if (r.bool("ok")) { made = r.s("key"); name = "" } else echo("Couldn’t create it", r.s("error")) }
               .onFailure { echo("Couldn’t create it", it.message) }
           }
