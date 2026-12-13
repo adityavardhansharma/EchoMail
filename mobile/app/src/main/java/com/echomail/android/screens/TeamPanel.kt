@@ -1,0 +1,79 @@
+package com.echomail.android.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.echomail.android.R
+import com.echomail.android.data.Api
+import com.echomail.android.data.Session
+import com.echomail.android.data.live
+import com.echomail.android.data.obj
+import com.echomail.android.data.os
+import com.echomail.android.data.s
+import com.echomail.android.data.str
+import com.echomail.android.ui.Icon
+import com.echomail.android.ui.Segments
+import com.echomail.android.ui.Sheet
+import com.echomail.android.ui.SheetRow
+import com.echomail.android.ui.T
+import com.echomail.android.ui.W
+import com.echomail.android.ui.c
+import com.echomail.android.ui.kc
+import com.echomail.android.ui.press
+
+/**
+ * A thread in a shared inbox: its status, who owns it, and (in later pieces) notes and who else is here.
+ * Shows nothing for a thread that isn't shared.
+ */
+@Composable
+fun TeamPanel(threadId: String) {
+  val p = c
+  val meta = live("shared:threadMeta", "threadId" to threadId).obj ?: return
+  val viewer = meta.s("role") == "viewer"
+  var assigning by remember { mutableStateOf(false) }
+  Column(Modifier.fillMaxWidth().kc(RoundedCornerShape(18.dp), p).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Icon(R.drawable.ic_team, 16.dp, p.inkSoft)
+      T("Shared inbox · you’re a ${meta.s("role")}", Modifier.weight(1f), size = 12f, mono = true, color = p.inkFaint)
+      T(
+        meta.str("assignee")?.let { "with $it" } ?: "unassigned",
+        Modifier.press(enabled = !viewer) { assigning = true }.padding(4.dp),
+        size = 13f, weight = W.Medium,
+      )
+    }
+    if (!viewer) {
+      Segments(
+        listOf("open" to "Open", "pending" to "Waiting", "done" to "Done"),
+        meta.s("teamStatus", "open"),
+        { st -> Api.run(if (st == "done") "Done for the team" else null) { Api.m("shared:setStatus", "threadIds" to listOf(threadId), "status" to st) } },
+      )
+    }
+  }
+  Sheet(assigning, { assigning = false }, title = "Who has it") {
+    SheetRow("Me", R.drawable.ic_user, selected = meta.str("assigneeId") == Session.me.value?.userId) {
+      assigning = false
+      Api.run("It’s yours") { Api.m("shared:assign", "threadId" to threadId, "assigneeId" to Session.me.value?.userId) }
+    }
+    meta.os("team").filter { it.s("userId") != Session.me.value?.userId }.forEach { m ->
+      SheetRow(m.s("username"), R.drawable.ic_user, m.s("role"), selected = meta.str("assigneeId") == m.s("userId")) {
+        assigning = false
+        Api.run("Given to ${m.s("username")}") { Api.m("shared:assign", "threadId" to threadId, "assigneeId" to m.s("userId")) }
+      }
+    }
+    SheetRow("No one", faint = true) {
+      assigning = false
+      Api.run("Unassigned") { Api.m("shared:assign", "threadId" to threadId, "assigneeId" to kotlinx.serialization.json.JsonNull) }
+    }
+  }
+}

@@ -213,6 +213,7 @@ fun ThreadScreen(route: Route.Thread) {
             T("via alias ${al.s("address")}${if (al.bool("on")) "" else " (off)"}", size = 11.5f, mono = true, color = p.inkFaint)
           }
         }
+        TeamPanel(route.id)
         val firstUnread = messages.indexOfFirst { it.bool("unread") }
         messages.forEachIndexed { i, m ->
           val id = m.s("id")
