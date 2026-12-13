@@ -669,8 +669,22 @@ private fun Data() {
       if (active) Api.run("Stopped") { Api.m("history:cancel", "runId" to run.s("id")) } else Api.run("Bringing in history") { Api.m("history:start", "addressId" to a.s("id")) }
     }
   }
-  Caption("Imports")
-  T("Importing .mbox and .eml files works on the desktop app.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft)
+  Caption("Import mail")
+  ImportMail()
+  val imports = live("imports:list").objs
+  imports.forEach { i ->
+    val running = i.s("status") == "running"
+    ToolRow(
+      i.s("name"),
+      "${i.s("status")} · ${i.int("imported")} in · ${i.int("duplicates")} already here${if (i.int("failed") > 0) " · ${i.int("failed")} unreadable" else ""}${i.str("error")?.let { " · $it" } ?: ""}",
+      icon = R.drawable.ic_upload,
+      bar = if (i.s("format") == "mbox" && i.long("size") > 0) (i.long("offset").toFloat() / i.long("size")).coerceIn(0f, 1f) else null,
+      right = if (running) "Pause" else "Remove",
+    ) {
+      if (running) Api.run("Paused") { Api.m("imports:setStatus", "importId" to i.s("id"), "status" to "paused") }
+      else Api.run("Removed from the list") { Api.m("imports:remove", "importId" to i.s("id")) }
+    }
+  }
 }
 
 @Composable
@@ -701,4 +715,9 @@ private fun DayCells(used: Int, limit: Int, line: Int) {
       }
     }
   }
+}
+
+@Composable
+private fun ImportMail() {
+  T("An .mbox file (from a takeout or another app) or .eml files are read on the desktop app, which keeps their attachments.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
 }
