@@ -453,7 +453,11 @@ private fun Usage() {
         T("/ ${daily.int("limit")} today", Modifier.padding(bottom = 6.dp), size = 14f, color = c.inkSoft)
       }
       T("Sent and received both count. Free accounts stop receiving at ${daily.int("limit")}. Resets in ${(daily.long("resetsIn") / 3_600_000)}h ${(daily.long("resetsIn") / 60_000) % 60}m.", size = 12f, color = c.inkSoft, lineHeight = 18f)
-      Meter(daily.int("used").toFloat() / daily.int("limit", 100).coerceAtLeast(1))
+      DayCells(daily.int("used"), daily.int("limit", 100), line)
+      Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        T("■ used", size = 11.5f, color = c.inkFaint)
+        T("□ past your warning line", size = 11.5f, color = c.inkFaint)
+      }
     } else T(if (u.str("plan") == "paid") "Paid plans have no daily cap." else "Nothing measured yet. Usage shows up after EchoMail’s next call to Resend.", Modifier.padding(top = 10.dp), size = 12.5f, color = c.inkSoft, lineHeight = 19f)
     u.o("monthly")?.let { m ->
       Spacer(Modifier.height(12.dp))
@@ -674,3 +678,27 @@ fun Loading() {
   Row(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalArrangement = Arrangement.Center) { Spinner(20.dp) }
 }
 
+
+/** One cell per email today (Free's daily 100): filled = used, outlined = past the warning line. */
+@Composable
+private fun DayCells(used: Int, limit: Int, line: Int) {
+  val p = c
+  val n = limit.coerceIn(1, 200)
+  val warnFrom = Math.round(n * line / 100f)
+  androidx.compose.foundation.Canvas(Modifier.padding(top = 12.dp).fillMaxWidth().height(((n + 19) / 20 * 14).dp)) {
+    val cols = 20
+    val gap = 3.dp.toPx()
+    val cell = (size.width - gap * (cols - 1)) / cols
+    val h = minOf(cell, 11.dp.toPx())
+    for (i in 0 until n) {
+      val x = (i % cols) * (cell + gap)
+      val y = (i / cols) * (h + gap)
+      val r = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+      when {
+        i < used -> drawRoundRect(p.ink, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r)
+        i >= warnFrom -> drawRoundRect(p.inkFaint, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        else -> drawRoundRect(p.lift, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r)
+      }
+    }
+  }
+}
