@@ -175,6 +175,21 @@ private fun ListDetail(id: String) {
         open = null
         Api.run("Saved") { Api.m("lists:updateContact", "contactId" to ct.s("id"), "name" to cname, "tags" to tags, "fields" to map) }
       }
+      // What every broadcast did with them.
+      val act = live("lists:activity", "contactId" to ct.s("id")).obj
+      val sends = act.os("sends")
+      if (sends.isNotEmpty()) {
+        T("Broadcasts", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        sends.take(12).forEach { r ->
+          Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T(r.s("broadcast"), Modifier.weight(1f), size = 13.5f, lines = 1)
+            T(
+              listOfNotNull(r.s("status"), r.long("openedAt").takeIf { it > 0 }?.let { "opened" }, r.long("clickedAt").takeIf { it > 0 }?.let { "clicked" }).joinToString(" · "),
+              size = 11.5f, mono = true, color = p.inkFaint,
+            )
+          }
+        }
+      } else if (act != null) T("No broadcasts sent to them yet.", size = 12.5f, color = p.inkFaint)
       SheetRow("Remove from list", R.drawable.ic_trash) { open = null; Api.run("Removed") { Api.m("lists:removeContacts", "contactIds" to listOf(ct.s("id"))) } }
     }
   }
