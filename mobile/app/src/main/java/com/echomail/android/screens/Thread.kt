@@ -121,6 +121,7 @@ fun ThreadScreen(route: Route.Thread) {
   var showImages by remember(route.id) { mutableStateOf(false) }
   /** The message a long press opened the menu for. */
   var menuFor by remember(route.id) { mutableStateOf<JsonObject?>(null) }
+  var contactFor by remember(route.id) { mutableStateOf<String?>(null) }
 
   LaunchedEffect(route.id) { Lessons.hit("open") }
   // Opening a thread reads it, quietly.
@@ -241,6 +242,7 @@ fun ThreadScreen(route: Route.Thread) {
             onMailto = { addr -> nav.push(Route.Compose(to = addr)) },
             onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
             onMenu = { menuFor = m; sheet = ThreadSheet.Message },
+            onSender = { contactFor = m.o("from").s("address") },
           )
         }
         if (row?.noReply == true) T("The sender doesn’t read replies to this address.", size = 12.5f, color = p.inkFaint)
@@ -289,6 +291,7 @@ fun ThreadScreen(route: Route.Thread) {
       sheet = null
       com.echomail.android.auth.copy(ctx, mm.str("text") ?: mm.s("snippet"))
     }
+    SheetRow("About ${mm.o("from").let { it.str("name") ?: it.s("address") }}", R.drawable.ic_user) { sheet = null; contactFor = mm.o("from").s("address") }
     SheetRow("Write to ${mm.o("from").s("address").substringBefore('@')}", R.drawable.ic_compose) { sheet = null; nav.push(Route.Compose(to = mm.o("from").s("address"))) }
     if (messages.size > 1) SheetRow("Move into its own thread", R.drawable.ic_merge) {
       sheet = null
@@ -326,6 +329,8 @@ fun ThreadScreen(route: Route.Thread) {
       }
     }
   }
+
+  com.echomail.android.tools.ContactSheet(contactFor) { contactFor = null }
 
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
     snoozeOptions().forEach { o ->
@@ -401,6 +406,7 @@ private fun Message(
   onMailto: (String) -> Unit,
   onRetry: () -> Unit,
   onMenu: () -> Unit,
+  onSender: () -> Unit,
 ) {
   val p = c
   val ctx = LocalContext.current
@@ -411,7 +417,7 @@ private fun Message(
   Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
     Row(Modifier.fillMaxWidth().combinedPress(onToggle, onMenu), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Avatar(name)
+      Box(Modifier.press(scaleTo = 0.9f, onClick = onSender)) { Avatar(name) }
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           T(if (out) "You" else name, Modifier.weight(1f, fill = false), size = 15f, weight = W.Semi, lines = 1)
