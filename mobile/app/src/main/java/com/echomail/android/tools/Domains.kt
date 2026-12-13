@@ -125,6 +125,8 @@ private fun DomainSheet(d: JsonObject?, onClose: () -> Unit) {
   var newLocal by remember { mutableStateOf("") }
   var newName by remember { mutableStateOf("") }
   var remove by remember { mutableStateOf<JsonObject?>(null) }
+  var renaming by remember { mutableStateOf<JsonObject?>(null) }
+  var display by remember { mutableStateOf("") }
   Sheet(d != null, onClose, scroll = true) {
     if (d == null) return@Sheet
     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -149,7 +151,7 @@ private fun DomainSheet(d: JsonObject?, onClose: () -> Unit) {
       }
       Caption("Addresses", Modifier.padding(top = 6.dp))
       d.os("addresses").forEach { a ->
-        ToolRow(a.s("address"), a.str("displayName") ?: "no display name", icon = R.drawable.ic_mail, right = "Remove") { remove = a }
+        ToolRow(a.s("address"), a.str("displayName")?.let { "sends as $it" } ?: "no display name", icon = R.drawable.ic_mail, chevron = true) { renaming = a; display = a.s("displayName") }
       }
       if (d.bool("unlocked") || d.bool("canReceive")) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,6 +170,18 @@ private fun DomainSheet(d: JsonObject?, onClose: () -> Unit) {
       SettingRow("Catch-all", "Mail to any unknown name on this domain makes an alias on the spot.") {
         Switch(d.bool("catchAll"), { on -> Api.run { Api.m("aliases:setDomainOptions", "domainId" to d.s("id"), "catchAll" to on) } })
       }
+    }
+  }
+  val rn = renaming
+  Sheet(rn != null, { renaming = null }, title = rn?.s("address")) {
+    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Field("Display name", display, { display = it }, placeholder = "Mira Park", hint = "What people see next to this address in their inbox.")
+      Button("Save", Modifier.fillMaxWidth(), enabled = display.isNotBlank()) {
+        val x = rn ?: return@Button
+        renaming = null
+        Api.run("Saved") { Api.m("domains:renameAddress", "addressId" to x.s("id"), "displayName" to display.trim()) }
+      }
+      Button("Remove this address", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { remove = rn; renaming = null }
     }
   }
   val r = remove
