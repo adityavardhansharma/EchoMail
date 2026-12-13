@@ -47,6 +47,16 @@ fun TeamPanel(threadId: String) {
   val meta = live("shared:threadMeta", "threadId" to threadId).obj ?: return
   val viewer = meta.s("role") == "viewer"
   var assigning by remember { mutableStateOf(false) }
+  // Presence: tell the team you're here every 20 s while the thread is open, and that you've gone after.
+  androidx.compose.runtime.LaunchedEffect(threadId) {
+    while (true) {
+      runCatching { Api.m("shared:heartbeat", "threadId" to threadId, "state" to "viewing") }
+      kotlinx.coroutines.delay(20_000)
+    }
+  }
+  androidx.compose.runtime.DisposableEffect(threadId) {
+    onDispose { Api.run(quiet = true) { Api.m("shared:heartbeat", "threadId" to threadId, "state" to "gone") } }
+  }
   Column(Modifier.fillMaxWidth().kc(RoundedCornerShape(18.dp), p).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Icon(R.drawable.ic_team, 16.dp, p.inkSoft)
@@ -56,6 +66,13 @@ fun TeamPanel(threadId: String) {
         Modifier.press(enabled = !viewer) { assigning = true }.padding(4.dp),
         size = 13f, weight = W.Medium,
       )
+    }
+    val here = meta.os("presence")
+    if (here.isNotEmpty()) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.Box(Modifier.padding(start = 4.dp).clip(RoundedCornerShape(4.dp)).background(p.ink).padding(4.dp))
+        T(here.joinToString(", ") { "${it.s("username")} is ${if (it.s("state") == "replying") "replying" else "here"}" }, size = 12.5f, weight = W.Medium)
+      }
     }
     // Notes: for the team only, never sent.
     meta.os("notes").forEach { n ->
