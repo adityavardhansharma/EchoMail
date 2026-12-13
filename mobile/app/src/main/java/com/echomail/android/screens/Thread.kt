@@ -62,6 +62,7 @@ import com.echomail.android.data.s
 import com.echomail.android.data.snoozeOptions
 import com.echomail.android.data.str
 import com.echomail.android.data.strs
+import com.echomail.android.data.text
 import com.echomail.android.ui.Avatar
 import com.echomail.android.ui.Btn
 import com.echomail.android.ui.Button
@@ -273,6 +274,15 @@ fun ThreadScreen(route: Route.Thread) {
       com.echomail.android.auth.copy(ctx, mm.str("text") ?: mm.s("snippet"))
     }
     SheetRow("Write to ${mm.o("from").s("address").substringBefore('@')}", R.drawable.ic_compose) { sheet = null; nav.push(Route.Compose(to = mm.o("from").s("address"))) }
+    if (messages.size > 1) SheetRow("Move into its own thread", R.drawable.ic_merge) {
+      sheet = null
+      Api.run {
+        val fresh = Api.m("threads:split", "messageId" to mm.s("id")).text
+        haptic(Haptic.Confirm)
+        echo("Moved into its own thread", undo = null)
+        if (fresh != null) nav.push(Route.Thread(fresh))
+      }
+    }
   }
 
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
