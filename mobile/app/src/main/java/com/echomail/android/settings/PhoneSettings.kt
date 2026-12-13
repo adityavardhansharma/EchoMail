@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import com.echomail.android.data.Notifier
 import com.echomail.android.ui.Note
 import com.echomail.android.ui.Pill
@@ -26,12 +27,14 @@ import com.echomail.android.ui.c
 /** Settings that exist only on the phone. */
 enum class PhoneSection(val key: String, val title: String, val note: String, val icon: Int) {
   Notifications("notifications", "Notifications", "New mail while the app is closed", com.echomail.android.R.drawable.ic_bell),
+  Swipes("swipes", "Swipes", "What each lane does, in every place", com.echomail.android.R.drawable.ic_finger),
 }
 
 @Composable
 fun PhoneSectionPage(s: PhoneSection) {
   when (s) {
     PhoneSection.Notifications -> NotificationsPage()
+    PhoneSection.Swipes -> SwipesPage()
   }
 }
 
@@ -60,3 +63,34 @@ private fun NotificationsPage() {
     ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
   }
 }
+
+/** Swipes: pick a place, then what each of its four lanes does. */
+@Composable
+private fun SwipesPage() {
+  val p = c
+  var place by remember { mutableStateOf(com.echomail.android.data.Box.Inbox) }
+  com.echomail.android.screens.SwipePrefs.version
+  val lanes = com.echomail.android.screens.swipesFor(place)
+  val places = listOf(com.echomail.android.data.Box.Inbox, com.echomail.android.data.Box.Later, com.echomail.android.data.Box.Aside, com.echomail.android.data.Box.Pinned, com.echomail.android.data.Box.Sent, com.echomail.android.data.Box.Archive)
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp).androidx_horizontalScroll(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    places.forEach { pl -> com.echomail.android.ui.Chip(pl.label, on = pl == place) { place = pl } }
+  }
+  listOf("Right, short" to 0, "Right, far" to 1, "Left, short" to 2, "Left, far" to 3).forEach { (label, i) ->
+    com.echomail.android.ui.Caption(label + (if (i % 2 == 1) " · two pulses" else " · one pulse"))
+    androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp).androidx_horizontalScroll(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+      com.echomail.android.screens.SwipePrefs.choices.forEach { a ->
+        com.echomail.android.ui.Chip(a.label, on = lanes[i] == a) {
+          com.echomail.android.ui.haptic(if (i < 2) (if (i == 1) com.echomail.android.ui.Haptic.Tick2 else com.echomail.android.ui.Haptic.Tick) else if (i == 3) com.echomail.android.ui.Haptic.Low2 else com.echomail.android.ui.Haptic.Low)
+          com.echomail.android.screens.SwipePrefs.set(place, lanes.toMutableList().also { it[i] = a })
+        }
+      }
+    }
+  }
+  T("The Screener, Snoozed, Spam and Trash keep their own lanes.", Modifier.padding(horizontal = 20.dp, vertical = 14.dp), size = 12.5f, color = p.inkSoft)
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp)) {
+    Pill("Back to the defaults for ${place.label}") { com.echomail.android.screens.SwipePrefs.reset(place) }
+  }
+}
+
+@Composable
+private fun Modifier.androidx_horizontalScroll() = this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
