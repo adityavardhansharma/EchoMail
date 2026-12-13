@@ -13,6 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import com.echomail.android.data.bool
+import com.echomail.android.data.long
+import com.echomail.android.ui.ago
 import androidx.compose.ui.unit.dp
 import com.echomail.android.R
 import com.echomail.android.data.Api
@@ -51,6 +56,26 @@ fun TeamPanel(threadId: String) {
         Modifier.press(enabled = !viewer) { assigning = true }.padding(4.dp),
         size = 13f, weight = W.Medium,
       )
+    }
+    // Notes: for the team only, never sent.
+    meta.os("notes").forEach { n ->
+      Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.well).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          T("${n.s("author")} · ${ago(n.long("at"))}", Modifier.weight(1f), size = 11f, mono = true, color = p.inkFaint)
+          if (n.bool("mine")) T("Delete", Modifier.press { Api.run { Api.m("shared:removeNote", "noteId" to n.s("id")) } }.padding(2.dp), size = 11.5f, color = p.inkFaint)
+        }
+        T(n.s("body"), size = 13.5f, lineHeight = 19f)
+      }
+    }
+    if (!viewer) {
+      var note by remember(threadId) { mutableStateOf("") }
+      Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.echomail.android.ui.Field(null, note, { note = it }, Modifier.weight(1f), placeholder = "Note for the team (not sent)", autoCaps = true)
+        com.echomail.android.ui.Pill("Add", height = 40.dp) {
+          val b = note.trim()
+          if (b.isNotEmpty()) { note = ""; Api.run { Api.m("shared:addNote", "threadId" to threadId, "body" to b) } }
+        }
+      }
     }
     if (!viewer) {
       Segments(
