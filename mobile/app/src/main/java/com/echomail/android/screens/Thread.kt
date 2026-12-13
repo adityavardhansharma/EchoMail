@@ -99,7 +99,7 @@ import com.echomail.android.ui.combinedPress
 import com.echomail.android.ui.shortTime
 import kotlinx.serialization.json.JsonObject
 
-private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message, Merge, Merged }
+private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message, Merge, Merged, LetIn }
 
 /**
  * A thread. Messages stack oldest to newest; the newest and any unread are open, older ones fold to one line.
@@ -166,7 +166,7 @@ fun ThreadScreen(route: Route.Thread) {
     if (screener) DockSpec(
       key = "screener-thread",
       items = listOf(
-        DockItem(R.drawable.ic_check, "Let in") { Actions.screen(route.id, true); leave() },
+        DockItem(R.drawable.ic_check, "Let in") { sheet = ThreadSheet.LetIn },
         DockItem(R.drawable.ic_spam, "Screen out") { Actions.screen(route.id, false); leave() },
         DockItem(R.drawable.ic_more, "More") { sheet = ThreadSheet.More },
       ),
@@ -331,6 +331,21 @@ fun ThreadScreen(route: Route.Thread) {
       SheetRow(mg.s("subject").ifBlank { "(no subject)" }, R.drawable.ic_undo, "${mg.int("messages")} · take back") {
         sheet = null
         Api.run("Taken back out") { Api.m("threads:unmerge", "mergeId" to mg.s("id")) }
+      }
+    }
+  }
+
+  // The Screener's yes: let them in, filed where their mail belongs from now on.
+  Sheet(sheet == ThreadSheet.LetIn, { sheet = null }, title = "Let them in as") {
+    val sender = last?.o("from")?.let { it.str("name") ?: it.s("address") } ?: "this sender"
+    T("Their mail skips the Screener from now on and lands here.", Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), size = 13f, color = p.inkSoft)
+    Kind.entries.forEach { k ->
+      SheetRow(k.label, detail = if (k == Kind.of(meta.str("kind"))) "suggested" else null) {
+        sheet = null
+        Lessons.hit("screener")
+        Actions.screen(route.id, true, k)
+        echo("Let in as ${k.label}", sender)
+        leave()
       }
     }
   }
