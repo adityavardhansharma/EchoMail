@@ -388,6 +388,12 @@ fun MainScreen(route: Route.Main) {
         Actions.act(ids, Act.Snooze, until = o.at, untilLabel = o.whenText)
       }
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    SheetRow("Pick a date and time", R.drawable.ic_calendar, faint = true) {
+      val ids = pending
+      sheet = null; pending = emptyList(); sel.clear()
+      com.echomail.android.ui.pickDateTime(ctx) { at, label -> Actions.act(ids, Act.Snooze, until = at, untilLabel = label) }
+    }
   }
 
   Sheet(sheet == MainSheet.CatchUp, { sheet = null }) {

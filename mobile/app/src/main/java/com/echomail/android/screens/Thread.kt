@@ -263,6 +263,10 @@ fun ThreadScreen(route: Route.Thread) {
         leave()
       }
     }
+    SheetRow("Pick a date and time", R.drawable.ic_calendar, faint = true) {
+      sheet = null
+      com.echomail.android.ui.pickDateTime(ctx) { at, label -> Actions.act(listOf(route.id), Act.Snooze, until = at, untilLabel = label); leave() }
+    }
   }
 
   KindSheet(sheet == ThreadSheet.Kind, onDismiss = { sheet = null }) { k, forSender ->

@@ -230,6 +230,8 @@ fun CatchUpScreen(route: Route.CatchUp) {
               if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
           }
+          val ctx = androidx.compose.ui.platform.LocalContext.current
+          T("Pick a date and time", Modifier.fillMaxWidth().press { com.echomail.android.ui.pickDateTime(ctx) { at, label -> snooze(at, label) } }.padding(vertical = 6.dp), size = 13f, color = p.ink, align = TextAlign.Center)
           T("Not now", Modifier.fillMaxWidth().press { snoozing = false }.padding(vertical = 8.dp), size = 13f, color = p.inkSoft, align = TextAlign.Center)
         }
       }

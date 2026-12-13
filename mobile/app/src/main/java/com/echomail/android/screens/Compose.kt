@@ -328,6 +328,7 @@ fun ComposeScreen(route: Route.Compose) {
 
   Sheet(sheet == ComposeSheet.Later, { sheet = null }, title = "Send later") {
     snoozeOptions().forEach { o -> SheetRow(o.label, detail = o.whenText) { sheet = null; send(o.at, o.whenText) } }
+    SheetRow("Pick a date and time", R.drawable.ic_calendar, faint = true) { sheet = null; com.echomail.android.ui.pickDateTime(ctx) { at, label -> send(at, label) } }
   }
 
   val templates = live("templates:list", enabled = sheet == ComposeSheet.Templates).objs
