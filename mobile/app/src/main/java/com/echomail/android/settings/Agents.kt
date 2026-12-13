@@ -26,6 +26,8 @@ import com.echomail.android.data.obj
 import com.echomail.android.data.objs
 import com.echomail.android.data.s
 import com.echomail.android.data.strs
+import com.echomail.android.data.str
+import androidx.compose.foundation.horizontalScroll
 import com.echomail.android.ui.Button
 import com.echomail.android.ui.Caption
 import com.echomail.android.ui.ConfirmSheet
@@ -67,7 +69,9 @@ fun ScopeEditor(scopes: List<String>, onChange: (List<String>) -> Unit) {
 @Composable
 fun Agents() {
   val keys = live("agentKeys:list").objs
-  val activity = live("agentKeys:activity", "limit" to 30).objs
+  var keyFilter by remember { mutableStateOf<String?>(null) }
+  val activity = live("agentKeys:activity", "limit" to 50, "keyId" to keyFilter).objs
+  var act by remember { mutableStateOf<JsonObject?>(null) }
   var creating by remember { mutableStateOf(false) }
   var name by remember { mutableStateOf("") }
   var newScopes by remember { mutableStateOf(listOf("read", "organize", "draft")) }
@@ -93,12 +97,28 @@ fun Agents() {
     Caption("Revoked and expired")
     old.forEach { k -> ToolRow(k.s("name"), "${k.s("prefix")}…", icon = R.drawable.ic_key, faded = true, right = "Delete") { revoke = k } }
   }
-  if (activity.isNotEmpty()) {
+  if (activity.isNotEmpty() || keyFilter != null) {
     Caption("What agents did")
+    androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      com.echomail.android.ui.Chip("All keys", on = keyFilter == null) { keyFilter = null }
+      keys.forEach { k -> com.echomail.android.ui.Chip(k.s("name"), on = keyFilter == k.s("id")) { keyFilter = k.s("id") } }
+    }
     activity.forEach { a ->
-      ToolRow(a.s("summary"), "${a.s("keyName")} · ${a.s("tool")} · ${ago(a.long("at"))}${if (a.long("undoneAt") > 0) " · undone" else ""}", icon = R.drawable.ic_finger, right = if (a.bool("undoable")) "Undo" else null) {
-        if (a.bool("undoable")) Api.run("Undone") { Api.m("agentKeys:undo", "actionId" to a.s("id")) }
-      }
+      ToolRow(
+        a.s("summary"),
+        "${a.s("keyName")} · ${a.s("tool")}${if (a.int("count") > 1) " · ${a.int("count")} threads" else ""} · ${ago(a.long("at"))}${if (a.long("undoneAt") > 0) " · undone" else ""}",
+        icon = R.drawable.ic_finger, right = if (a.bool("undoable")) "Undo" else null,
+      ) { if (a.bool("undoable")) act = a }
+    }
+  }
+  val a = act
+  Sheet(a != null, { act = null }, title = "Undo") {
+    if (a == null) return@Sheet
+    T(a.s("summary"), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), size = 13f, color = c.inkSoft)
+    com.echomail.android.ui.SheetRow("Undo this", R.drawable.ic_undo) { act = null; Api.run("Undone") { Api.m("agentKeys:undo", "actionId" to a.s("id")) } }
+    if (a.str("runId") != null) com.echomail.android.ui.SheetRow("Undo everything this session changed", R.drawable.ic_undo) {
+      act = null
+      Api.run("Session undone") { Api.m("agentKeys:undo", "actionId" to a.s("id"), "wholeRun" to true) }
     }
   }
 
