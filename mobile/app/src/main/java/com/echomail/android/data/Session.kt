@@ -21,6 +21,7 @@ data class Me(
 /** The signed-in session: the token (kept per deployment) and who it belongs to. */
 object Session {
   lateinit var convex: Convex
+  var appContext: android.content.Context? = null
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val _token = MutableStateFlow<String?>(null)
   val token: StateFlow<String?> = _token
@@ -38,6 +39,7 @@ object Session {
 
   fun begin(token: String) {
     Prefs.sessionToken = token
+    appContext?.let { Notifier.schedule(it) }
     _token.value = token
     started(token)
   }
@@ -76,6 +78,8 @@ object Session {
   }
 
   private fun forget() {
+    Prefs.putString("notifySeenAt", null)
+    appContext?.let { androidx.work.WorkManager.getInstance(it).cancelUniqueWork("new-mail") }
     meJob?.cancel()
     Prefs.sessionToken = null
     ThreadStore.clear()

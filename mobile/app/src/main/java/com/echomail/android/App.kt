@@ -66,6 +66,15 @@ fun Shell() {
       EchoStrip(dockShown, shell.echoLift)
       DockHost(nav, shell)
       com.echomail.android.ui.SheetLayerHost()
+      // A tapped notification: open its thread over the list.
+      val open = com.echomail.android.data.PendingOpen.threadId
+      androidx.compose.runtime.LaunchedEffect(open) {
+        if (open != null) {
+          com.echomail.android.data.PendingOpen.threadId = null
+          if (nav.entries.size > 1) nav.home()
+          nav.push(Route.Thread(open))
+        }
+      }
     }
   }
 }

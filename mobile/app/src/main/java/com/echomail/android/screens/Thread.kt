@@ -54,7 +54,11 @@ import com.echomail.android.data.a
 import com.echomail.android.data.bool
 import com.echomail.android.data.has
 import com.echomail.android.data.liveState
+import com.echomail.android.data.live
+import com.echomail.android.data.objs
+import com.echomail.android.data.obj
 import com.echomail.android.data.long
+import com.echomail.android.data.int
 import com.echomail.android.data.o
 import com.echomail.android.data.obj
 import com.echomail.android.data.os
@@ -62,6 +66,7 @@ import com.echomail.android.data.s
 import com.echomail.android.data.snoozeOptions
 import com.echomail.android.data.str
 import com.echomail.android.data.strs
+import com.echomail.android.data.text
 import com.echomail.android.ui.Avatar
 import com.echomail.android.ui.Btn
 import com.echomail.android.ui.Button
@@ -90,10 +95,11 @@ import com.echomail.android.ui.haptic
 import com.echomail.android.ui.kc
 import com.echomail.android.ui.longTime
 import com.echomail.android.ui.press
+import com.echomail.android.ui.combinedPress
 import com.echomail.android.ui.shortTime
 import kotlinx.serialization.json.JsonObject
 
-private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe }
+private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message, Merge, Merged, LetIn }
 
 /**
  * A thread. Messages stack oldest to newest; the newest and any unread are open, older ones fold to one line.
@@ -113,6 +119,10 @@ fun ThreadScreen(route: Route.Thread) {
   var sheet by remember { mutableStateOf<ThreadSheet?>(null) }
   val opened = remember(route.id) { mutableStateListOf<String>() }
   var showImages by remember(route.id) { mutableStateOf(false) }
+  /** The message a long press opened the menu for. */
+  var menuFor by remember(route.id) { mutableStateOf<JsonObject?>(null) }
+  var contactFor by remember(route.id) { mutableStateOf<String?>(null) }
+  var rule by remember(route.id) { mutableStateOf<com.echomail.android.settings.RuleDraft?>(null) }
 
   LaunchedEffect(route.id) { Lessons.hit("open") }
   // Opening a thread reads it, quietly.
@@ -137,7 +147,16 @@ fun ThreadScreen(route: Route.Thread) {
   }
   val messages = meta.os("messages")
   val last = messages.lastOrNull()
+  val shared = live("shared:threadMeta", "threadId" to route.id).obj
   fun reply(mode: String) {
+    // In a shared inbox the server starts (or reopens) the team's draft, sent as the shared address.
+    if (shared != null && shared.s("role") != "viewer") {
+      Api.run {
+        val id = Api.m("shared:startReply", "threadId" to route.id, "mode" to mode).text
+        if (id != null) nav.push(Route.Compose(mode = mode, draftId = id, threadId = route.id))
+      }
+      return
+    }
     val target = messages.lastOrNull { it.str("direction") == "in" } ?: last
     nav.push(Route.Compose(mode = mode, messageId = target?.s("id"), threadId = route.id))
   }
@@ -147,7 +166,7 @@ fun ThreadScreen(route: Route.Thread) {
     if (screener) DockSpec(
       key = "screener-thread",
       items = listOf(
-        DockItem(R.drawable.ic_check, "Let in") { Actions.screen(route.id, true); leave() },
+        DockItem(R.drawable.ic_check, "Let in") { sheet = ThreadSheet.LetIn },
         DockItem(R.drawable.ic_spam, "Screen out") { Actions.screen(route.id, false); leave() },
         DockItem(R.drawable.ic_more, "More") { sheet = ThreadSheet.More },
       ),
@@ -206,6 +225,7 @@ fun ThreadScreen(route: Route.Thread) {
             T("via alias ${al.s("address")}${if (al.bool("on")) "" else " (off)"}", size = 11.5f, mono = true, color = p.inkFaint)
           }
         }
+        TeamPanel(route.id)
         val firstUnread = messages.indexOfFirst { it.bool("unread") }
         messages.forEachIndexed { i, m ->
           val id = m.s("id")
@@ -222,6 +242,8 @@ fun ThreadScreen(route: Route.Thread) {
             onShowOnce = { showImages = true },
             onMailto = { addr -> nav.push(Route.Compose(to = addr)) },
             onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
+            onMenu = { menuFor = m; sheet = ThreadSheet.Message },
+            onSender = { contactFor = m.o("from").s("address") },
           )
         }
         if (row?.noReply == true) T("The sender doesn’t read replies to this address.", size = 12.5f, color = p.inkFaint)
@@ -241,8 +263,14 @@ fun ThreadScreen(route: Route.Thread) {
     SheetRow("Move to category", R.drawable.ic_stack) { sheet = ThreadSheet.Kind }
     SheetRow("Labels", R.drawable.ic_tag) { sheet = ThreadSheet.Labels }
     SheetRow("Rename for me", R.drawable.ic_drafts) { sheet = ThreadSheet.Rename }
+    SheetRow("Merge another thread in", R.drawable.ic_merge) { sheet = ThreadSheet.Merge }
+    if (meta.bool("hasMerges")) SheetRow("Merged into this thread", R.drawable.ic_stack) { sheet = ThreadSheet.Merged }
     if (messages.any { it.has("unsubscribe") && !it.has("unsubscribedAt") }) SheetRow("Unsubscribe", R.drawable.ic_out) { sheet = ThreadSheet.Unsubscribe }
     last?.o("from")?.s("address")?.let { addr ->
+      SheetRow("Make a rule for ${addr.substringBefore('@')}", R.drawable.ic_rule) {
+        sheet = null
+        rule = com.echomail.android.settings.RuleDraft(name = last.o("from").str("name") ?: addr, from = addr)
+      }
       SheetRow("Block ${addr.substringBefore('@')}", R.drawable.ic_shield) {
         sheet = null
         Api.run("Blocked $addr") { Api.m("people:setSender", "address" to addr, "list" to "block") }
@@ -255,6 +283,76 @@ fun ThreadScreen(route: Route.Thread) {
     }
   }
 
+  // One message: reply to it, forward it, copy it. (Long press on its header.)
+  val mm = menuFor
+  Sheet(sheet == ThreadSheet.Message, { sheet = null }) {
+    if (mm == null) return@Sheet
+    val who = mm.o("from").let { it.str("name") ?: it.s("address") }
+    T("$who · ${longTime(mm.long("date"))}", Modifier.padding(start = 14.dp, bottom = 8.dp), size = 11.5f, mono = true, color = p.inkFaint)
+    SheetRow("Reply to this message", R.drawable.ic_reply) { sheet = null; nav.push(Route.Compose(mode = "reply", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Reply all to this message", R.drawable.ic_replyall) { sheet = null; nav.push(Route.Compose(mode = "replyAll", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Forward this message", R.drawable.ic_forward) { sheet = null; nav.push(Route.Compose(mode = "forward", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Copy its text", R.drawable.ic_copy) {
+      sheet = null
+      com.echomail.android.auth.copy(ctx, mm.str("text") ?: mm.s("snippet"))
+    }
+    SheetRow("About ${mm.o("from").let { it.str("name") ?: it.s("address") }}", R.drawable.ic_user) { sheet = null; contactFor = mm.o("from").s("address") }
+    SheetRow("Write to ${mm.o("from").s("address").substringBefore('@')}", R.drawable.ic_compose) { sheet = null; nav.push(Route.Compose(to = mm.o("from").s("address"))) }
+    if (messages.size > 1) SheetRow("Move into its own thread", R.drawable.ic_merge) {
+      sheet = null
+      Api.run {
+        val fresh = Api.m("threads:split", "messageId" to mm.s("id")).text
+        haptic(Haptic.Confirm)
+        echo("Moved into its own thread", undo = null)
+        if (fresh != null) nav.push(Route.Thread(fresh))
+      }
+    }
+  }
+
+  // Merge: threads that look like the same conversation, newest first. The merged one's messages join this one.
+  val candidates = live("threads:candidates", "threadId" to route.id, enabled = sheet == ThreadSheet.Merge).objs
+  var remember by remember { mutableStateOf(true) }
+  Sheet(sheet == ThreadSheet.Merge, { sheet = null }, title = "Merge another thread in", scroll = true) {
+    T("Its messages join this thread. You can take it back later.", Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), size = 13f, color = p.inkSoft)
+    if (candidates.isEmpty()) T("Nothing similar found.", Modifier.padding(14.dp), size = 13f, color = p.inkFaint)
+    candidates.forEach { t ->
+      SheetRow(t.s("subject").ifBlank { "(no subject)" }, R.drawable.ic_mail, "${t.s("why")} · ${shortTime(t.long("lastMessageAt"))}") {
+        sheet = null
+        Api.run("Merged") { Api.m("threads:merge", "intoId" to route.id, "fromId" to t.s("id"), "remember" to remember) }
+      }
+    }
+    com.echomail.android.ui.SettingRow("Keep future replies together", "New mail in either thread lands here.") { com.echomail.android.ui.Switch(remember, { remember = it }) }
+  }
+
+  val merges = live("threads:merges", "threadId" to route.id, enabled = sheet == ThreadSheet.Merged).objs
+  Sheet(sheet == ThreadSheet.Merged, { sheet = null }, title = "Merged into this thread") {
+    if (merges.isEmpty()) T("Nothing was merged here.", Modifier.padding(14.dp), size = 13f, color = p.inkFaint)
+    merges.forEach { mg ->
+      SheetRow(mg.s("subject").ifBlank { "(no subject)" }, R.drawable.ic_undo, "${mg.int("messages")} · take back") {
+        sheet = null
+        Api.run("Taken back out") { Api.m("threads:unmerge", "mergeId" to mg.s("id")) }
+      }
+    }
+  }
+
+  // The Screener's yes: let them in, filed where their mail belongs from now on.
+  Sheet(sheet == ThreadSheet.LetIn, { sheet = null }, title = "Let them in as") {
+    val sender = last?.o("from")?.let { it.str("name") ?: it.s("address") } ?: "this sender"
+    T("Their mail skips the Screener from now on and lands here.", Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), size = 13f, color = p.inkSoft)
+    Kind.entries.forEach { k ->
+      SheetRow(k.label, detail = if (k == Kind.of(meta.str("kind"))) "suggested" else null) {
+        sheet = null
+        Lessons.hit("screener")
+        Actions.screen(route.id, true, k)
+        echo("Let in as ${k.label}", sender)
+        leave()
+      }
+    }
+  }
+
+  com.echomail.android.tools.ContactSheet(contactFor) { contactFor = null }
+  com.echomail.android.settings.RuleEditor(rule) { rule = it }
+
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
     snoozeOptions().forEach { o ->
       SheetRow(o.label, detail = o.whenText) {
@@ -262,6 +360,10 @@ fun ThreadScreen(route: Route.Thread) {
         Actions.act(listOf(route.id), Act.Snooze, until = o.at, untilLabel = o.whenText)
         leave()
       }
+    }
+    SheetRow("Pick a date and time", R.drawable.ic_calendar, faint = true) {
+      sheet = null
+      com.echomail.android.ui.pickDateTime(ctx) { at, label -> Actions.act(listOf(route.id), Act.Snooze, until = at, untilLabel = label); leave() }
     }
   }
 
@@ -324,6 +426,8 @@ private fun Message(
   onShowOnce: () -> Unit,
   onMailto: (String) -> Unit,
   onRetry: () -> Unit,
+  onMenu: () -> Unit,
+  onSender: () -> Unit,
 ) {
   val p = c
   val ctx = LocalContext.current
@@ -333,8 +437,8 @@ private fun Message(
   val to = m.a("to").mapNotNull { (it as? JsonObject)?.let { o -> o.str("name") ?: o.s("address").substringBefore('@') } }
   Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
-    Row(Modifier.fillMaxWidth().press(scaleTo = 0.99f, onClick = onToggle), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Avatar(name)
+    Row(Modifier.fillMaxWidth().combinedPress(onToggle, onMenu), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Box(Modifier.press(scaleTo = 0.9f, onClick = onSender)) { Avatar(name) }
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           T(if (out) "You" else name, Modifier.weight(1f, fill = false), size = 15f, weight = W.Semi, lines = 1)

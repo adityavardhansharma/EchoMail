@@ -309,6 +309,7 @@ fun MainScreen(route: Route.Main) {
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
       if (place == Place.Screener) item("note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
+      if (place == Place.Inbox) item("quota") { QuotaNote() }
       if (place == Place.Inbox && viewMode == "streams" && tab == null && splitRows == null) {
         Kind.entries.forEach { k ->
           val group = shown.filter { it.kind == k }
@@ -349,6 +350,7 @@ fun MainScreen(route: Route.Main) {
         }
       }
     }
+    SheetRow("Manage sender inboxes", R.drawable.ic_settings, faint = true) { sheet = null; nav.push(Route.Tool("senders")) }
     val labels = remember(version) { ThreadStore.labels() }
     if (labels.isNotEmpty()) {
       T("Labels", Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), size = 11.5f, mono = true, color = p.inkFaint)
@@ -387,6 +389,12 @@ fun MainScreen(route: Route.Main) {
         sheet = null; pending = emptyList(); sel.clear()
         Actions.act(ids, Act.Snooze, until = o.at, untilLabel = o.whenText)
       }
+    }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    SheetRow("Pick a date and time", R.drawable.ic_calendar, faint = true) {
+      val ids = pending
+      sheet = null; pending = emptyList(); sel.clear()
+      com.echomail.android.ui.pickDateTime(ctx) { at, label -> Actions.act(ids, Act.Snooze, until = at, untilLabel = label) }
     }
   }
 
@@ -442,6 +450,38 @@ fun MainScreen(route: Route.Main) {
 
   EditDockSheet()
   FirstRunLessons(settings.num("phoneLessonsAt")?.toLong(), settings != null)
+  AskForNotifications()
+}
+
+/**
+ * Resend's limits stay out of sight until usage passes the line set in Settings › Usage and limits; then the
+ * inbox says how much is left (or that Resend stopped), once a day until dismissed.
+ */
+@Composable
+private fun QuotaNote() {
+  val st = live("usage:status").obj ?: return
+  val key = "quotaDismissed-${st.s("day")}-${st.s("kind")}"
+  var gone by remember(key) { mutableStateOf(com.echomail.android.data.Prefs.flag(key)) }
+  if (gone) return
+  val text = if (st.bool("stopped")) "Resend stopped ${if (st.s("kind") == "daily") "today’s" else "this month’s"} mail. ${if (st.s("kind") == "daily") "It starts again at midnight UTC." else "Upgrade in Resend or wait for the next cycle."}"
+  else "${st.long("left")} emails left ${if (st.s("kind") == "daily") "today" else "this month"} on your Resend plan (${st.long("pct")}% used)."
+  Note(text, "OK") { com.echomail.android.data.Prefs.putFlag(key, true); gone = true }
+}
+
+/** Android 13+: ask once for notifications, after the first look at the inbox. */
+@Composable
+private fun AskForNotifications() {
+  if (android.os.Build.VERSION.SDK_INT < 33) return
+  val ctx = androidx.compose.ui.platform.LocalContext.current
+  val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+    com.echomail.android.data.Notifier.setEnabled(ctx, ok)
+  }
+  LaunchedEffect(Unit) {
+    if (com.echomail.android.data.Prefs.flag("askedNotify") || com.echomail.android.data.Notifier.allowed(ctx)) return@LaunchedEffect
+    delay(4_000)
+    com.echomail.android.data.Prefs.putFlag("askedNotify", true)
+    ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+  }
 }
 
 @Composable
@@ -639,6 +679,23 @@ private fun SearchBody(onOpen: (SyncRow) -> Unit) {
           },
           Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
         )
+      }
+      if (results.isNotEmpty()) item("save") {
+        var naming by remember { mutableStateOf(false) }
+        var name by remember { mutableStateOf("") }
+        Row(Modifier.padding(start = 20.dp, bottom = 6.dp)) {
+          com.echomail.android.ui.Pill("Save as a tab", R.drawable.ic_plus, height = 32.dp) { naming = true }
+        }
+        Sheet(naming, { naming = false }, title = "New split from this search") {
+          Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            T(q, size = 13f, mono = true, color = p.inkSoft)
+            com.echomail.android.ui.Field("Tab name", name, { name = it }, placeholder = "Receipts", autoCaps = true, hint = "Shows as a tab in the Split view.")
+            Button("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
+              naming = false
+              Api.run("Saved as a tab") { Api.m("splits:create", "name" to name.trim(), "query" to q.trim()) }
+            }
+          }
+        }
       }
       items(results, key = { "r-" + it.id }) { r ->
         MailRow(r, Place.of(r.folder), selMode = false, selected = false, onOpen = { onOpen(r) }, onSelect = {}, onAct = {}, swipe = false)
