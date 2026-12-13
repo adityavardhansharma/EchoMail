@@ -1,0 +1,109 @@
+package com.echomail.android.tools
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.echomail.android.R
+import com.echomail.android.data.Api
+import com.echomail.android.data.bool
+import com.echomail.android.data.int
+import com.echomail.android.data.live
+import com.echomail.android.data.obj
+import com.echomail.android.data.objs
+import com.echomail.android.data.os
+import com.echomail.android.data.s
+import com.echomail.android.screens.Places
+import com.echomail.android.settings.Loading
+import com.echomail.android.ui.Btn
+import com.echomail.android.ui.Button
+import com.echomail.android.ui.ConfirmSheet
+import com.echomail.android.ui.Empty
+import com.echomail.android.ui.Field
+import com.echomail.android.ui.LocalNav
+import com.echomail.android.ui.Note
+import com.echomail.android.ui.SettingRow
+import com.echomail.android.ui.Sheet
+import com.echomail.android.ui.Switch
+import com.echomail.android.ui.T
+import com.echomail.android.ui.ToolRow
+import com.echomail.android.ui.W
+import com.echomail.android.ui.c
+import kotlinx.serialization.json.JsonObject
+
+/** Sender inboxes: a person's or a company's mail in an inbox of its own, picked from the inbox title. */
+@Composable
+fun SenderInboxesTool() {
+  val nav = LocalNav.current
+  val list = live("senderInboxes:list")
+  var edit by remember { mutableStateOf<JsonObject?>(null) }
+  ToolPage("Sender inboxes", list?.let { "${list.objs.size} inboxes" }) {
+    when {
+      list == null -> Loading()
+      list.objs.isEmpty() -> Empty("No sender inboxes", "Give someone’s mail an inbox of its own: open a contact and choose Own inbox.")
+      else -> list.objs.forEach { s ->
+        ToolRow(
+          s.s("name"),
+          "${s.os("match").joinToString(", ") { it.s("value") }} · ${s.int("unread")} unread${if (s.bool("keepInInbox")) " · also in Inbox" else ""}",
+          icon = R.drawable.ic_user,
+          chevron = true,
+          onClick = { edit = s },
+          onLongClick = { Places.go(com.echomail.android.data.Box.Inbox); Places.senderInbox = s.s("id") to s.s("name"); nav.home() },
+        )
+      }
+    }
+  }
+  SenderInboxSheet(edit) { edit = null }
+}
+
+@Composable
+private fun SenderInboxSheet(s: JsonObject?, onClose: () -> Unit) {
+  var name by remember(s?.s("id")) { mutableStateOf(s.s("name")) }
+  var match by remember(s?.s("id")) { mutableStateOf(s.os("match").map { it.s("kind") to it.s("value") }) }
+  var add by remember(s?.s("id")) { mutableStateOf("") }
+  var del by remember { mutableStateOf(false) }
+  Sheet(s != null, onClose, title = "Sender inbox", scroll = true) {
+    if (s == null) return@Sheet
+    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Field("Inbox name", name, { name = it }, autoCaps = true)
+      T("Mail from", size = 12.5f, weight = W.Medium, color = c.inkSoft)
+      match.forEach { (kind, value) ->
+        ToolRow(value, if (kind == "domain") "everyone at this domain" else "this address", icon = if (kind == "domain") R.drawable.ic_globe else R.drawable.ic_at, right = if (match.size > 1) "Remove" else null) {
+          if (match.size > 1) match = match - (kind to value)
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Field(null, add, { add = it.trim().lowercase() }, Modifier.weight(1f), placeholder = "name@company.com or company.com", mono = true)
+        com.echomail.android.ui.Pill("Add", height = 48.dp) {
+          if (add.isNotBlank()) { match = match + ((if (add.contains('@')) "address" else "domain") to add.removePrefix("@")); add = "" }
+        }
+      }
+      SettingRow("Keep in main inbox", "Their mail shows in Inbox too.") {
+        Switch(s.bool("keepInInbox"), { on -> Api.run { Api.m("senderInboxes:update", "id" to s.s("id"), "keepInInbox" to on) } })
+      }
+      SettingRow("Include my replies", "So whole conversations show here.") {
+        Switch(s.bool("includeReplies"), { on -> Api.run { Api.m("senderInboxes:update", "id" to s.s("id"), "includeReplies" to on) } })
+      }
+      Button("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && match.isNotEmpty()) {
+        onClose()
+        Api.run("Saved") { Api.m("senderInboxes:update", "id" to s.s("id"), "name" to name.trim(), "match" to match.map { mapOf("kind" to it.first, "value" to it.second) }) }
+      }
+      Button("Remove this inbox", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { del = true }
+    }
+  }
+  ConfirmSheet(del, "Remove ${s.s("name")}?", "Their mail goes back to your other inboxes. Nothing is deleted.", "Remove", onConfirm = {
+    del = false
+    val id = s.s("id")
+    onClose()
+    Api.run("Removed") { Api.m("senderInboxes:remove", "id" to id) }
+  }, onDismiss = { del = false })
+}
+

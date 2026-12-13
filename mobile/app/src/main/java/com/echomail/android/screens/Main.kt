@@ -349,6 +349,7 @@ fun MainScreen(route: Route.Main) {
         }
       }
     }
+    SheetRow("Manage sender inboxes", R.drawable.ic_settings, faint = true) { sheet = null; nav.push(Route.Tool("senders")) }
     val labels = remember(version) { ThreadStore.labels() }
     if (labels.isNotEmpty()) {
       T("Labels", Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), size = 11.5f, mono = true, color = p.inkFaint)

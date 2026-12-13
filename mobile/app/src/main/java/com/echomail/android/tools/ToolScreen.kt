@@ -48,6 +48,7 @@ fun ToolScreen(route: Route.Tool) {
     "broadcasts" -> BroadcastsTool(route.arg)
     "lists" -> ListsTool(route.arg)
     "team" -> TeamTool(route.arg)
+    "senders" -> SenderInboxesTool()
   }
 }
 
