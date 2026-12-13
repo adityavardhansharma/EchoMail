@@ -16,7 +16,9 @@ class EchoApp : Application() {
     Prefs.init(this)
     ThreadStore.init(this)
     val convex = Convex(Config.url)
+    Session.appContext = this
     Session.init(convex)
+    com.echomail.android.data.Notifier.schedule(this)
     // The live connection sleeps a while after the app goes to the background and wakes when it comes back.
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) = convex.resume()

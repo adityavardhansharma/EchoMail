@@ -16,6 +16,17 @@ class MainActivity : ComponentActivity() {
     )
     super.onCreate(savedInstanceState)
     Haptics.attach(this)
+    takeOpen(intent)
     setContent { EchoTheme { App() } }
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    takeOpen(intent)
+  }
+
+  /** A tapped new-mail notification names the thread to open. */
+  private fun takeOpen(intent: android.content.Intent?) {
+    intent?.getStringExtra(com.echomail.android.data.Notifier.EXTRA_THREAD)?.let { com.echomail.android.data.PendingOpen.threadId = it }
   }
 }
