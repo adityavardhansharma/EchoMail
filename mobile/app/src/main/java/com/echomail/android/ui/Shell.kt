@@ -45,6 +45,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -276,32 +278,11 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
       mounted = false
     }
   }
-  // The gesture bar and keyboard as the app's own window sees them (the dock uses the same numbers and sits
-  // right). The dialog's window doesn't reliably report them, so the sheet takes the larger of both readings.
-  val outerNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-  val outerIme = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-    SideEffect {
-      window?.setDimAmount(0f)
-      window?.setWindowAnimations(0)
-    }
-    // A dialog window doesn't always hand Compose its insets, so the sheet reads the gesture bar and the
-    // keyboard from the window itself and stays above both.
-    val view = LocalView.current
-    var bottomInset by remember { mutableStateOf(0) }
-    DisposableEffect(view) {
-      androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
-        val nav = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
-        val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
-        bottomInset = maxOf(nav, ime)
-        insets
-      }
-      androidx.core.view.ViewCompat.requestApplyInsets(view)
-      onDispose { androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view, null) }
-    }
-    val bottomDp = with(density) { bottomInset.toDp() }
-    ClampFontScale {
+  // The sheet is drawn by the shell's sheet layer, in the app's own window: the gesture bar and keyboard
+  // insets are the same ones the dock uses, so every sheet clears them. (Dialog windows didn't report them.)
+  val slot = remember { SheetSlot() }
+  slot.content = {
+    BackHandler(enabled = visible) { onDismiss() }
     Box(Modifier.fillMaxSize()) {
       Box(
         Modifier
@@ -310,10 +291,11 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
           .background(p.overlay)
           .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() },
       )
+      // Inside the status bar, the gesture bar and the keyboard; the scrim above still covers everything.
+      Box(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
       Column(
         Modifier
           .align(Alignment.BottomCenter)
-          .padding(bottom = maxOf(bottomDp, outerNav, outerIme))
           .padding(8.dp)
           .fillMaxWidth()
           .graphicsLayer {
@@ -322,6 +304,7 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
           }
           .softShadow(30.dp, RoundedCornerShape(30.dp), p)
           .kc(RoundedCornerShape(30.dp), p)
+          .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
           .pointerInput(Unit) {
             detectVerticalDragGestures(
               onDragEnd = {
@@ -335,9 +318,29 @@ fun Sheet(visible: Boolean, onDismiss: () -> Unit, title: String? = null, scroll
         if (title != null) T(title, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), size = 17f, weight = W.Semi)
         if (scroll) Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) { content() } else content()
       }
-    }
+      }
     }
   }
+  DisposableEffect(slot) {
+    SheetLayer.slots.add(slot)
+    onDispose { SheetLayer.slots.remove(slot) }
+  }
+}
+
+/** One open sheet: what to draw. */
+class SheetSlot {
+  var content: (@Composable () -> Unit)? by mutableStateOf(null)
+}
+
+/** The sheets that are open, drawn by the shell above the dock and the echo. */
+object SheetLayer {
+  val slots = androidx.compose.runtime.mutableStateListOf<SheetSlot>()
+}
+
+/** Where sheets are drawn: last in the shell, so they cover the pages, the dock and the echo strip. */
+@Composable
+fun SheetLayerHost() {
+  SheetLayer.slots.forEach { slot -> androidx.compose.runtime.key(slot) { slot.content?.invoke() } }
 }
 
 /** A row in a sheet: icon, label, a mono detail on the right. */

@@ -65,6 +65,7 @@ fun Shell() {
       LessonBanner(nav)
       EchoStrip(dockShown, shell.echoLift)
       DockHost(nav, shell)
+      com.echomail.android.ui.SheetLayerHost()
     }
   }
 }
