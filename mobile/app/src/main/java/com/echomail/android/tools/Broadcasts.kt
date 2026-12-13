@@ -76,6 +76,7 @@ fun BroadcastsTool(id: String?) {
   val scope = rememberCoroutineScope()
   val list = live("broadcasts:list")
   var filter by remember { mutableStateOf("all") }
+  var starting by remember { mutableStateOf(false) }
   val all = list.objs
   val shown = when (filter) {
     "drafts" -> all.filter { it.s("status") == "draft" && !it.bool("isTemplate") }
@@ -87,7 +88,8 @@ fun BroadcastsTool(id: String?) {
     "Broadcasts", list?.let { "${all.count { it.s("status") == "sent" }} sent · ${all.count { it.s("status") == "draft" }} drafts" },
     action = "New",
     onAction = {
-      scope.launch { runCatching { Api.m("broadcasts:create").text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
+      if (all.any { it.bool("isTemplate") }) starting = true
+      else scope.launch { runCatching { Api.m("broadcasts:create").text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
     },
     chips = listOf("all" to "All", "drafts" to "Drafts", "sent" to "Sent", "templates" to "Templates"), chip = filter, onChip = { filter = it },
   ) {
@@ -111,6 +113,16 @@ fun BroadcastsTool(id: String?) {
         ) { nav.push(Route.Tool("broadcasts", b.s("id"))) }
       }
     }
+  }
+  // New: a blank one, or a copy of a template (or of anything sent before).
+  Sheet(starting, { starting = false }, title = "Start from", scroll = true) {
+    fun start(from: String?) {
+      starting = false
+      scope.launch { runCatching { Api.m("broadcasts:create", "from" to from).text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
+    }
+    SheetRow("Blank", R.drawable.ic_plus) { start(null) }
+    all.filter { it.bool("isTemplate") }.forEach { t -> SheetRow(t.s("name").ifBlank { t.s("subject") }, R.drawable.ic_list, "template") { start(t.s("id")) } }
+    all.filter { !it.bool("isTemplate") && it.s("status") == "sent" }.take(5).forEach { t -> SheetRow(t.s("name").ifBlank { t.s("subject") }, R.drawable.ic_copy, "copy") { start(t.s("id")) } }
   }
 }
 
@@ -163,6 +175,11 @@ private fun BroadcastEditor(id: String) {
       T("From", size = 12.5f, weight = W.Medium, color = p.inkSoft)
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         addresses.forEach { a -> Chip(a.s("address"), on = b.str("fromAddressId") == a.s("id"), mono = true, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "fromAddressId" to a.s("id")) } } }
+      }
+      T("Replies go to", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("the From address", on = b.str("replyToAddressId") == null, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "replyToAddressId" to kotlinx.serialization.json.JsonNull) } }
+        addresses.forEach { a -> Chip(a.s("address"), on = b.str("replyToAddressId") == a.s("id"), mono = true, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "replyToAddressId" to a.s("id")) } } }
       }
       T("To", size = 12.5f, weight = W.Medium, color = p.inkSoft)
       if (lists.isEmpty()) Note("Make a list in Lists first.")
