@@ -29,6 +29,7 @@ enum class PhoneSection(val key: String, val title: String, val note: String, va
   Notifications("notifications", "Notifications", "New mail while the app is closed", com.echomail.android.R.drawable.ic_bell),
   Swipes("swipes", "Swipes", "What each lane does, in every place", com.echomail.android.R.drawable.ic_finger),
   Haptics("haptics", "Haptics", "How much the phone buzzes as you swipe", com.echomail.android.R.drawable.ic_gauge),
+  Appearance("appearance", "Appearance", "System, light or dark", com.echomail.android.R.drawable.ic_sun),
 }
 
 @Composable
@@ -37,6 +38,10 @@ fun PhoneSectionPage(s: PhoneSection) {
     PhoneSection.Notifications -> NotificationsPage()
     PhoneSection.Swipes -> SwipesPage()
     PhoneSection.Haptics -> HapticsPage()
+    PhoneSection.Appearance -> {
+      com.echomail.android.ui.Segments(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), com.echomail.android.ui.Appearance.mode, { com.echomail.android.ui.Appearance.set(it) }, Modifier.padding(horizontal = 16.dp))
+      T("System follows the phone’s dark theme, including its schedule.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = c.inkSoft)
+    }
   }
 }
 

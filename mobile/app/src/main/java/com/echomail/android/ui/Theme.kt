@@ -5,6 +5,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -105,8 +107,20 @@ val GeistMono = FontFamily(
 
 @Composable
 fun EchoTheme(content: @Composable () -> Unit) {
-  val palette = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+  val dark = when (Appearance.mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+  val palette = if (dark) DarkPalette else LightPalette
   CompositionLocalProvider(LocalPalette provides palette) { ClampFontScale(content) }
+}
+
+/** System, light or dark, kept on the phone. */
+object Appearance {
+  var mode by androidx.compose.runtime.mutableStateOf(com.echomail.android.data.Prefs.string("appearance") ?: "system")
+    private set
+
+  fun set(m: String) {
+    mode = m
+    com.echomail.android.data.Prefs.putString("appearance", m)
+  }
 }
 
 /**

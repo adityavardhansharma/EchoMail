@@ -17,7 +17,17 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     Haptics.attach(this)
     takeOpen(intent)
-    setContent { EchoTheme { App() } }
+    setContent {
+      EchoTheme {
+        // Status and gesture bar icons follow the app's own light or dark, not only the system's.
+        val dark = com.echomail.android.ui.c.dark
+        androidx.compose.runtime.LaunchedEffect(dark) {
+          val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+          enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        }
+        App()
+      }
+    }
   }
 
   override fun onNewIntent(intent: android.content.Intent) {
