@@ -45,7 +45,8 @@ fun SenderInboxesTool() {
   val nav = LocalNav.current
   val list = live("senderInboxes:list")
   var edit by remember { mutableStateOf<JsonObject?>(null) }
-  ToolPage("Sender inboxes", list?.let { "${list.objs.size} inboxes" }) {
+  var creating by remember { mutableStateOf(false) }
+  ToolPage("Sender inboxes", list?.let { "${list.objs.size} inboxes" }, action = "New", onAction = { creating = true }) {
     when {
       list == null -> Loading()
       list.objs.isEmpty() -> Empty("No sender inboxes", "Give someone’s mail an inbox of its own: open a contact and choose Own inbox.")
@@ -62,6 +63,44 @@ fun SenderInboxesTool() {
     }
   }
   SenderInboxSheet(edit) { edit = null }
+  NewSenderInboxSheet(creating) { creating = false }
+}
+
+/** New sender inbox: type an address, see whose mail it'd gather, then one address or the whole company. */
+@Composable
+fun NewSenderInboxSheet(visible: Boolean, start: String = "", onClose: () -> Unit) {
+  val p = c
+  var address by remember(visible) { mutableStateOf(start) }
+  var whole by remember(visible) { mutableStateOf(false) }
+  var name by remember(visible) { mutableStateOf<String?>(null) }
+  var keep by remember(visible) { mutableStateOf(false) }
+  var replies by remember(visible) { mutableStateOf(true) }
+  val ready = address.contains('@') && address.substringAfter('@').contains('.')
+  val pv = live("senderInboxes:preview", "address" to address.trim().lowercase(), enabled = visible && ready).obj
+  Sheet(visible, onClose, title = "New sender inbox", scroll = true) {
+    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Field("Their address", address, { address = it.trim() }, mono = true, placeholder = "dana@harbor.so", keyboard = androidx.compose.ui.text.input.KeyboardType.Email)
+      if (pv != null) {
+        val shared = pv.bool("shared")
+        T("${pv.s("name").ifBlank { pv.s("address") }}${if (!shared) " · ${pv.s("company")}" else ""}", size = 15f, weight = W.Semi)
+        com.echomail.android.ui.Segments(
+          listOf(false to "This address · ${pv.int("addressCount")}") + (if (shared) emptyList() else listOf(true to "All of ${pv.s("domain")} · ${pv.int("domainCount")}")),
+          whole, { whole = it },
+        )
+        val people = pv.os("people")
+        if (whole && people.isNotEmpty()) T("People there: " + people.take(6).joinToString(", ") { it.s("name").ifBlank { it.s("address") } }, size = 12.5f, color = p.inkSoft, lineHeight = 18f)
+        Field("Inbox name", name ?: if (whole) pv.s("company") else pv.s("name").ifBlank { pv.s("address").substringBefore('@') }, { name = it }, autoCaps = true)
+        SettingRow("Keep in main inbox", "Their mail shows in Inbox too.") { Switch(keep, { keep = it }) }
+        SettingRow("Include my replies", "So whole conversations show here.") { Switch(replies, { replies = it }) }
+        Button("Make inbox", Modifier.fillMaxWidth()) {
+          val n = name ?: if (whole) pv.s("company") else pv.s("name").ifBlank { pv.s("address").substringBefore('@') }
+          val m = if (whole) mapOf("kind" to "domain", "value" to pv.s("domain")) else mapOf("kind" to "address", "value" to pv.s("address"))
+          onClose()
+          Api.run("$n has an inbox now") { Api.m("senderInboxes:create", "name" to n, "match" to listOf(m), "keepInInbox" to keep, "includeReplies" to replies) }
+        }
+      } else if (ready) Loading()
+    }
+  }
 }
 
 @Composable
