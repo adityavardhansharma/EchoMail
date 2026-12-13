@@ -90,10 +90,11 @@ import com.echomail.android.ui.haptic
 import com.echomail.android.ui.kc
 import com.echomail.android.ui.longTime
 import com.echomail.android.ui.press
+import com.echomail.android.ui.combinedPress
 import com.echomail.android.ui.shortTime
 import kotlinx.serialization.json.JsonObject
 
-private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe }
+private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message }
 
 /**
  * A thread. Messages stack oldest to newest; the newest and any unread are open, older ones fold to one line.
@@ -113,6 +114,8 @@ fun ThreadScreen(route: Route.Thread) {
   var sheet by remember { mutableStateOf<ThreadSheet?>(null) }
   val opened = remember(route.id) { mutableStateListOf<String>() }
   var showImages by remember(route.id) { mutableStateOf(false) }
+  /** The message a long press opened the menu for. */
+  var menuFor by remember(route.id) { mutableStateOf<JsonObject?>(null) }
 
   LaunchedEffect(route.id) { Lessons.hit("open") }
   // Opening a thread reads it, quietly.
@@ -222,6 +225,7 @@ fun ThreadScreen(route: Route.Thread) {
             onShowOnce = { showImages = true },
             onMailto = { addr -> nav.push(Route.Compose(to = addr)) },
             onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
+            onMenu = { menuFor = m; sheet = ThreadSheet.Message },
           )
         }
         if (row?.noReply == true) T("The sender doesn’t read replies to this address.", size = 12.5f, color = p.inkFaint)
@@ -253,6 +257,22 @@ fun ThreadScreen(route: Route.Thread) {
     SheetRow(if (row?.folder == "trash") "Delete forever" else "Trash", R.drawable.ic_trash) {
       if (row?.folder == "trash") sheet = ThreadSheet.Trash else { sheet = null; act(Act.Trash) }
     }
+  }
+
+  // One message: reply to it, forward it, copy it. (Long press on its header.)
+  val mm = menuFor
+  Sheet(sheet == ThreadSheet.Message, { sheet = null }) {
+    if (mm == null) return@Sheet
+    val who = mm.o("from").let { it.str("name") ?: it.s("address") }
+    T("$who · ${longTime(mm.long("date"))}", Modifier.padding(start = 14.dp, bottom = 8.dp), size = 11.5f, mono = true, color = p.inkFaint)
+    SheetRow("Reply to this message", R.drawable.ic_reply) { sheet = null; nav.push(Route.Compose(mode = "reply", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Reply all to this message", R.drawable.ic_replyall) { sheet = null; nav.push(Route.Compose(mode = "replyAll", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Forward this message", R.drawable.ic_forward) { sheet = null; nav.push(Route.Compose(mode = "forward", messageId = mm.s("id"), threadId = route.id)) }
+    SheetRow("Copy its text", R.drawable.ic_copy) {
+      sheet = null
+      com.echomail.android.auth.copy(ctx, mm.str("text") ?: mm.s("snippet"))
+    }
+    SheetRow("Write to ${mm.o("from").s("address").substringBefore('@')}", R.drawable.ic_compose) { sheet = null; nav.push(Route.Compose(to = mm.o("from").s("address"))) }
   }
 
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
@@ -328,6 +348,7 @@ private fun Message(
   onShowOnce: () -> Unit,
   onMailto: (String) -> Unit,
   onRetry: () -> Unit,
+  onMenu: () -> Unit,
 ) {
   val p = c
   val ctx = LocalContext.current
@@ -337,7 +358,7 @@ private fun Message(
   val to = m.a("to").mapNotNull { (it as? JsonObject)?.let { o -> o.str("name") ?: o.s("address").substringBefore('@') } }
   Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
-    Row(Modifier.fillMaxWidth().press(scaleTo = 0.99f, onClick = onToggle), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().combinedPress(onToggle, onMenu), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Avatar(name)
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
