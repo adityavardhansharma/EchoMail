@@ -42,6 +42,7 @@ One-off data jobs after a deploy that adds them (each is idempotent and safe to 
 - Lists come from the phone's own thread store (`data/ThreadStore.kt`), fed by `sync:snapshot` and `sync:changes` like desktop. Don't add a per-list subscription.
 - The dock belongs to the shell (`ui/Shell.kt`); a page sets its contents with `ProvideDock`. Pages slide in `ui/Nav.kt`; every page in the stack stays composed.
 - `settings.phoneLessonsAt` records that an account has seen the phone lessons (separate from desktop `onboarded`).
+- New-mail notifications are a WorkManager check every 15 minutes (`data/Notifier.kt`), not push. Phone-only preferences (swipes, haptics, appearance, notifications) live in SharedPreferences, not Convex.
 - `.github/workflows/android.yml` builds a signed APK (secrets from `mobile/scripts/signing-key.sh`; the key lives in `~/.echomail/`). Version name = the desktop version in `package.json`, versionCode = run number; pushes to `main` attach `EchoMail-<version>-android.apk` to the `v<version>` release. Bumping the desktop version bumps the phone too.
 
 ## Gotchas

@@ -59,10 +59,14 @@ object Lessons {
     )),
     Chapter("yours", "Make it yours", listOf(
       Lesson("yours0", "Edit the dock", "Open Places, tap Edit dock, then swap a middle button for something you use more.", "editdock"),
+      Lesson("yours1", "Change your swipes", "Places › Settings › Swipes chooses what each lane does in every place.", null),
+      Lesson("yours2", "Haptics level", "Full gives lanes and textures, Simple one tick per line, Off none. Places › Settings › Haptics.", null, listOf("Full", "Simple", "Off")),
+      Lesson("yours3", "Snooze to any time", "In any snooze sheet, Pick a date and time opens the phone’s own pickers.", null),
     )),
     Chapter("privacy", "Privacy", listOf(
       Lesson("privacy0", "Make an alias", "In Aliases tap New alias, pick random or your own name, give it a label, Save. It’s copied, ready for a sign-up form.", "alias"),
       Lesson("privacy1", "Screen new senders", "Open the Screener from Places. Swipe right to let someone in, left to screen them out.", "screener"),
+      Lesson("privacy2", "Give someone their own inbox", "Tap a sender’s avatar in a thread, then Own inbox. Their mail gathers there, picked from the inbox title.", null),
     )),
   )
 
