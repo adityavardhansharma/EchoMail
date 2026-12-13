@@ -680,6 +680,23 @@ private fun SearchBody(onOpen: (SyncRow) -> Unit) {
           Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
         )
       }
+      if (results.isNotEmpty()) item("save") {
+        var naming by remember { mutableStateOf(false) }
+        var name by remember { mutableStateOf("") }
+        Row(Modifier.padding(start = 20.dp, bottom = 6.dp)) {
+          com.echomail.android.ui.Pill("Save as a tab", R.drawable.ic_plus, height = 32.dp) { naming = true }
+        }
+        Sheet(naming, { naming = false }, title = "New split from this search") {
+          Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            T(q, size = 13f, mono = true, color = p.inkSoft)
+            com.echomail.android.ui.Field("Tab name", name, { name = it }, placeholder = "Receipts", autoCaps = true, hint = "Shows as a tab in the Split view.")
+            Button("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
+              naming = false
+              Api.run("Saved as a tab") { Api.m("splits:create", "name" to name.trim(), "query" to q.trim()) }
+            }
+          }
+        }
+      }
       items(results, key = { "r-" + it.id }) { r ->
         MailRow(r, Place.of(r.folder), selMode = false, selected = false, onOpen = { onOpen(r) }, onSelect = {}, onAct = {}, swipe = false)
       }
