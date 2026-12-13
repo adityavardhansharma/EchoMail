@@ -56,6 +56,7 @@ import com.echomail.android.data.has
 import com.echomail.android.data.liveState
 import com.echomail.android.data.live
 import com.echomail.android.data.objs
+import com.echomail.android.data.obj
 import com.echomail.android.data.long
 import com.echomail.android.data.int
 import com.echomail.android.data.o
@@ -144,7 +145,16 @@ fun ThreadScreen(route: Route.Thread) {
   }
   val messages = meta.os("messages")
   val last = messages.lastOrNull()
+  val shared = live("shared:threadMeta", "threadId" to route.id).obj
   fun reply(mode: String) {
+    // In a shared inbox the server starts (or reopens) the team's draft, sent as the shared address.
+    if (shared != null && shared.s("role") != "viewer") {
+      Api.run {
+        val id = Api.m("shared:startReply", "threadId" to route.id, "mode" to mode).text
+        if (id != null) nav.push(Route.Compose(mode = mode, draftId = id, threadId = route.id))
+      }
+      return
+    }
     val target = messages.lastOrNull { it.str("direction") == "in" } ?: last
     nav.push(Route.Compose(mode = mode, messageId = target?.s("id"), threadId = route.id))
   }

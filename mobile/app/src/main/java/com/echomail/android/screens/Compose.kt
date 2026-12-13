@@ -123,6 +123,17 @@ fun ComposeScreen(route: Route.Compose) {
   val settings = live("settings:get").obj
   val addresses = live("domains:addresses").objs
   val aliases = live("aliases:sendable").objs
+  val sharedFrom = live("shared:sendable").objs
+  // Writing a reply in a shared thread: the team sees "replying" until the composer closes.
+  val team = route.threadId?.let { live("shared:threadMeta", "threadId" to it).obj }
+  LaunchedEffect(team != null) {
+    val tid = route.threadId ?: return@LaunchedEffect
+    if (team == null) return@LaunchedEffect
+    while (true) {
+      runCatching { Api.m("shared:heartbeat", "threadId" to tid, "state" to "replying") }
+      delay(20_000)
+    }
+  }
   val draft = draftId?.let { live("drafts:get", "draftId" to it).obj }
 
   // Start (or open) the draft.
@@ -233,7 +244,7 @@ fun ComposeScreen(route: Route.Compose) {
 
   val title = when (route.mode) { "reply" -> "Reply"; "replyAll" -> "Reply all"; "forward" -> "Forward"; else -> "New message" }
   val fromLabel = fromAliasId?.let { a -> aliases.firstOrNull { it.s("id") == a }?.s("address") }
-    ?: fromAddressId?.let { a -> addresses.firstOrNull { it.s("id") == a }?.s("address") }
+    ?: fromAddressId?.let { a -> (addresses + sharedFrom).firstOrNull { it.s("id") == a }?.s("address") }
     ?: addresses.firstOrNull { it.bool("canSend") }?.s("address") ?: "…"
 
   Column(Modifier.fillMaxSize().background(p.raised).statusBarsPadding().imePadding()) {
@@ -316,6 +327,12 @@ fun ComposeScreen(route: Route.Compose) {
     addresses.filter { it.bool("canSend") }.forEach { a ->
       SheetRow(a.s("address"), R.drawable.ic_mail, selected = fromAliasId == null && (fromAddressId ?: addresses.firstOrNull()?.s("id")) == a.s("id")) {
         fromAddressId = a.s("id"); fromAliasId = null; sheet = null
+      }
+    }
+    if (sharedFrom.isNotEmpty()) {
+      T("Shared inboxes", Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), size = 11.5f, mono = true, color = p.inkFaint)
+      sharedFrom.filter { it.bool("canSend") }.forEach { a ->
+        SheetRow(a.s("address"), R.drawable.ic_team, selected = fromAliasId == null && fromAddressId == a.s("id")) { fromAddressId = a.s("id"); fromAliasId = null; sheet = null }
       }
     }
     if (aliases.isNotEmpty()) {
