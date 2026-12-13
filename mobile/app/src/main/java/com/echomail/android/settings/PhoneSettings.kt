@@ -28,6 +28,7 @@ import com.echomail.android.ui.c
 enum class PhoneSection(val key: String, val title: String, val note: String, val icon: Int) {
   Notifications("notifications", "Notifications", "New mail while the app is closed", com.echomail.android.R.drawable.ic_bell),
   Swipes("swipes", "Swipes", "What each lane does, in every place", com.echomail.android.R.drawable.ic_finger),
+  Haptics("haptics", "Haptics", "How much the phone buzzes as you swipe", com.echomail.android.R.drawable.ic_gauge),
 }
 
 @Composable
@@ -35,6 +36,7 @@ fun PhoneSectionPage(s: PhoneSection) {
   when (s) {
     PhoneSection.Notifications -> NotificationsPage()
     PhoneSection.Swipes -> SwipesPage()
+    PhoneSection.Haptics -> HapticsPage()
   }
 }
 
@@ -94,3 +96,25 @@ private fun SwipesPage() {
 
 @Composable
 private fun Modifier.androidx_horizontalScroll() = this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
+
+@Composable
+private fun HapticsPage() {
+  val p = c
+  var level by remember { mutableStateOf(com.echomail.android.ui.Haptics.level) }
+  com.echomail.android.ui.Segments(listOf("full" to "Full", "simple" to "Simple", "off" to "Off"), level, { level = it; com.echomail.android.ui.Haptics.level = it; com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick) }, Modifier.padding(horizontal = 16.dp))
+  T(
+    when (level) {
+      "full" -> "Lanes and textures: a crisp click on the right, a soft low tick on the left, two pulses for the far action, a faint tick when you pull back."
+      "simple" -> "One plain tick each time a swipe crosses a line. No textures."
+      else -> "No buzzing. The picture still shows every lane."
+    },
+    Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = p.inkSoft, lineHeight = 19f,
+  )
+  com.echomail.android.ui.Caption("Try them")
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    Pill("Right") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick) }
+    Pill("Right, far") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick2) }
+    Pill("Left") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Low) }
+    Pill("Left, far") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Low2) }
+  }
+}

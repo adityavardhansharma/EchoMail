@@ -24,9 +24,21 @@ object Haptics {
     activity = WeakReference(a)
   }
 
+  /** Full: lanes and textures. Simple: one plain tick per line, no textures. Off: none. */
+  var level: String
+    get() = com.echomail.android.data.Prefs.string("haptics") ?: "full"
+    set(v) = com.echomail.android.data.Prefs.putString("haptics", v)
+
   fun play(effect: Haptic) {
     val act = activity?.get() ?: return
-    if (!composed(act, effect)) act.window?.decorView?.performHapticFeedback(constant(effect))
+    when (level) {
+      "off" -> return
+      "simple" -> {
+        if (effect == Haptic.Deactivate || effect == Haptic.Back || effect == Haptic.Select) return
+        act.window?.decorView?.performHapticFeedback(if (effect == Haptic.Reject) constant(effect) else HapticFeedbackConstants.CLOCK_TICK)
+      }
+      else -> if (!composed(act, effect)) act.window?.decorView?.performHapticFeedback(constant(effect))
+    }
   }
 
   /** Platform constants: they follow the user's touch feedback setting and need no permission. */
