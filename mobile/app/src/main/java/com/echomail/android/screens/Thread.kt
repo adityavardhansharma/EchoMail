@@ -57,6 +57,7 @@ import com.echomail.android.data.liveState
 import com.echomail.android.data.live
 import com.echomail.android.data.objs
 import com.echomail.android.data.long
+import com.echomail.android.data.int
 import com.echomail.android.data.o
 import com.echomail.android.data.obj
 import com.echomail.android.data.os
@@ -97,7 +98,7 @@ import com.echomail.android.ui.combinedPress
 import com.echomail.android.ui.shortTime
 import kotlinx.serialization.json.JsonObject
 
-private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message, Merge }
+private enum class ThreadSheet { More, Snooze, Kind, Labels, Rename, Trash, Unsubscribe, Message, Merge, Merged }
 
 /**
  * A thread. Messages stack oldest to newest; the newest and any unread are open, older ones fold to one line.
@@ -249,6 +250,7 @@ fun ThreadScreen(route: Route.Thread) {
     SheetRow("Labels", R.drawable.ic_tag) { sheet = ThreadSheet.Labels }
     SheetRow("Rename for me", R.drawable.ic_drafts) { sheet = ThreadSheet.Rename }
     SheetRow("Merge another thread in", R.drawable.ic_merge) { sheet = ThreadSheet.Merge }
+    if (meta.bool("hasMerges")) SheetRow("Merged into this thread", R.drawable.ic_stack) { sheet = ThreadSheet.Merged }
     if (messages.any { it.has("unsubscribe") && !it.has("unsubscribedAt") }) SheetRow("Unsubscribe", R.drawable.ic_out) { sheet = ThreadSheet.Unsubscribe }
     last?.o("from")?.s("address")?.let { addr ->
       SheetRow("Block ${addr.substringBefore('@')}", R.drawable.ic_shield) {
@@ -301,6 +303,17 @@ fun ThreadScreen(route: Route.Thread) {
       }
     }
     com.echomail.android.ui.SettingRow("Keep future replies together", "New mail in either thread lands here.") { com.echomail.android.ui.Switch(remember, { remember = it }) }
+  }
+
+  val merges = live("threads:merges", "threadId" to route.id, enabled = sheet == ThreadSheet.Merged).objs
+  Sheet(sheet == ThreadSheet.Merged, { sheet = null }, title = "Merged into this thread") {
+    if (merges.isEmpty()) T("Nothing was merged here.", Modifier.padding(14.dp), size = 13f, color = p.inkFaint)
+    merges.forEach { mg ->
+      SheetRow(mg.s("subject").ifBlank { "(no subject)" }, R.drawable.ic_undo, "${mg.int("messages")} · take back") {
+        sheet = null
+        Api.run("Taken back out") { Api.m("threads:unmerge", "mergeId" to mg.s("id")) }
+      }
+    }
   }
 
   Sheet(sheet == ThreadSheet.Snooze, { sheet = null }, title = "Snooze until") {
