@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.horizontalScroll
 import com.echomail.android.R
 import com.echomail.android.auth.copy
 import com.echomail.android.data.Api
@@ -170,6 +171,18 @@ private fun DomainSheet(d: JsonObject?, onClose: () -> Unit) {
       SettingRow("Catch-all", "Mail to any unknown name on this domain makes an alias on the spot.") {
         Switch(d.bool("catchAll"), { on -> Api.run { Api.m("aliases:setDomainOptions", "domainId" to d.s("id"), "catchAll" to on) } })
       }
+      if (d.bool("catchAll")) {
+        T("Catch-all aliases deliver to", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          d.os("addresses").forEach { a ->
+            com.echomail.android.ui.Chip(a.s("address").substringBefore('@'), on = d.str("catchAllTo") == a.s("id"), mono = true, height = 34.dp) {
+              Api.run { Api.m("aliases:setDomainOptions", "domainId" to d.s("id"), "catchAllTo" to a.s("id")) }
+            }
+          }
+        }
+      }
+      val onCount = live("aliases:onCount")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+      if (d.bool("forAliases") && onCount != null) T("$onCount aliases are on across your domains.", size = 12f, mono = true, color = p.inkFaint)
     }
   }
   val rn = renaming
