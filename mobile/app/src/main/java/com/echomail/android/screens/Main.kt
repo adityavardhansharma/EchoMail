@@ -309,6 +309,7 @@ fun MainScreen(route: Route.Main) {
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
       if (place == Place.Screener) item("note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
+      if (place == Place.Inbox) item("quota") { QuotaNote() }
       if (place == Place.Inbox && viewMode == "streams" && tab == null && splitRows == null) {
         Kind.entries.forEach { k ->
           val group = shown.filter { it.kind == k }
@@ -450,6 +451,21 @@ fun MainScreen(route: Route.Main) {
   EditDockSheet()
   FirstRunLessons(settings.num("phoneLessonsAt")?.toLong(), settings != null)
   AskForNotifications()
+}
+
+/**
+ * Resend's limits stay out of sight until usage passes the line set in Settings › Usage and limits; then the
+ * inbox says how much is left (or that Resend stopped), once a day until dismissed.
+ */
+@Composable
+private fun QuotaNote() {
+  val st = live("usage:status").obj ?: return
+  val key = "quotaDismissed-${st.s("day")}-${st.s("kind")}"
+  var gone by remember(key) { mutableStateOf(com.echomail.android.data.Prefs.flag(key)) }
+  if (gone) return
+  val text = if (st.bool("stopped")) "Resend stopped ${if (st.s("kind") == "daily") "today’s" else "this month’s"} mail. ${if (st.s("kind") == "daily") "It starts again at midnight UTC." else "Upgrade in Resend or wait for the next cycle."}"
+  else "${st.long("left")} emails left ${if (st.s("kind") == "daily") "today" else "this month"} on your Resend plan (${st.long("pct")}% used)."
+  Note(text, "OK") { com.echomail.android.data.Prefs.putFlag(key, true); gone = true }
 }
 
 /** Android 13+: ask once for notifications, after the first look at the inbox. */
