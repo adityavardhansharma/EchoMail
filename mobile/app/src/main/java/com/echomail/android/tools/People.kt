@@ -271,13 +271,24 @@ fun CleanupTool() {
         open = null
         Api.run("Cleared ${s.s("address")}") { Api.m("cleanup:clear", "address" to s.s("address")) }
       }
-      SheetRow("Block and clear", R.drawable.ic_shield) { block = s.s("address"); open = null }
+      if (s.str("status") == "block") SheetRow("Unblock", R.drawable.ic_shield) {
+        open = null
+        Api.run("Unblocked ${s.s("address")}") { Api.m("cleanup:unblock", "address" to s.s("address"), "restore" to emptyList<Any>()) }
+      } else SheetRow("Block and clear", R.drawable.ic_shield) { block = s.s("address"); open = null }
     }
   }
   val b = block
   ConfirmSheet(b != null, "Block $b?", "Their mail goes to spam from now on, and what’s here moves out of the inbox.", "Block", onConfirm = {
     block = null
-    if (b != null) Api.run("Blocked $b") { Api.m("cleanup:block", "address" to b) }
+    if (b != null) Api.run {
+      // Block returns where each thread was, so Undo can unblock and put every one back.
+      val moved = Api.m("cleanup:block", "address" to b).objs.map { mapOf("id" to it.s("id"), "folder" to it.s("folder")) }
+      com.echomail.android.ui.haptic(Haptic.Confirm)
+      echo("Blocked $b", plural(moved.size, "thread") + " moved out", undo = {
+        com.echomail.android.ui.Echo.clear()
+        Api.run("Unblocked $b") { Api.m("cleanup:unblock", "address" to b, "restore" to moved) }
+      })
+    }
   }, onDismiss = { block = null })
 }
 

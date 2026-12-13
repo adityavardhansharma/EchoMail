@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import com.echomail.android.data.Notifier
 import com.echomail.android.ui.Note
 import com.echomail.android.ui.Pill
@@ -26,12 +27,21 @@ import com.echomail.android.ui.c
 /** Settings that exist only on the phone. */
 enum class PhoneSection(val key: String, val title: String, val note: String, val icon: Int) {
   Notifications("notifications", "Notifications", "New mail while the app is closed", com.echomail.android.R.drawable.ic_bell),
+  Swipes("swipes", "Swipes", "What each lane does, in every place", com.echomail.android.R.drawable.ic_finger),
+  Haptics("haptics", "Haptics", "How much the phone buzzes as you swipe", com.echomail.android.R.drawable.ic_gauge),
+  Appearance("appearance", "Appearance", "System, light or dark", com.echomail.android.R.drawable.ic_sun),
 }
 
 @Composable
 fun PhoneSectionPage(s: PhoneSection) {
   when (s) {
     PhoneSection.Notifications -> NotificationsPage()
+    PhoneSection.Swipes -> SwipesPage()
+    PhoneSection.Haptics -> HapticsPage()
+    PhoneSection.Appearance -> {
+      com.echomail.android.ui.Segments(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), com.echomail.android.ui.Appearance.mode, { com.echomail.android.ui.Appearance.set(it) }, Modifier.padding(horizontal = 16.dp))
+      T("System follows the phone’s dark theme, including its schedule.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = c.inkSoft)
+    }
   }
 }
 
@@ -58,5 +68,58 @@ private fun NotificationsPage() {
   T("Sound, vibration and the lock screen are set per app in Android’s notification settings.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
   Pill("Android notification settings") {
     ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+  }
+}
+
+/** Swipes: pick a place, then what each of its four lanes does. */
+@Composable
+private fun SwipesPage() {
+  val p = c
+  var place by remember { mutableStateOf(com.echomail.android.data.Box.Inbox) }
+  com.echomail.android.screens.SwipePrefs.version
+  val lanes = com.echomail.android.screens.swipesFor(place)
+  val places = listOf(com.echomail.android.data.Box.Inbox, com.echomail.android.data.Box.Later, com.echomail.android.data.Box.Aside, com.echomail.android.data.Box.Pinned, com.echomail.android.data.Box.Sent, com.echomail.android.data.Box.Archive)
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp).androidx_horizontalScroll(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    places.forEach { pl -> com.echomail.android.ui.Chip(pl.label, on = pl == place) { place = pl } }
+  }
+  listOf("Right, short" to 0, "Right, far" to 1, "Left, short" to 2, "Left, far" to 3).forEach { (label, i) ->
+    com.echomail.android.ui.Caption(label + (if (i % 2 == 1) " · two pulses" else " · one pulse"))
+    androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp).androidx_horizontalScroll(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+      com.echomail.android.screens.SwipePrefs.choices.forEach { a ->
+        com.echomail.android.ui.Chip(a.label, on = lanes[i] == a) {
+          com.echomail.android.ui.haptic(if (i < 2) (if (i == 1) com.echomail.android.ui.Haptic.Tick2 else com.echomail.android.ui.Haptic.Tick) else if (i == 3) com.echomail.android.ui.Haptic.Low2 else com.echomail.android.ui.Haptic.Low)
+          com.echomail.android.screens.SwipePrefs.set(place, lanes.toMutableList().also { it[i] = a })
+        }
+      }
+    }
+  }
+  T("The Screener, Snoozed, Spam and Trash keep their own lanes.", Modifier.padding(horizontal = 20.dp, vertical = 14.dp), size = 12.5f, color = p.inkSoft)
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp)) {
+    Pill("Back to the defaults for ${place.label}") { com.echomail.android.screens.SwipePrefs.reset(place) }
+  }
+}
+
+@Composable
+private fun Modifier.androidx_horizontalScroll() = this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
+
+@Composable
+private fun HapticsPage() {
+  val p = c
+  var level by remember { mutableStateOf(com.echomail.android.ui.Haptics.level) }
+  com.echomail.android.ui.Segments(listOf("full" to "Full", "simple" to "Simple", "off" to "Off"), level, { level = it; com.echomail.android.ui.Haptics.level = it; com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick) }, Modifier.padding(horizontal = 16.dp))
+  T(
+    when (level) {
+      "full" -> "Lanes and textures: a crisp click on the right, a soft low tick on the left, two pulses for the far action, a faint tick when you pull back."
+      "simple" -> "One plain tick each time a swipe crosses a line. No textures."
+      else -> "No buzzing. The picture still shows every lane."
+    },
+    Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = p.inkSoft, lineHeight = 19f,
+  )
+  com.echomail.android.ui.Caption("Try them")
+  androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    Pill("Right") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick) }
+    Pill("Right, far") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Tick2) }
+    Pill("Left") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Low) }
+    Pill("Left, far") { com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Low2) }
   }
 }

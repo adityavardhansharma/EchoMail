@@ -293,6 +293,17 @@ fun MainScreen(route: Route.Main) {
       return@Column
     }
 
+    // Setup: an account with no domain yet can't receive anything, so the inbox says what to do first.
+    val domains = live("domains:list")
+    if (place == Place.Inbox && domains != null && domains.objs.isEmpty() && shown.isEmpty()) {
+      Empty(
+        "Add your domain",
+        "EchoMail receives and sends mail on a domain you own, through your Resend account. Add it, put a few records at your DNS host, and mail starts arriving here.",
+        action = { Button("Add a domain", icon = R.drawable.ic_globe) { nav.push(Route.Tool("domains")) } },
+      )
+      return@Column
+    }
+    val pendingDomain = domains.objs.firstOrNull { !it.bool("canReceive") }
     val empty = shown.isEmpty() && (ready || senderRows != null)
     if (empty) {
       val (t, x) = emptyCopy(place)
@@ -310,6 +321,9 @@ fun MainScreen(route: Route.Main) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
       if (place == Place.Screener) item("note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
       if (place == Place.Inbox) item("quota") { QuotaNote() }
+      if (place == Place.Inbox && pendingDomain != null) item("setup") {
+        Note("Finish setting up ${pendingDomain.s("name")}: some DNS records aren’t verified yet, so mail may not arrive.", "Open") { nav.push(Route.Tool("domains")) }
+      }
       if (place == Place.Inbox && viewMode == "streams" && tab == null && splitRows == null) {
         Kind.entries.forEach { k ->
           val group = shown.filter { it.kind == k }

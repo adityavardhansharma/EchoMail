@@ -58,6 +58,7 @@ import com.echomail.android.ui.c
 import com.echomail.android.ui.echo
 import com.echomail.android.ui.plural
 import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.launch
 
 // ---------------- lists ----------------
 
@@ -117,6 +118,28 @@ private fun ListDetail(id: String) {
   var form by remember { mutableStateOf(false) }
   var formName by remember { mutableStateOf("") }
   var doubleOpt by remember { mutableStateOf(true) }
+  // CSV: read the file, find the columns, then add people 500 at a time.
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  val importCsv = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      try {
+        val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } } ?: ""
+        val people = peopleFromCsv(text)
+        if (people.isEmpty()) { echo("No addresses found", "The file needs a column of email addresses."); return@launch }
+        echo("Adding ${people.size} people…", ms = 60_000)
+        var added = 0
+        people.chunked(500).forEach { chunk ->
+          Api.m("lists:addContacts", "listId" to id, "contacts" to chunk, "source" to "csv")
+          added += chunk.size
+        }
+        com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Confirm)
+        echo("Imported", plural(added, "person", "people"))
+      } catch (e: Exception) {
+        echo("Import stopped", e.message)
+      }
+    }
+  }
   ToolPage(
     list?.s("name") ?: "List",
     data?.let { "${it.int("total")} people" },
@@ -138,6 +161,7 @@ private fun ListDetail(id: String) {
       if (site != null) Row(Modifier.padding(start = 20.dp, bottom = 8.dp)) { Pill("Copy link") { copy(ctx, "$site/f/${f.s("publicId")}") } }
     }
     Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Pill("Import CSV", R.drawable.ic_upload) { importCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) }
       Pill("New form", R.drawable.ic_plus) { form = true }
       Pill("Delete list", R.drawable.ic_trash) { del = true }
     }
@@ -164,6 +188,32 @@ private fun ListDetail(id: String) {
       T(ct.str("name") ?: ct.s("email"), size = 18f, weight = W.Semi)
       T("${ct.s("email")} · ${ct.int("opens")} opens · ${ct.int("clicks")} clicks · joined ${ago(ct.long("createdAt"))}", size = 11.5f, mono = true, color = p.inkFaint)
       Segments(listOf("subscribed" to "Subscribed", "unsubscribed" to "Unsubscribed"), ct.s("status"), { s -> open = null; Api.run { Api.m("lists:updateContact", "contactId" to ct.s("id"), "status" to s) } })
+      var cname by remember(ct.s("id")) { mutableStateOf(ct.s("name")) }
+      var tags by remember(ct.s("id")) { mutableStateOf(ct.strs("tags").joinToString(", ")) }
+      var fields by remember(ct.s("id")) { mutableStateOf(ct.o("fields")?.entries?.joinToString("\n") { (k, v) -> "$k=${(v as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""}" } ?: "") }
+      Field("Name", cname, { cname = it })
+      Field("Tags", tags, { tags = it }, placeholder = "customer, beta", hint = "Separate with commas. Segments and forms use them.")
+      Field("Fields", fields, { fields = it }, minLines = 2, mono = true, placeholder = "company=Harbor\ncity=Bristol", hint = "One per line, as name=value. Broadcasts can merge them in.")
+      Button("Save", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) {
+        val map = fields.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0].trim() to it[1].trim() } }.toMap()
+        open = null
+        Api.run("Saved") { Api.m("lists:updateContact", "contactId" to ct.s("id"), "name" to cname, "tags" to tags, "fields" to map) }
+      }
+      // What every broadcast did with them.
+      val act = live("lists:activity", "contactId" to ct.s("id")).obj
+      val sends = act.os("sends")
+      if (sends.isNotEmpty()) {
+        T("Broadcasts", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        sends.take(12).forEach { r ->
+          Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T(r.s("broadcast"), Modifier.weight(1f), size = 13.5f, lines = 1)
+            T(
+              listOfNotNull(r.s("status"), r.long("openedAt").takeIf { it > 0 }?.let { "opened" }, r.long("clickedAt").takeIf { it > 0 }?.let { "clicked" }).joinToString(" · "),
+              size = 11.5f, mono = true, color = p.inkFaint,
+            )
+          }
+        }
+      } else if (act != null) T("No broadcasts sent to them yet.", size = 12.5f, color = p.inkFaint)
       SheetRow("Remove from list", R.drawable.ic_trash) { open = null; Api.run("Removed") { Api.m("lists:removeContacts", "contactIds" to listOf(ct.s("id"))) } }
     }
   }

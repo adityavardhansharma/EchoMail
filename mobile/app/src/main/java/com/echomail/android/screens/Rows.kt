@@ -71,8 +71,11 @@ import kotlin.math.sign
 private const val SHORT = 90f
 private const val FAR = 200f
 
-/** What each lane does in each place: right short, right far, left short, left far (canvas: Gesture grammar). */
-fun swipesFor(box: Place): List<Act> = when (box) {
+/** What each lane does in each place: right short, right far, left short, left far. Settings › Swipes can change them. */
+fun swipesFor(box: Place): List<Act> = SwipePrefs.get(box) ?: defaultSwipes(box)
+
+/** The canvas's lanes (Gesture grammar). */
+fun defaultSwipes(box: Place): List<Act> = when (box) {
   Place.Later -> listOf(Act.Done, Act.Pin, Act.Aside, Act.Snooze)
   Place.Aside -> listOf(Act.Done, Act.Pin, Act.Inbox, Act.Snooze)
   Place.Pinned -> listOf(Act.Done, Act.Unpin, Act.Later, Act.Snooze)
@@ -99,7 +102,7 @@ fun actIcon(a: Act): Int = when (a) {
 }
 
 /** The row stays (springs back) for these; the rest leave the list. */
-private fun stays(a: Act) = a == Act.Pin || a == Act.Unpin || a == Act.Snooze || a == Act.Delete
+private fun stays(a: Act) = a == Act.Pin || a == Act.Unpin || a == Act.Snooze || a == Act.Delete || a == Act.Read || a == Act.Unread
 
 fun actLabel(a: Act, box: Place): String = when {
   box == Place.Screener && a == Act.Inbox -> "Let in"
@@ -134,7 +137,7 @@ fun MailRow(
   var side by remember(row.id) { mutableIntStateOf(1) }
   var leaving by remember(row.id) { mutableStateOf(false) }
   var peak by remember(row.id) { mutableIntStateOf(0) }
-  val map = swipesFor(box).map { if (it == Act.Pin && row.starred) Act.Unpin else it }
+  val map = swipesFor(box).map { if (it == Act.Pin && row.starred) Act.Unpin else if (it == Act.Read && !row.unread) Act.Unread else it }
   val act by rememberUpdatedState(onAct)
   val px = { dp: Float -> with(density) { dp.dp.toPx() } }
 
@@ -292,5 +295,30 @@ private fun androidx.compose.foundation.layout.RowScope.RowBody(row: SyncRow, bo
         }
       }
     }
+  }
+}
+
+/** Your own lanes, per place, kept on the phone. */
+object SwipePrefs {
+  /** What a lane can be set to. */
+  val choices = listOf(Act.Done, Act.Pin, Act.Later, Act.Aside, Act.Snooze, Act.Inbox, Act.Read, Act.Trash, Act.Spam)
+
+  var version by androidx.compose.runtime.mutableIntStateOf(0)
+    private set
+
+  fun get(box: Place): List<Act>? {
+    version
+    val raw = com.echomail.android.data.Prefs.string("swipes-${box.key}") ?: return null
+    return raw.split(',').mapNotNull { n -> Act.entries.firstOrNull { it.name == n } }.takeIf { it.size == 4 }
+  }
+
+  fun set(box: Place, lanes: List<Act>) {
+    com.echomail.android.data.Prefs.putString("swipes-${box.key}", lanes.joinToString(",") { it.name })
+    version++
+  }
+
+  fun reset(box: Place) {
+    com.echomail.android.data.Prefs.putString("swipes-${box.key}", null)
+    version++
   }
 }

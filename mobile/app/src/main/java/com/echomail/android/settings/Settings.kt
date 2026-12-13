@@ -433,64 +433,6 @@ private fun BroadcastSettings() {
   }
 }
 
-// ---------------- agents ----------------
-
-@Composable
-private fun Agents() {
-  val keys = live("agentKeys:list").objs
-  val activity = live("agentKeys:activity", "limit" to 30).objs
-  var creating by remember { mutableStateOf(false) }
-  var name by remember { mutableStateOf("") }
-  var made by remember { mutableStateOf<String?>(null) }
-  var revoke by remember { mutableStateOf<JsonObject?>(null) }
-  val ctx = LocalContext.current
-  val scope = rememberCoroutineScope()
-  Note("Agent keys let an AI agent (through EchoMail’s MCP server) read and act on your mail with limits: sends wait before leaving, and every action can be undone here.")
-  keys.forEach { k ->
-    ToolRow(
-      k.s("name"),
-      "${k.s("prefix")}… · ${if (k.bool("active")) (k.long("lastUsedAt").takeIf { it > 0 }?.let { "used ${ago(it)}" } ?: "never used") else "revoked"} · ${k.int("callsToday")} calls today",
-      icon = R.drawable.ic_key, faded = !k.bool("active"), right = if (k.bool("active")) "Revoke" else "Delete",
-    ) { revoke = k }
-  }
-  Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) { Pill("New key", R.drawable.ic_plus) { creating = true } }
-  if (activity.isNotEmpty()) {
-    Caption("What agents did")
-    activity.forEach { a ->
-      ToolRow(a.s("summary"), "${a.s("keyName")} · ${a.s("tool")} · ${ago(a.long("at"))}${if (a.str("undoneAt") != null || a.long("undoneAt") > 0) " · undone" else ""}", icon = R.drawable.ic_finger, right = if (a.bool("undoable")) "Undo" else null) {
-        if (a.bool("undoable")) Api.run("Undone") { Api.m("agentKeys:undo", "actionId" to a.s("id")) }
-      }
-    }
-  }
-  Sheet(creating, { creating = false; made = null }, title = if (made == null) "New agent key" else "Copy the key now") {
-    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      if (made == null) {
-        Field("Name", name, { name = it }, placeholder = "Claude on my laptop", hint = "Sends wait 5 minutes and stop at 20 an hour. Change limits on desktop.")
-        Button("Create key", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
-          scope.launch {
-            runCatching { Api.m("agentKeys:create", "name" to name.trim()).obj }
-              .onSuccess { r -> if (r.bool("ok")) { made = r.s("key"); name = "" } else echo("Couldn’t create it", r.s("error")) }
-              .onFailure { echo("Couldn’t create it", it.message) }
-          }
-        }
-      } else {
-        T("It’s shown only once. Paste it into your agent’s EchoMail connector.", size = 13f, color = c.inkSoft, lineHeight = 19f)
-        T(made ?: "", Modifier.fillMaxWidth().kc(RoundedCornerShape(14.dp), c).padding(14.dp), size = 13f, mono = true)
-        Button("Copy key", Modifier.fillMaxWidth()) { copy(ctx, made ?: ""); creating = false; made = null }
-      }
-    }
-  }
-  val r = revoke
-  ConfirmSheet(
-    r != null,
-    if (r?.bool("active") == true) "Revoke ${r.s("name")}?" else "Delete ${r?.s("name")}?",
-    if (r?.bool("active") == true) "The agent using it stops working at once. Its history stays." else "Its history is removed too.",
-    if (r?.bool("active") == true) "Revoke" else "Delete",
-    onConfirm = { val k = r; revoke = null; if (k != null) Api.run("Done") { Api.m(if (k.bool("active")) "agentKeys:revoke" else "agentKeys:remove", "id" to k.s("id")) } },
-    onDismiss = { revoke = null },
-  )
-}
-
 // ---------------- usage ----------------
 
 @Composable
@@ -511,7 +453,11 @@ private fun Usage() {
         T("/ ${daily.int("limit")} today", Modifier.padding(bottom = 6.dp), size = 14f, color = c.inkSoft)
       }
       T("Sent and received both count. Free accounts stop receiving at ${daily.int("limit")}. Resets in ${(daily.long("resetsIn") / 3_600_000)}h ${(daily.long("resetsIn") / 60_000) % 60}m.", size = 12f, color = c.inkSoft, lineHeight = 18f)
-      Meter(daily.int("used").toFloat() / daily.int("limit", 100).coerceAtLeast(1))
+      DayCells(daily.int("used"), daily.int("limit", 100), line)
+      Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        T("■ used", size = 11.5f, color = c.inkFaint)
+        T("□ past your warning line", size = 11.5f, color = c.inkFaint)
+      }
     } else T(if (u.str("plan") == "paid") "Paid plans have no daily cap." else "Nothing measured yet. Usage shows up after EchoMail’s next call to Resend.", Modifier.padding(top = 10.dp), size = 12.5f, color = c.inkSoft, lineHeight = 19f)
     u.o("monthly")?.let { m ->
       Spacer(Modifier.height(12.dp))
@@ -723,8 +669,22 @@ private fun Data() {
       if (active) Api.run("Stopped") { Api.m("history:cancel", "runId" to run.s("id")) } else Api.run("Bringing in history") { Api.m("history:start", "addressId" to a.s("id")) }
     }
   }
-  Caption("Imports")
-  T("Importing .mbox and .eml files works on the desktop app.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft)
+  Caption("Import mail")
+  ImportMail()
+  val imports = live("imports:list").objs
+  imports.forEach { i ->
+    val running = i.s("status") == "running"
+    ToolRow(
+      i.s("name"),
+      "${i.s("status")} · ${i.int("imported")} in · ${i.int("duplicates")} already here${if (i.int("failed") > 0) " · ${i.int("failed")} unreadable" else ""}${i.str("error")?.let { " · $it" } ?: ""}",
+      icon = R.drawable.ic_upload,
+      bar = if (i.s("format") == "mbox" && i.long("size") > 0) (i.long("offset").toFloat() / i.long("size")).coerceIn(0f, 1f) else null,
+      right = if (running) "Pause" else "Remove",
+    ) {
+      if (running) Api.run("Paused") { Api.m("imports:setStatus", "importId" to i.s("id"), "status" to "paused") }
+      else Api.run("Removed from the list") { Api.m("imports:remove", "importId" to i.s("id")) }
+    }
+  }
 }
 
 @Composable
@@ -732,3 +692,120 @@ fun Loading() {
   Row(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalArrangement = Arrangement.Center) { Spinner(20.dp) }
 }
 
+
+/** One cell per email today (Free's daily 100): filled = used, outlined = past the warning line. */
+@Composable
+private fun DayCells(used: Int, limit: Int, line: Int) {
+  val p = c
+  val n = limit.coerceIn(1, 200)
+  val warnFrom = Math.round(n * line / 100f)
+  androidx.compose.foundation.Canvas(Modifier.padding(top = 12.dp).fillMaxWidth().height(((n + 19) / 20 * 14).dp)) {
+    val cols = 20
+    val gap = 3.dp.toPx()
+    val cell = (size.width - gap * (cols - 1)) / cols
+    val h = minOf(cell, 11.dp.toPx())
+    for (i in 0 until n) {
+      val x = (i % cols) * (cell + gap)
+      val y = (i / cols) * (h + gap)
+      val r = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+      when {
+        i < used -> drawRoundRect(p.ink, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r)
+        i >= warnFrom -> drawRoundRect(p.inkFaint, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        else -> drawRoundRect(p.lift, topLeft = androidx.compose.ui.geometry.Offset(x, y), size = androidx.compose.ui.geometry.Size(cell, h), cornerRadius = r)
+      }
+    }
+  }
+}
+
+@Composable
+private fun ImportMail() {
+  val ctx = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var placeIn by remember { mutableStateOf("archive") }
+  var progress by remember { mutableStateOf<String?>(null) }
+  val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      try {
+        progress = "Reading…"
+        importFile(ctx, uri, placeIn) { progress = it }
+        progress = null
+      } catch (e: Exception) {
+        progress = null
+        echo("Import stopped", e.message)
+      }
+    }
+  }
+  T("An .mbox file (from a takeout or another app) or an .eml file, read on this phone and sent in batches. Duplicates are skipped by Message-ID, threads are rebuilt, labels kept, and no Resend quota is used. Attachments come along when you import on the desktop app.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
+  Segments(listOf("archive" to "Put in Done", "inbox" to "Put in Inbox"), placeIn, { placeIn = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+  Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (progress != null) { Spinner(14.dp); T(progress ?: "", size = 12.5f, mono = true, color = c.inkSoft) }
+    else Pill("Choose a file", R.drawable.ic_upload) { pick.launch(arrayOf("*/*")) }
+  }
+}
+
+/** Reads an mbox (resuming at the server's offset) or one .eml, and sends it in batches of up to ~2.5 MB. */
+private suspend fun importFile(ctx: android.content.Context, uri: android.net.Uri, placeIn: String, say: (String) -> Unit) {
+  val cr = ctx.contentResolver
+  var name = "mail"
+  var size = 0L
+  cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c0 ->
+    if (c0.moveToFirst()) { c0.getString(0)?.let { name = it }; size = c0.getLong(1) }
+  }
+  val format = if (name.lowercase().endsWith(".eml")) "eml" else "mbox"
+  val fingerprint = withContext(Dispatchers.IO) {
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    cr.openInputStream(uri)?.use { s -> val buf = ByteArray(1 shl 20); val n = s.read(buf); if (n > 0) md.update(buf, 0, n) }
+    md.update(size.toString().toByteArray())
+    md.digest().joinToString("") { "%02x".format(it) }
+  }
+  val imp = Api.m("imports:start", "name" to name, "format" to format, "size" to size, "fingerprint" to fingerprint, "placeIn" to placeIn).obj
+  val id = imp.s("id")
+  var imported = imp.int("imported")
+  suspend fun send(messages: List<Map<String, Any?>>, offset: Long, failed: Int) {
+    val r = Api.m("imports:addBatch", "importId" to id, "offset" to offset, "messages" to messages, "failed" to failed.takeIf { it > 0 }).obj
+    imported += r.int("imported")
+  }
+  if (format == "eml") {
+    val bin = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { String(it.readBytes(), Charsets.ISO_8859_1) } } ?: ""
+    send(listOf(com.echomail.android.data.Mime.parse(bin).toArg()), 1, 0)
+  } else {
+    var offset = imp.long("offset")
+    withContext(Dispatchers.IO) {
+      cr.openInputStream(uri)?.use { input ->
+        var skipped = 0L
+        while (skipped < offset) { val n = input.skip(offset - skipped); if (n <= 0) break; skipped += n }
+        var carry = ""
+        val buf = ByteArray(4 shl 20)
+        while (true) {
+          val n = input.read(buf)
+          val eof = n <= 0
+          val chunk = carry + (if (eof) "" else String(buf, 0, n, Charsets.ISO_8859_1))
+          val (raw, consumed) = com.echomail.android.data.Mime.splitMbox(chunk, eof)
+          var batch = mutableListOf<Map<String, Any?>>()
+          var bytes = 0
+          var failed = 0
+          raw.forEachIndexed { i, m ->
+            val parsed = runCatching { com.echomail.android.data.Mime.parse(m).toArg() }.getOrNull()
+            if (parsed == null) failed++ else { batch.add(parsed); bytes += m.length }
+            // Mid-chunk batches record the chunk's start: a resume re-reads at most one chunk, and the server
+            // skips what it already has by Message-ID.
+            if (bytes > 2_500_000 || batch.size >= 40) {
+              kotlinx.coroutines.runBlocking { send(batch, offset, failed) }
+              batch = mutableListOf(); bytes = 0; failed = 0
+              withContext(Dispatchers.Main) { say("$imported imported · ${if (size > 0) (offset * 100 / size) else 0}%") }
+            }
+          }
+          offset += consumed
+          if (batch.isNotEmpty() || failed > 0 || (eof && raw.isEmpty())) kotlinx.coroutines.runBlocking { send(batch, offset, failed) }
+          withContext(Dispatchers.Main) { say("$imported imported · ${if (size > 0) (offset * 100 / size) else 100}%") }
+          carry = chunk.substring(consumed)
+          if (eof) break
+        }
+      }
+    }
+  }
+  Api.m("imports:setStatus", "importId" to id, "status" to "done")
+  com.echomail.android.ui.haptic(com.echomail.android.ui.Haptic.Confirm)
+  echo("Imported $name", plural(imported, "message"))
+}

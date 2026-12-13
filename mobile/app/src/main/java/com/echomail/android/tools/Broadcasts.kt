@@ -36,6 +36,7 @@ import com.echomail.android.data.os
 import com.echomail.android.data.s
 import com.echomail.android.data.snoozeOptions
 import com.echomail.android.data.str
+import com.echomail.android.data.strs
 import com.echomail.android.data.text
 import com.echomail.android.settings.Loading
 import com.echomail.android.ui.Btn
@@ -75,6 +76,7 @@ fun BroadcastsTool(id: String?) {
   val scope = rememberCoroutineScope()
   val list = live("broadcasts:list")
   var filter by remember { mutableStateOf("all") }
+  var starting by remember { mutableStateOf(false) }
   val all = list.objs
   val shown = when (filter) {
     "drafts" -> all.filter { it.s("status") == "draft" && !it.bool("isTemplate") }
@@ -86,7 +88,8 @@ fun BroadcastsTool(id: String?) {
     "Broadcasts", list?.let { "${all.count { it.s("status") == "sent" }} sent · ${all.count { it.s("status") == "draft" }} drafts" },
     action = "New",
     onAction = {
-      scope.launch { runCatching { Api.m("broadcasts:create").text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
+      if (all.any { it.bool("isTemplate") }) starting = true
+      else scope.launch { runCatching { Api.m("broadcasts:create").text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
     },
     chips = listOf("all" to "All", "drafts" to "Drafts", "sent" to "Sent", "templates" to "Templates"), chip = filter, onChip = { filter = it },
   ) {
@@ -110,6 +113,16 @@ fun BroadcastsTool(id: String?) {
         ) { nav.push(Route.Tool("broadcasts", b.s("id"))) }
       }
     }
+  }
+  // New: a blank one, or a copy of a template (or of anything sent before).
+  Sheet(starting, { starting = false }, title = "Start from", scroll = true) {
+    fun start(from: String?) {
+      starting = false
+      scope.launch { runCatching { Api.m("broadcasts:create", "from" to from).text }.onSuccess { if (it != null) nav.push(Route.Tool("broadcasts", it)) }.onFailure { echo("Couldn’t start one", it.message) } }
+    }
+    SheetRow("Blank", R.drawable.ic_plus) { start(null) }
+    all.filter { it.bool("isTemplate") }.forEach { t -> SheetRow(t.s("name").ifBlank { t.s("subject") }, R.drawable.ic_list, "template") { start(t.s("id")) } }
+    all.filter { !it.bool("isTemplate") && it.s("status") == "sent" }.take(5).forEach { t -> SheetRow(t.s("name").ifBlank { t.s("subject") }, R.drawable.ic_copy, "copy") { start(t.s("id")) } }
   }
 }
 
@@ -163,10 +176,37 @@ private fun BroadcastEditor(id: String) {
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         addresses.forEach { a -> Chip(a.s("address"), on = b.str("fromAddressId") == a.s("id"), mono = true, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "fromAddressId" to a.s("id")) } } }
       }
+      T("Replies go to", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("the From address", on = b.str("replyToAddressId") == null, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "replyToAddressId" to kotlinx.serialization.json.JsonNull) } }
+        addresses.forEach { a -> Chip(a.s("address"), on = b.str("replyToAddressId") == a.s("id"), mono = true, height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "replyToAddressId" to a.s("id")) } } }
+      }
       T("To", size = 12.5f, weight = W.Medium, color = p.inkSoft)
       if (lists.isEmpty()) Note("Make a list in Lists first.")
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         lists.forEach { l -> Chip("${l.s("name")} · ${l.o("counts").int("subscribed")}", on = b.str("listId") == l.s("id"), height = 34.dp) { Api.run { Api.m("broadcasts:save", "id" to id, "listId" to l.s("id")) } } }
+      }
+      // Who on the list: everyone subscribed, or a segment by tag and engagement. The count is live.
+      val listId = b.str("listId")
+      if (listId != null) {
+        val seg = b.o("segment")
+        val tagsOn = seg.strs("tags")
+        val engagement = seg.str("engagement")
+        val allTags = live("lists:contacts", "listId" to listId).obj.strs("tags")
+        val segArg: Any = if (tagsOn.isEmpty() && engagement == null) kotlinx.serialization.json.JsonNull else mapOf("tags" to tagsOn.ifEmpty { null }, "engagement" to engagement)
+        val reach = live("lists:reach", "listId" to listId, "segment" to (if (segArg is kotlinx.serialization.json.JsonNull) null else segArg))?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+        T("Who · ${reach ?: "…"} people${b.str("segmentLabel")?.let { l -> if (l.isNotBlank()) " · $l" else "" } ?: ""}", size = 12.5f, weight = W.Medium, color = p.inkSoft)
+        fun saveSeg(tags: List<String>, eng: String?) {
+          val v: Any = if (tags.isEmpty() && eng == null) kotlinx.serialization.json.JsonNull else mapOf("tags" to tags.ifEmpty { null }, "engagement" to eng)
+          Api.run { Api.m("broadcasts:save", "id" to id, "segment" to v) }
+        }
+        com.echomail.android.ui.Segments(
+          listOf("" to "Everyone", "opened" to "Opened", "clicked" to "Clicked", "notOpened" to "Never opened"),
+          engagement ?: "", { e -> saveSeg(tagsOn, e.ifEmpty { null }) },
+        )
+        if (allTags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          allTags.forEach { t -> Chip(t, on = t in tagsOn, height = 32.dp) { saveSeg(if (t in tagsOn) tagsOn - t else tagsOn + t, engagement) } }
+        }
       }
       Caption("Message", Modifier.padding(top = 8.dp))
       blocks.forEachIndexed { i, blk ->
@@ -194,12 +234,18 @@ private fun BroadcastEditor(id: String) {
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("heading" to "Heading", "text" to "Text", "button" to "Button", "image" to "Image", "divider" to "Divider").forEach { (t, l) -> Pill(l, R.drawable.ic_plus, height = 34.dp) { blocks.add(Block(t)) } }
       }
+      Button("Preview", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) { sheet = "preview" }
       Button("Send test to myself", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp) { sheet = "test" }
       Button("Send now", Modifier.fillMaxWidth(), enabled = subject.isNotBlank() && b.str("listId") != null && b.str("fromAddressId") != null) { sheet = "now" }
       Button("Schedule", Modifier.fillMaxWidth(), kind = Btn.Secondary, height = 46.dp, enabled = subject.isNotBlank() && b.str("listId") != null) { sheet = "later" }
       Button("Save as template", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { Api.run("Saved as a template") { Api.m("broadcasts:save", "id" to id, "isTemplate" to true) } }
       Button("Delete draft", Modifier.fillMaxWidth(), kind = Btn.Ghost, height = 44.dp) { del = true }
     }
+  }
+  // What a reader sees: the blocks as an email, on a light page like most mail apps show it.
+  val postal = live("settings:get").obj.s("postalAddress")
+  Sheet(sheet == "preview", { sheet = null }, title = subject.ifBlank { "Preview" }, scroll = true) {
+    com.echomail.android.screens.MailWebView(previewHtml(blocks, preheader, postal), allowImages = true, dark = false, modifier = Modifier.padding(horizontal = 6.dp))
   }
   Sheet(sheet == "test", { sheet = null }, title = "Send a test") {
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -210,7 +256,8 @@ private fun BroadcastEditor(id: String) {
       }
     }
   }
-  ConfirmSheet(sheet == "now", "Send to ${lists.firstOrNull { it.s("id") == b.str("listId") }?.o("counts").int("subscribed")} people?", "Each person gets their own copy through Resend. It can’t be unsent.", "Send now", onConfirm = {
+  val reachNow = live("lists:reach", "listId" to (b.str("listId") ?: ""), "segment" to b.o("segment"), enabled = b.str("listId") != null)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+  ConfirmSheet(sheet == "now", "Send to ${reachNow ?: lists.firstOrNull { it.s("id") == b.str("listId") }?.o("counts").int("subscribed")} people?", "Each person gets their own copy through Resend. It can’t be unsent.", "Send now", onConfirm = {
     sheet = null
     Api.run { Api.m("broadcasts:save", "id" to id, "name" to name, "subject" to subject, "preheader" to preheader, "blocks" to blocks.map { it.json() }); Api.m("broadcasts:schedule", "id" to id); haptic(Haptic.Confirm); echo("Sending") }
   }, onDismiss = { sheet = null })
@@ -248,4 +295,24 @@ private fun BroadcastReport(id: String, b: JsonObject) {
       }
     } else Loading()
   }
+}
+
+private fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+/** An approximation of the sent email, from the blocks: headings, text, images, buttons, dividers. */
+private fun previewHtml(blocks: List<Block>, preheader: String, postal: String): String {
+  val body = blocks.joinToString("") { b ->
+    when (b.type) {
+      "heading" -> "<h2 style=\"font:600 22px/1.3 sans-serif;margin:24px 0 8px\">${esc(b.text)}</h2>"
+      "text" -> "<p style=\"font:16px/1.6 sans-serif;margin:0 0 14px\">${esc(b.text).replace("\n", "<br>")}</p>"
+      "image" -> if (b.url.isNotBlank()) "<img src=\"${esc(b.url)}\" alt=\"${esc(b.alt)}\" style=\"max-width:100%;border-radius:8px;margin:8px 0\">" else ""
+      "button" -> "<p style=\"margin:18px 0\"><a href=\"${esc(b.href)}\" style=\"display:inline-block;background:#111113;color:#fff;padding:12px 20px;border-radius:999px;font:600 15px sans-serif;text-decoration:none\">${esc(b.label.ifBlank { "Open" })}</a></p>"
+      "divider" -> "<hr style=\"border:0;border-top:1px solid #e7e7ea;margin:20px 0\">"
+      else -> ""
+    }
+  }
+  return "<div style=\"background:#fff;color:#111113;padding:20px;border-radius:16px\">" +
+    (if (preheader.isNotBlank()) "<div style=\"color:#6e6e76;font:12px sans-serif;margin-bottom:12px\">${esc(preheader)}</div>" else "") +
+    body.ifEmpty { "<p style=\"color:#6e6e76\">Add blocks to see them here.</p>" } +
+    "<div style=\"color:#6e6e76;font:12px/1.5 sans-serif;margin-top:28px;border-top:1px solid #e7e7ea;padding-top:12px\">${esc(postal).replace("\n", "<br>")}<br>Unsubscribe</div></div>"
 }

@@ -17,6 +17,10 @@ and follows the design canvas (Overview, Gesture grammar, Haptic language, Catch
     or an API key), password reset, recovery codes.
   - `settings/` and `tools/` the ten settings sections and every tool (aliases, domains, contacts, files, cleanup,
     broadcasts, lists, team).
+  - `data/Notifier.kt` new-mail notifications: a WorkManager check every 15 minutes (`mail:latestInbound`), since
+    there is no push service; `data/Mime.kt` reads .mbox/.eml for imports (a port of `convex/lib/mime.ts`).
+- Phone-only settings (Settings › This phone): notifications, swipe lanes per place, haptics level, appearance.
+  They're kept on the phone (SharedPreferences), not in Convex.
 - `icons/` the canvas icon set; `scripts/icons.py` turns it into `res/drawable/ic_*.xml`.
 
 ## Build locally
