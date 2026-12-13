@@ -275,7 +275,7 @@ fun ComposeScreen(route: Route.Compose) {
       }
       ComposeRow("Subject") { BareField(subject, { subject = it }, "Subject", Modifier.weight(1f), weight = W.Medium, caps = true) }
       BareField(
-        body, { body = it }, "Write here",
+        body, { body = it }, "Write, or type / for snippets",
         Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(horizontal = 20.dp, vertical = 16.dp),
         singleLine = false, ime = ImeAction.Default, caps = true,
       )
@@ -306,6 +306,27 @@ fun ComposeScreen(route: Route.Compose) {
       }
       error?.let { T(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), size = 13f, lineHeight = 19f) }
       Spacer(Modifier.height(20.dp))
+    }
+    // Snippets: type / and a few letters at the start of a word; matching templates and snippets ride above
+    // the keyboard, and picking one replaces the /word with its text.
+    val slash = Regex("(?:^|\\s)/([\\w-]*)$").find(body)
+    val snippets = live("templates:list", enabled = slash != null).objs
+    if (slash != null) {
+      val word = slash.groupValues[1].lowercase()
+      val hits = snippets.filter { it.s("name").lowercase().replace(' ', '-').startsWith(word) || it.s("name").lowercase().contains(word) }.take(6)
+      if (hits.isNotEmpty()) Row(
+        Modifier.fillMaxWidth().background(p.raised).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        hits.forEach { t ->
+          ToolChip(if (t.s("kind") == "template") R.drawable.ic_list else R.drawable.ic_copy, t.s("name")) {
+            val cut = body.length - slash.groupValues[1].length - 1
+            body = body.substring(0, cut) + t.s("body")
+            if (t.s("kind") == "template" && subject.isBlank()) subject = t.s("subject")
+            haptic(Haptic.Select)
+          }
+        }
+      } else if (snippets.isEmpty()) T("No snippets yet: make them in Settings › Writing", Modifier.fillMaxWidth().background(p.raised).padding(horizontal = 20.dp, vertical = 8.dp), size = 12f, color = p.inkFaint)
     }
     // The tool strip rides on the keyboard.
     Row(
