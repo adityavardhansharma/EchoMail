@@ -89,6 +89,7 @@ import type * as sync from "../sync.js";
 import type * as templates from "../templates.js";
 import type * as threads from "../threads.js";
 import type * as usage from "../usage.js";
+import type * as usageActions from "../usageActions.js";
 import type * as users from "../users.js";
 
 import type {
@@ -179,6 +180,7 @@ declare const fullApi: ApiFromModules<{
   templates: typeof templates;
   threads: typeof threads;
   usage: typeof usage;
+  usageActions: typeof usageActions;
   users: typeof users;
 }>;
 

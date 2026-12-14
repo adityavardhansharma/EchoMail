@@ -81,6 +81,11 @@ export function takeUsage(bearer: string): UsageReading | null {
   return u;
 }
 
+/** What withResend will store for this credential, without taking it. */
+export function peekUsage(bearer: string): UsageReading | null {
+  return seenUsage.get(bearer) ?? null;
+}
+
 export async function resendFetch<T>(bearer: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${apiBase()}${path}`, {
     ...init,
@@ -251,6 +256,22 @@ export type SentSummary = { id: string; from: string; to?: string[] | null; cc?:
 export async function listSentPage(bearer: string, o: { limit: number; after?: string }): Promise<Page<SentSummary>> {
   const out = await resendFetch<{ data?: SentSummary[]; has_more?: boolean }>(bearer, `/emails?${pageQuery(o)}`);
   return { data: out.data ?? [], hasMore: !!out.has_more };
+}
+
+/**
+ * Asks Resend for the quota headers with reads only: listing one sent email, then one received email if the first
+ * response had none. Reads don't count toward the email quota (only sending and receiving do), just the rate limit.
+ * Returns whether Resend reported the quota.
+ */
+export async function readQuota(bearer: string): Promise<boolean> {
+  const has = () => {
+    const u = peekUsage(bearer);
+    return u?.dailyUsed !== undefined || u?.monthlyUsed !== undefined;
+  };
+  await resendFetch(bearer, "/emails?limit=1");
+  if (has()) return true;
+  await resendFetch(bearer, "/emails/receiving?limit=1");
+  return has();
 }
 
 export type SentEmail = SentSummary & { html?: string | null; text?: string | null; reply_to?: string[] | null; headers?: Record<string, unknown> | null };
