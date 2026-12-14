@@ -567,7 +567,7 @@ function Window() {
           } else say(r.error);
         });
       if (kind === "later") say(`Scheduled for ${new Date(sendAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`, undo);
-      else say(`Sending in ${Math.max(1, Math.round((sendAt - Date.now()) / 1000))}s`, undo);
+      else say(<SendCountdown at={sendAt} />, undo, Math.max(0, sendAt - Date.now()));
     },
     [cancelSend, say, token],
   );
@@ -1597,6 +1597,18 @@ const Sidebar = memo(function Sidebar({
       </nav>
   );
 });
+
+/** "Sending in 9s", counting down to the send, then "Sent". */
+function SendCountdown({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  const left = Math.ceil((at - now) / 1000);
+  useEffect(() => {
+    if (left <= 0) return;
+    const t = setTimeout(() => setNow(Date.now()), Math.max(50, at - Date.now() - (left - 1) * 1000));
+    return () => clearTimeout(t);
+  }, [at, left, now]);
+  return <>{left > 0 ? `Sending in ${left}s` : "Sent"}</>;
+}
 
 /** The sentence on the echo line. The only part of the window that re-renders when something is said. */
 function EchoLine({ idle }: { idle: ReactNode }) {
