@@ -492,7 +492,7 @@ private fun Message(
         val atts = m.os("attachments").filter { !it.bool("inline") }
         if (atts.isNotEmpty()) {
           FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            atts.forEach { a -> AttachmentChip(a) { openAttachment(ctx, a) } }
+            atts.forEach { a -> AttachmentChip(a, onSave = { saveAttachment(ctx, a) }) { openAttachment(ctx, a) } }
           }
         }
         val reactions = m.os("reactions")
@@ -507,10 +507,10 @@ private fun Message(
 }
 
 @Composable
-fun AttachmentChip(a: JsonObject, onClick: () -> Unit) {
+fun AttachmentChip(a: JsonObject, onSave: (() -> Unit)? = null, onClick: () -> Unit) {
   val p = c
   Row(
-    Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).border(1.dp, p.line, RoundedCornerShape(17.dp)).press(onClick = onClick).padding(horizontal = 12.dp),
+    Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).border(1.dp, p.line, RoundedCornerShape(17.dp)).combinedPress(onClick, onSave).padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
@@ -520,21 +520,56 @@ fun AttachmentChip(a: JsonObject, onClick: () -> Unit) {
   }
 }
 
-/** Opens an attachment from its signed URL; asks the server for one when the payload didn't carry it. */
+/** A short-lived link to an attachment: the one the payload carried, else a fresh one from files.signedUrls. */
+suspend fun attachmentUrl(a: JsonObject, download: Boolean): String? {
+  (if (download) a.str("downloadUrl") ?: a.str("url") else a.str("url") ?: a.str("downloadUrl"))?.let { return it }
+  val r = Api.a("files:signedUrls", "attachmentIds" to listOf(a.s("id")), "download" to download).obj
+  Api.errorOf(r ?: JsonObject(emptyMap()))?.let { throw com.echomail.android.data.ConvexException(it) }
+  return r.o("urls").str(a.s("id"))
+}
+
+private val fileHttp by lazy { okhttp3.OkHttpClient() }
+
+/**
+ * Opens an attachment in the app that handles its type: it's downloaded to the app's cache first (the links
+ * expire in minutes, and viewers handle a local file better than a URL), then shared with that app.
+ */
 fun openAttachment(ctx: android.content.Context, a: JsonObject) {
-  val url = a.str("downloadUrl") ?: a.str("url")
-  if (url != null) {
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    return
-  }
-  if (a.str("status") != "stored") {
-    echo("Still arriving", "This attachment hasn’t finished storing yet.")
-    return
-  }
   Api.run {
-    val r = Api.q("files:signedUrls", "attachmentIds" to listOf(a.s("id")), "download" to true).obj
-    val u = r?.let { o -> (o.o("urls") ?: o).let { it[a.s("id")] }?.let { v -> (v as? JsonObject)?.str("url") ?: (v as? kotlinx.serialization.json.JsonPrimitive)?.content } }
-    if (u != null) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else echo("Couldn’t open it", "Try again in a moment.")
+    echo("Opening ${a.s("filename", "the file")}…", ms = 20_000)
+    val url = attachmentUrl(a, download = true) ?: throw com.echomail.android.data.ConvexException("This file isn’t stored yet. Try again in a moment.")
+    val name = a.s("filename", "attachment").replace(Regex("[/\\\\:*?\"<>|]"), "_")
+    val dir = java.io.File(ctx.cacheDir, "attachments/${a.s("id")}").apply { mkdirs() }
+    val file = java.io.File(dir, name)
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      if (!file.exists() || file.length() == 0L) {
+        fileHttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+          if (!r.isSuccessful) throw com.echomail.android.data.ConvexException("The download failed (${r.code}).")
+          file.outputStream().use { out -> r.body!!.byteStream().copyTo(out) }
+        }
+      }
+    }
+    com.echomail.android.ui.Echo.clear()
+    val type = a.str("contentType") ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(Intent.createChooser(view, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+      .onFailure { echo("No app here opens this kind of file", name) }
+  }
+}
+
+/** Saves an attachment to the phone's Downloads folder with the system download manager (it shows progress). */
+fun saveAttachment(ctx: android.content.Context, a: JsonObject) {
+  Api.run {
+    val url = attachmentUrl(a, download = true) ?: throw com.echomail.android.data.ConvexException("This file isn’t stored yet. Try again in a moment.")
+    val name = a.s("filename", "attachment").replace(Regex("[/\\\\:*?\"<>|]"), "_")
+    val req = android.app.DownloadManager.Request(Uri.parse(url))
+      .setTitle(name)
+      .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+      .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
+    (ctx.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(req)
+    haptic(Haptic.Confirm)
+    echo("Saving to Downloads", name)
   }
 }
 

@@ -202,7 +202,8 @@ fun FilesTool() {
     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       T(f.s("filename"), size = 17f, weight = W.Semi)
       T("${bytes(f.long("size"))} · ${if (f.s("direction") == "out") "you sent it" else "from " + (f.o("from").str("name") ?: f.o("from").s("address"))} · ${shortTime(f.long("date"))}", size = 11.5f, mono = true, color = p.inkFaint)
-      SheetRow("Open", R.drawable.ic_download) { open = null; openAttachment(ctx, JsonObject(f + mapOf("status" to kotlinx.serialization.json.JsonPrimitive("stored")))) }
+      SheetRow("Open", R.drawable.ic_file) { open = null; openAttachment(ctx, f) }
+      SheetRow("Save to Downloads", R.drawable.ic_download) { open = null; com.echomail.android.screens.saveAttachment(ctx, f) }
       SheetRow("Go to the email", R.drawable.ic_mail, f.s("subject")) { open = null; nav.push(Route.Thread(f.s("threadId"))) }
     }
   }
