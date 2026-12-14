@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayKey, planOf, readUsage, untilUtcMidnight, warning } from "./usage";
+import { dayKey, nextPlan, planOf, readUsage, untilUtcMidnight, warning } from "./usage";
 
 const h = (o: Record<string, string>) => new Headers(o);
 
@@ -18,8 +18,15 @@ describe("Resend usage headers", () => {
     expect(readUsage(h({ "x-resend-monthly-quota": "abc", "ratelimit-limit": "5" }))).toEqual({ rateLimit: 5 });
   });
   it("tells Free from paid by the daily header", () => {
-    expect(planOf({ dailyUsed: 3, monthlyUsed: 40 })).toBe("free");
-    expect(planOf({ monthlyUsed: 40 })).toBe("paid");
+    expect(nextPlan(undefined, { dailyUsed: 3, monthlyUsed: 40 })).toBe("free");
+    expect(nextPlan(undefined, { monthlyUsed: 40, fromSend: true })).toBe("paid");
+    expect(nextPlan("paid", { dailyUsed: 0 })).toBe("free");
+  });
+  it("doesn't call Free paid when a response just lacks the daily header", () => {
+    expect(nextPlan(undefined, { monthlyUsed: 40 })).toBeUndefined();
+    expect(nextPlan("free", { monthlyUsed: 40, rateLimit: 2 })).toBe("free");
+    expect(planOf({ plan: "free" })).toBe("free");
+    expect(planOf({ dailyUsed: 3 })).toBe("free");
     expect(planOf({})).toBe("unknown");
   });
   it("uses UTC days and finds the next reset", () => {

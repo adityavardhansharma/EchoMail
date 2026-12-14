@@ -4,7 +4,7 @@ import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { maybeUser } from "./lib/auth";
-import { dayKey, FREE, monthKey, planOf, untilUtcMidnight, warning } from "./lib/usage";
+import { dayKey, FREE, monthKey, nextPlan, planOf, untilUtcMidnight, warning } from "./lib/usage";
 
 export const record = internalMutation({
   args: {
@@ -14,6 +14,7 @@ export const record = internalMutation({
     rateLimit: v.optional(v.number()),
     rateRemaining: v.optional(v.number()),
     rateReset: v.optional(v.number()),
+    fromSend: v.optional(v.boolean()),
     stopped: v.optional(v.union(v.literal("daily"), v.literal("monthly"))),
   },
   handler: async (ctx, { connectionId, rateReset: _reset, stopped, ...seen }) => {
@@ -31,6 +32,7 @@ export const record = internalMutation({
       monthlyUsed: seen.monthlyUsed ?? (prev?.month === month ? prev.monthlyUsed : undefined),
       rateLimit: seen.rateLimit ?? prev?.rateLimit,
       rateRemaining: seen.rateRemaining ?? prev?.rateRemaining,
+      plan: nextPlan(prev?.plan ?? (prev?.dailyUsed !== undefined ? "free" : undefined), seen),
       stopped: stopped
         ? { kind: stopped, at: now }
         : prev?.stopped && (prev.stopped.kind === "daily" ? dayKey(prev.stopped.at) === day : monthKey(prev.stopped.at) === month)
@@ -46,6 +48,7 @@ export const record = internalMutation({
         prev.month === next.month &&
         prev.dailyUsed === next.dailyUsed &&
         prev.monthlyUsed === next.monthlyUsed &&
+        prev.plan === next.plan &&
         JSON.stringify(prev.stopped ?? null) === JSON.stringify(next.stopped ?? null);
       if (sameQuota && now - prev.at < 3_600_000) return;
       await ctx.db.patch(prev._id, next);
@@ -67,7 +70,7 @@ export const get = query({
     const now = Date.now();
     const today = u?.day === dayKey(now) ? u.dailyUsed : undefined;
     const month = u?.month === monthKey(now) ? u.monthlyUsed : undefined;
-    const plan = planOf({ dailyUsed: u?.dailyUsed, monthlyUsed: u?.monthlyUsed });
+    const plan = u ? planOf(u) : "unknown";
     const files = await ctx.db.query("attachments").withIndex("by_user", (q) => q.eq("userId", userId)).take(STORAGE_SCAN);
     return {
       plan,

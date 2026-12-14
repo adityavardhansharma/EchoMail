@@ -225,6 +225,8 @@ export default defineSchema({
     monthlyUsed: v.optional(v.number()),
     rateLimit: v.optional(v.number()),
     rateRemaining: v.optional(v.number()),
+    // Free or paid, kept across days: concluded from the daily header (Free) or a send without it (paid).
+    plan: v.optional(v.union(v.literal("free"), v.literal("paid"))),
     // Resend refused a call for quota: daily (Free, until UTC midnight) or monthly (until the cycle resets).
     stopped: v.optional(v.object({ kind: v.union(v.literal("daily"), v.literal("monthly")), at: v.number() })),
     at: v.number(),
