@@ -433,8 +433,9 @@ fun ToolRow(
   bar: Float? = null,
   faded: Boolean = false,
   strike: Boolean = false,
-  onClick: (() -> Unit)? = null,
   onLongClick: (() -> Unit)? = null,
+  // Last, so a trailing lambda is the tap. (It was onLongClick: every ToolRow { ... } only answered a long press.)
+  onClick: (() -> Unit)? = null,
 ) {
   val p = c
   Row(
