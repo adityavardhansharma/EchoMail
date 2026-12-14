@@ -32,7 +32,10 @@ export const record = internalMutation({
       monthlyUsed: seen.monthlyUsed ?? (prev?.month === month ? prev.monthlyUsed : undefined),
       rateLimit: seen.rateLimit ?? prev?.rateLimit,
       rateRemaining: seen.rateRemaining ?? prev?.rateRemaining,
-      plan: nextPlan(prev?.plan ?? (prev?.dailyUsed !== undefined ? "free" : undefined), seen),
+      ...(() => {
+        const p = nextPlan({ plan: prev?.plan ?? (prev?.dailyUsed !== undefined ? "free" : undefined), hint: prev?.paidHint }, seen, day);
+        return { plan: p.plan, paidHint: p.hint };
+      })(),
       stopped: stopped
         ? { kind: stopped, at: now }
         : prev?.stopped && (prev.stopped.kind === "daily" ? dayKey(prev.stopped.at) === day : monthKey(prev.stopped.at) === month)
@@ -49,6 +52,7 @@ export const record = internalMutation({
         prev.dailyUsed === next.dailyUsed &&
         prev.monthlyUsed === next.monthlyUsed &&
         prev.plan === next.plan &&
+        prev.paidHint === next.paidHint &&
         JSON.stringify(prev.stopped ?? null) === JSON.stringify(next.stopped ?? null);
       if (sameQuota && now - prev.at < 3_600_000) return;
       await ctx.db.patch(prev._id, next);

@@ -18,16 +18,24 @@ describe("Resend usage headers", () => {
     expect(readUsage(h({ "x-resend-monthly-quota": "abc", "ratelimit-limit": "5" }))).toEqual({ rateLimit: 5 });
   });
   it("tells Free from paid by the daily header", () => {
-    expect(nextPlan(undefined, { dailyUsed: 3, monthlyUsed: 40 })).toBe("free");
-    expect(nextPlan(undefined, { monthlyUsed: 40, fromSend: true })).toBe("paid");
-    expect(nextPlan("paid", { dailyUsed: 0 })).toBe("free");
+    expect(nextPlan({}, { dailyUsed: 3, monthlyUsed: 40 }, "d1")).toEqual({ plan: "free" });
+    expect(nextPlan({}, { monthlyUsed: 40, fromSend: true }, "d1")).toEqual({ plan: "paid" });
+    expect(nextPlan({ plan: "paid" }, { dailyUsed: 0 }, "d1")).toEqual({ plan: "free" });
   });
   it("doesn't call Free paid when a response just lacks the daily header", () => {
-    expect(nextPlan(undefined, { monthlyUsed: 40 })).toBeUndefined();
-    expect(nextPlan("free", { monthlyUsed: 40, rateLimit: 2 })).toBe("free");
+    expect(nextPlan({}, { monthlyUsed: 40 }, "d1")).toEqual({});
+    expect(nextPlan({ plan: "free" }, { monthlyUsed: 40, rateLimit: 2 }, "d1")).toEqual({ plan: "free" });
     expect(planOf({ plan: "free" })).toBe("free");
     expect(planOf({ dailyUsed: 3 })).toBe("free");
     expect(planOf({})).toBe("unknown");
+  });
+  it("needs sends without the daily header on two days to move Free to paid", () => {
+    const send = { monthlyUsed: 40, fromSend: true };
+    const d1 = nextPlan({ plan: "free" }, send, "d1");
+    expect(d1).toEqual({ plan: "free", hint: "d1" });
+    expect(nextPlan(d1, send, "d1")).toEqual({ plan: "free", hint: "d1" });
+    expect(nextPlan(d1, { dailyUsed: 5 }, "d1")).toEqual({ plan: "free" });
+    expect(nextPlan(d1, send, "d2")).toEqual({ plan: "paid" });
   });
   it("uses UTC days and finds the next reset", () => {
     expect(dayKey(Date.UTC(2026, 11, 1, 23, 59))).toBe("2026-12-01");

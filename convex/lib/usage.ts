@@ -8,7 +8,7 @@ export type UsageReading = {
   rateRemaining?: number;
   /** Seconds until the rate window resets. */
   rateReset?: number;
-  /** The reading includes a successful send (POST /emails), the one response that always carries the quota headers. */
+  /** The reading includes a successful send (POST /emails), where Resend reports the sending quota. */
   fromSend?: boolean;
 };
 
@@ -38,14 +38,21 @@ export function readUsage(h: HeaderBag): UsageReading | null {
 export type Plan = "free" | "paid" | "unknown";
 
 /**
- * The daily header is only sent on Free, but not every response carries it (other endpoints, a new UTC day before
- * the first send), so a missing daily header alone doesn't mean paid. Free is concluded from any daily header;
- * paid only from a send that came back with the monthly header and no daily one. Otherwise the last verdict stands.
+ * The daily header is only sent on Free, but not every response carries it (other endpoints), so a missing daily
+ * header alone doesn't mean paid. Free is concluded from any daily header. Paid needs sends without it: at once when
+ * nothing said Free, and for an account last seen on Free, on two different UTC days with no daily header in between
+ * (an upgrade), so one odd response can't flip it. `hint` is the UTC day of the first such send.
  */
-export function nextPlan(prev: "free" | "paid" | undefined, seen: UsageReading): "free" | "paid" | undefined {
-  if (seen.dailyUsed !== undefined) return "free";
-  if (seen.fromSend && seen.monthlyUsed !== undefined) return "paid";
-  return prev;
+export function nextPlan(
+  prev: { plan?: "free" | "paid"; hint?: string },
+  seen: UsageReading,
+  day: string,
+): { plan?: "free" | "paid"; hint?: string } {
+  if (seen.dailyUsed !== undefined) return { plan: "free" };
+  if (!seen.fromSend || seen.monthlyUsed === undefined) return prev;
+  if (prev.plan !== "free") return { plan: "paid" };
+  if (prev.hint && prev.hint !== day) return { plan: "paid" };
+  return { plan: "free", hint: prev.hint ?? day };
 }
 
 /** The stored verdict; rows from before it was stored count as Free if they saw the daily header. */
