@@ -34,7 +34,9 @@ describe("Resend usage headers", () => {
     const d1 = nextPlan({ plan: "free" }, send, "d1");
     expect(d1).toEqual({ plan: "free", hint: "d1" });
     expect(nextPlan(d1, send, "d1")).toEqual({ plan: "free", hint: "d1" });
-    expect(nextPlan(d1, { dailyUsed: 5 }, "d1")).toEqual({ plan: "free" });
+    const reset = nextPlan(d1, { dailyUsed: 5 }, "d1");
+    expect(reset).toEqual({ plan: "free" });
+    expect(nextPlan(reset, send, "d2")).toEqual({ plan: "free", hint: "d2" });
     expect(nextPlan(d1, send, "d2")).toEqual({ plan: "paid" });
   });
   it("uses UTC days and finds the next reset", () => {
