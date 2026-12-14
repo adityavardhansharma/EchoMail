@@ -87,6 +87,7 @@ export async function resendFetch<T>(bearer: string, path: string, init: Request
     headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json", Accept: "application/json", ...(init.headers ?? {}) },
   });
   const usage = readUsage(res.headers);
+  if (usage && res.ok && (init.method ?? "GET").toUpperCase() === "POST" && /^\/emails(\/batch)?(\?|$)/.test(path)) usage.fromSend = true;
   if (usage) seenUsage.set(bearer, { ...seenUsage.get(bearer), ...Object.fromEntries(Object.entries(usage).filter(([, v]) => v !== undefined)) });
   if (!res.ok) throw await readError(res);
   return (await res.json()) as T;

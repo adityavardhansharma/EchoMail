@@ -8,6 +8,8 @@ export type UsageReading = {
   rateRemaining?: number;
   /** Seconds until the rate window resets. */
   rateReset?: number;
+  /** The reading includes a successful send (POST /emails), the one response that always carries the quota headers. */
+  fromSend?: boolean;
 };
 
 /** Free-plan limits, used when the daily header shows the account is on Free. */
@@ -35,11 +37,20 @@ export function readUsage(h: HeaderBag): UsageReading | null {
 
 export type Plan = "free" | "paid" | "unknown";
 
-/** The daily header only exists on Free. Without any quota header yet, we can't tell. */
-export function planOf(seen: { dailyUsed?: number; monthlyUsed?: number }): Plan {
+/**
+ * The daily header is only sent on Free, but not every response carries it (other endpoints, a new UTC day before
+ * the first send), so a missing daily header alone doesn't mean paid. Free is concluded from any daily header;
+ * paid only from a send that came back with the monthly header and no daily one. Otherwise the last verdict stands.
+ */
+export function nextPlan(prev: "free" | "paid" | undefined, seen: UsageReading): "free" | "paid" | undefined {
   if (seen.dailyUsed !== undefined) return "free";
-  if (seen.monthlyUsed !== undefined) return "paid";
-  return "unknown";
+  if (seen.fromSend && seen.monthlyUsed !== undefined) return "paid";
+  return prev;
+}
+
+/** The stored verdict; rows from before it was stored count as Free if they saw the daily header. */
+export function planOf(u: { plan?: "free" | "paid"; dailyUsed?: number }): Plan {
+  return u.plan ?? (u.dailyUsed !== undefined ? "free" : "unknown");
 }
 
 /** UTC day and month keys: Resend's daily quota resets at midnight UTC. */
