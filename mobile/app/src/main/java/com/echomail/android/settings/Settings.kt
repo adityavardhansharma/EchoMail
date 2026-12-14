@@ -441,10 +441,34 @@ private fun Usage() {
   val s = live("settings:get").obj
   if (u == null || s == null) return Loading()
   val line = s.int("usageWarnAt", 80)
+  val scope = rememberCoroutineScope()
+  var checking by remember { mutableStateOf(false) }
+  // A read, not a send: Resend counts emails toward the quota, not API calls.
+  fun check() {
+    checking = true
+    scope.launch {
+      try {
+        val r = Api.a("usageActions:refresh").obj
+        echo(
+          when {
+            r == null -> "Couldn’t reach Resend"
+            !r.bool("ok") -> r.str("error") ?: "Couldn’t reach Resend"
+            r.bool("reported") -> "Usage refreshed from Resend"
+            else -> "Resend didn’t report usage on that check. It updates with your next send."
+          },
+        )
+      } catch (e: Exception) {
+        echo(e.message ?: "Couldn’t reach Resend")
+      } finally {
+        checking = false
+      }
+    }
+  }
   Card(Modifier.padding(horizontal = 16.dp), padding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       T("Plan detected from Resend", Modifier.weight(1f), size = 12f, color = c.inkFaint)
       T(when (u.str("plan")) { "free" -> "Free"; "paid" -> "Paid"; else -> "Not seen yet" }, size = 12f, mono = true)
+      Button("Refresh", kind = Btn.Secondary, busy = checking, height = 34.dp) { check() }
     }
     val daily = u.o("daily")
     if (daily != null) {
@@ -458,7 +482,7 @@ private fun Usage() {
         T("■ used", size = 11.5f, color = c.inkFaint)
         T("□ past your warning line", size = 11.5f, color = c.inkFaint)
       }
-    } else T(if (u.str("plan") == "paid") "Paid plans have no daily cap." else "Nothing measured yet. Usage shows up after EchoMail’s next call to Resend.", Modifier.padding(top = 10.dp), size = 12.5f, color = c.inkSoft, lineHeight = 19f)
+    } else T(if (u.str("plan") == "paid") "Paid plans have no daily cap." else "Nothing measured yet. Tap Refresh, or usage shows up after EchoMail’s next call to Resend.", Modifier.padding(top = 10.dp), size = 12.5f, color = c.inkSoft, lineHeight = 19f)
     u.o("monthly")?.let { m ->
       Spacer(Modifier.height(12.dp))
       T("This month: ${m.int("used")}${m.num("limit")?.let { " of ${it.toInt()}" } ?: ""}", size = 13f)
