@@ -1,5 +1,6 @@
 "use node";
-// Settings › Usage and limits › Refresh: asks Resend for the quota without sending or receiving anything.
+// Asks Resend for the quota with reads only. No longer shown in the apps (reads carry no quota headers); kept for
+// the first 0.4.5 builds, which call it.
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { caller } from "./lib/actionUser";

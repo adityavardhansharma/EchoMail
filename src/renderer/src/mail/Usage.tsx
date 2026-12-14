@@ -1,10 +1,8 @@
 // Settings › Usage and limits. Limits stay out of sight everywhere else until usage passes the line picked here.
-import { useState } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { ago, fileSize } from "../lib/format";
 import { useMail } from "../lib/mail";
-import { Button } from "../ui/kit";
 
 const fmt = (n: number) => n.toLocaleString();
 
@@ -39,22 +37,7 @@ export function UsageSection() {
   const u = useQuery(api.usage.get, { sessionToken: token });
   const s = useQuery(api.settings.get, { sessionToken: token });
   const update = useMutation(api.settings.update);
-  const refreshUsage = useAction(api.usageActions.refresh);
-  const [checking, setChecking] = useState(false);
   if (!u || !s) return null;
-
-  // A read, not a send: Resend counts emails toward the quota, not API calls.
-  const check = async () => {
-    setChecking(true);
-    try {
-      const r = await attempt(() => refreshUsage({ sessionToken: token }));
-      if (!r) return;
-      if (!r.ok) say(r.error);
-      else say(r.reported ? "Usage refreshed from Resend" : "Resend didn't report usage on that check. It updates with your next send.");
-    } finally {
-      setChecking(false);
-    }
-  };
   const line = s.usageWarnAt ?? 80;
 
   return (
@@ -65,9 +48,6 @@ export function UsageSection() {
           <span className="tg x">{u.plan === "free" ? "Free" : u.plan === "paid" ? "Paid" : "Not seen yet"}</span>
           <span className="flex-1" />
           {u.daily && <span className="mono">resets in {duration(u.daily.resetsIn)}</span>}
-          <Button className="s" busy={checking} onClick={() => void check()} title="Ask Resend for current usage. Doesn't use any of your quota.">
-            Refresh
-          </Button>
         </div>
         {u.daily ? (
           <>
@@ -95,7 +75,7 @@ export function UsageSection() {
           <p className="m-0 mt-3 text-[12.5px] leading-[19px] text-ink-soft">
             {u.plan === "paid"
               ? "Paid plans have no daily cap. Resend reports this month's use, below."
-              : "Nothing measured yet. Press Refresh, or usage shows up after EchoMail's next call to Resend."}
+              : "Nothing measured yet. Usage shows up after EchoMail's next call to Resend: sending, receiving or checking a domain."}
           </p>
         )}
         {u.stopped && (

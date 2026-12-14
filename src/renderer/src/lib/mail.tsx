@@ -20,7 +20,8 @@ export type Echo = { text: ReactNode; undo?: () => void; at: number };
 
 type MailApi = {
   token: string;
-  say(text: ReactNode, undo?: () => void): void;
+  /** `undoMs` is how long Undo stays (default 12 s); the sentence clears a few seconds after. */
+  say(text: ReactNode, undo?: () => void, undoMs?: number): void;
   /** Runs `fn`, turning ConvexErrors into an echo instead of a crash. */
   attempt<T>(fn: () => Promise<T>): Promise<T | undefined>;
   move(ids: ThreadId[], folder: Folder, opts?: { from?: Folder; label?: string; mouse?: string }): Promise<void>;
@@ -132,14 +133,22 @@ export function MailProvider({ children }: { children: ReactNode }) {
   // What Z undoes: the echo's undo while it still shows one.
   const undoRef = useRef<(() => void) | undefined>(undefined);
 
-  const say = useCallback((text: ReactNode, undo?: () => void) => {
+  const say = useCallback((text: ReactNode, undo?: () => void, undoMs?: number) => {
     undoRef.current = undo;
-    setEcho({ text, undo, at: Date.now() });
+    const at = Date.now();
+    setEcho({ text, undo, at });
     if (timer.current) clearTimeout(timer.current);
+    const clear = () => setEcho((e) => (e?.at === at ? null : e));
+    if (!undo) {
+      timer.current = setTimeout(clear, 6_000);
+      return;
+    }
+    // Undo goes first; the sentence stays a moment longer without it, then clears.
     timer.current = setTimeout(() => {
       undoRef.current = undefined;
-      setEcho((e) => (e?.undo ? { ...e, undo: undefined } : null));
-    }, undo ? 12_000 : 6_000);
+      setEcho((e) => (e?.at === at ? { ...e, undo: undefined } : e));
+      timer.current = setTimeout(clear, 4_000);
+    }, undoMs ?? 12_000);
   }, []);
   const undoLast = useCallback(() => undoRef.current?.(), []);
 
