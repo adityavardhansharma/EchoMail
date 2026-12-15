@@ -1,10 +1,12 @@
 package com.echomail.android
 
 import android.os.Bundle
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.echomail.android.screens.WebViewPool
 import com.echomail.android.ui.EchoTheme
 import com.echomail.android.ui.Haptics
 
@@ -17,6 +19,11 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     Haptics.attach(this)
     takeOpen(intent)
+    // Pre-warm one Chromium WebView once the first frame settles so opening the first HTML email is instant.
+    Looper.myQueue().addIdleHandler {
+      WebViewPool.prewarm(applicationContext)
+      false
+    }
     setContent {
       EchoTheme {
         // Status and gesture bar icons follow the app's own light or dark, not only the system's.
