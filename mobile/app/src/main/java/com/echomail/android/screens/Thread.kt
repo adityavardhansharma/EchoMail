@@ -481,7 +481,15 @@ private fun Message(
         when {
           html != null -> {
             val inline = m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") }
-            MailWebView(mailDocument(html, p, inline), allowImages = showImages, dark = p.dark, onMailto = onMailto)
+            val snippet = m.s("snippet")
+            MailWebView(
+              doc = mailDocument(html, p, inline),
+              allowImages = showImages,
+              dark = p.dark,
+              messageId = m.s("id"),
+              placeholder = if (snippet.isNotBlank()) ({ T(snippet, size = 15f, color = p.inkSoft, lineHeight = 24f) }) else null,
+              onMailto = onMailto,
+            )
           }
           text != null -> PlainTextBody(text, onMailto = onMailto)
           else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
