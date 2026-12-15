@@ -104,6 +104,7 @@ object ThreadStore {
     head = parsed.first
     ready.value = true
     bump(save = false)
+    ThreadPrefetcher.hydrateTop(select(Box.Inbox).take(20).map { it.id })
   }
 
   private suspend fun firstPage(t: String) {
@@ -116,6 +117,7 @@ object ThreadStore {
     cursor = res.str("continueCursor")
     ready.value = true
     bump()
+    ThreadPrefetcher.hydrateTop(select(Box.Inbox).take(20).map { it.id })
   }
 
   /** Follows the change log: each answer moves `after` to the new head and asks again. */
