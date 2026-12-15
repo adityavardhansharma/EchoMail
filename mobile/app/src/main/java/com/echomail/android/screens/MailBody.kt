@@ -141,6 +141,11 @@ fun MailWebView(doc: String, allowImages: Boolean, dark: Boolean, modifier: Modi
         }
       }
     },
+    // Free the WebView's renderer and graphics memory as soon as its message leaves the screen.
+    onRelease = { w ->
+      w.stopLoading()
+      w.destroy()
+    },
     update = { w ->
       w.settings.blockNetworkImage = !allowImages
       w.settings.loadsImagesAutomatically = true

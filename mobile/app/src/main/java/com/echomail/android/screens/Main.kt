@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -156,6 +157,19 @@ fun MainScreen(route: Route.Main) {
   var tab by remember { mutableStateOf<String?>(null) }
   val expanded = remember { mutableStateListOf<String>() }
   val listState = rememberLazyListState()
+
+  // Rows slide only right after the user's own edit (a swipe, Done, opening a bundle). Changes that arrive from
+  // sync while scrolling must not animate: rows gliding to new places mid-scroll read as the list moving against
+  // the finger, with bare background where they were.
+  val edits by ThreadStore.edits.collectAsState()
+  var moving by remember { mutableStateOf(false) }
+  val firstRun = remember { booleanArrayOf(true) }
+  LaunchedEffect(edits, expanded.size) {
+    if (firstRun[0]) { firstRun[0] = false; return@LaunchedEffect }
+    moving = true
+    delay(900)
+    moving = false
+  }
 
   LaunchedEffect(place, Places.addressId, Places.senderInbox, Places.label) {
     sel.clear()
@@ -329,13 +343,13 @@ fun MainScreen(route: Route.Main) {
           val group = shown.filter { it.kind == k }
           if (group.isNotEmpty()) {
             item("h-${k.key}") { Caption("${k.label} · ${group.count { it.unread }} unread") }
-            rowItems(group, place, sel, ::open, ::toggle, ::onAct)
+            rowItems(group, place, sel, ::open, ::toggle, ::onAct, moving)
           }
         }
       } else if (place == Place.Inbox && viewMode == "classic" && bundlesOn && senderRows == null && Places.label == null) {
-        bundled(shown, expanded, place, sel, ::open, ::toggle, ::onAct)
+        bundled(shown, expanded, place, sel, ::open, ::toggle, ::onAct, moving)
       } else {
-        rowItems(shown, place, sel, ::open, ::toggle, ::onAct)
+        rowItems(shown, place, sel, ::open, ::toggle, ::onAct, moving)
       }
       if (ThreadStore.canLoadOlder && senderRows == null) item("more") {
         Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { com.echomail.android.ui.Spinner() }
@@ -505,6 +519,11 @@ private fun HeaderButton(icon: Int, onClick: () -> Unit) {
   }
 }
 
+/** A row's add, remove and move animation: on only while [moving], otherwise rows jump straight to their place. */
+private fun LazyItemScope.rowMotion(moving: Boolean): Modifier =
+  if (moving) Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260, easing = com.echomail.android.ui.Emphasized), fadeOutSpec = tween(160))
+  else Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+
 private fun LazyListScope.rowItems(
   rows: List<SyncRow>,
   place: Place,
@@ -512,9 +531,10 @@ private fun LazyListScope.rowItems(
   open: (SyncRow) -> Unit,
   toggle: (SyncRow) -> Unit,
   onAct: (SyncRow, Act) -> Unit,
+  moving: Boolean,
 ) {
   items(rows, key = { it.id }) { r ->
-    Box(Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260, easing = com.echomail.android.ui.Emphasized), fadeOutSpec = tween(160))) {
+    Box(rowMotion(moving)) {
       MailRow(r, place, selMode = sel.isNotEmpty(), selected = r.id in sel, onOpen = { open(r) }, onSelect = { toggle(r) }, onAct = { onAct(r, it) })
     }
   }
@@ -532,6 +552,7 @@ private fun LazyListScope.bundled(
   open: (SyncRow) -> Unit,
   toggle: (SyncRow) -> Unit,
   onAct: (SyncRow, Act) -> Unit,
+  moving: Boolean,
 ) {
   val groups = rows.filter { it.kind != Kind.Person }.groupBy { it.participants.firstOrNull()?.address ?: it.id }.filterValues { it.size >= 2 }
   val firstOf = groups.mapValues { it.value.first().id }
@@ -540,21 +561,21 @@ private fun LazyListScope.bundled(
     val g = inGroup[r.id]
     if (g == null) {
       item(key = r.id) {
-        Box(Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260, easing = com.echomail.android.ui.Emphasized), fadeOutSpec = tween(160))) {
+        Box(rowMotion(moving)) {
           MailRow(r, place, sel.isNotEmpty(), r.id in sel, { open(r) }, { toggle(r) }, { onAct(r, it) })
         }
       }
     } else if (firstOf[g] == r.id) {
       val members = groups.getValue(g)
       item(key = "bundle-$g") {
-        Box(Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260), fadeOutSpec = tween(160))) {
+        Box(rowMotion(moving)) {
           BundleRow(members, open = g in expanded, onToggle = { if (g in expanded) expanded.remove(g) else expanded.add(g) }, onDoneAll = { Actions.act(members.map { it.id }, Act.Done) })
         }
       }
       if (g in expanded) {
         members.forEach { m ->
           item(key = m.id) {
-            Box(Modifier.animateItem().padding(start = 18.dp)) {
+            Box(rowMotion(moving).padding(start = 18.dp)) {
               MailRow(m, place, sel.isNotEmpty(), m.id in sel, { open(m) }, { toggle(m) }, { onAct(m, it) })
             }
           }

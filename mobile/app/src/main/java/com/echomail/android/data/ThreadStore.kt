@@ -45,6 +45,8 @@ object ThreadStore {
   /** Bumps on every change; lists recompute from it. */
   val version: StateFlow<Int> = _version
   val ready = MutableStateFlow(false)
+  /** Bumps on the user's own edits only (not sync), so lists animate those and nothing else. */
+  val edits = MutableStateFlow(0)
 
   fun init(context: Context) {
     file = File(context.filesDir, FILE)
@@ -160,9 +162,15 @@ object ThreadStore {
     saveJob = scope.launch {
       delay(1_500)
       if (token == null) return@launch
-      val keep = rows.values.sortedByDescending { it.lastMessageAt }.take(KEEP_ON_PHONE).map { it.toJson() }
-      val text = args("head" to head, "rows" to JsonArray(keep)).encode()
-      withContext(Dispatchers.IO) { runCatching { file.writeText(text) } }
+      // Copy on the main thread (rows is only touched there); sort, encode and write off it, so a save never
+      // stalls a scroll.
+      val all = rows.values.toList()
+      val h = head
+      withContext(Dispatchers.Default) {
+        val keep = all.sortedByDescending { it.lastMessageAt }.take(KEEP_ON_PHONE).map { it.toJson() }
+        val text = args("head" to h, "rows" to JsonArray(keep)).encode()
+        runCatching { file.writeText(text) }
+      }
     }
   }
 
@@ -173,11 +181,13 @@ object ThreadStore {
   fun patch(ids: Collection<String>, edit: (SyncRow) -> SyncRow) {
     for (id in ids) rows[id]?.let { rows[id] = edit(it) }
     bump()
+    edits.value++
   }
 
   fun restore(list: Collection<SyncRow>) {
     list.forEach { rows[it.id] = it }
     bump()
+    edits.value++
   }
 
   /** The rows of one place, newest first. */
