@@ -90,12 +90,14 @@ object ThreadStore {
   }
 
   private suspend fun readDisk() {
-    val saved = withContext(Dispatchers.IO) { runCatching { parseJson(file.readText()) as? JsonObject }.getOrNull() } ?: return
-    val list = saved.os("rows").map(SyncRow::of)
-    if (list.isEmpty()) return
+    val parsed = withContext(Dispatchers.IO) {
+      val saved = runCatching { parseJson(file.readText()) as? JsonObject }.getOrNull() ?: return@withContext null
+      val list = saved.os("rows").map(SyncRow::of)
+      if (list.isEmpty()) null else Pair(saved.long("head"), list)
+    } ?: return
     rows.clear()
-    list.forEach { rows[it.id] = it }
-    head = saved.long("head")
+    parsed.second.forEach { rows[it.id] = it }
+    head = parsed.first
     ready.value = true
     bump(save = false)
   }
