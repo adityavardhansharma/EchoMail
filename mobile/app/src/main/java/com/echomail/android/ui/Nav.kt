@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -47,6 +48,8 @@ val EmphasizedAccel = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 class NavEntry(val route: Route, val id: Long, shown: Float) {
   /** 1 = on screen, 0 = off to the right. */
   val shown = Animatable(shown)
+  /** True once the slide-in transition has settled (used to defer heavy WebView mounts off transition frames). */
+  var settled by mutableStateOf(shown >= 1f)
   /** True only while the user is actively dragging a predictive-back gesture. */
   @Volatile var backGesture: Boolean = false
 }
@@ -69,7 +72,13 @@ class Nav(start: Route) {
     if (leaving != null) leaving = null
     val e = NavEntry(r, seq++, 0f)
     entries.add(e)
-    scope.launch { e.shown.animateTo(1f, tween(340, easing = Emphasized)) }
+    scope.launch {
+      try {
+        e.shown.animateTo(1f, tween(280, easing = Emphasized))
+      } finally {
+        e.settled = true
+      }
+    }
   }
 
   fun pop(): Boolean {
@@ -77,7 +86,7 @@ class Nav(start: Route) {
     val e = entries.removeAt(entries.lastIndex)
     leaving = e
     scope.launch {
-      e.shown.animateTo(0f, tween(260, easing = EmphasizedAccel))
+      e.shown.animateTo(0f, tween(220, easing = EmphasizedAccel))
       if (leaving === e) leaving = null
     }
     return true
@@ -104,6 +113,8 @@ class Nav(start: Route) {
 
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 val LocalEntry = staticCompositionLocalOf<Long> { -1L }
+/** True once the current page's slide-in animation has settled. */
+val LocalNavSettled = compositionLocalOf { true }
 
 /**
  * Whether the calling page is the one in front. Pages under it stay composed, so their own back handlers
@@ -184,7 +195,7 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
               }
             },
         ) {
-          CompositionLocalProvider(LocalEntry provides e.id) {
+          CompositionLocalProvider(LocalEntry provides e.id, LocalNavSettled provides e.settled) {
             holder.SaveableStateProvider(e.id) { page(e.route) }
           }
         }
