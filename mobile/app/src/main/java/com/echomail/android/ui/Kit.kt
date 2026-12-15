@@ -93,6 +93,7 @@ fun Glyph(kind: Kind, on: Boolean, size: Dp = 8.dp, dashed: Boolean = false, mod
     return
   }
   val color = if (on) ink else faint.copy(alpha = 0.7f)
+  val triPath = if (kind == Kind.Update) remember { androidx.compose.ui.graphics.Path() } else null
   Canvas(modifier.size(size)) {
     val s = this.size.minDimension
     when (kind) {
@@ -103,7 +104,8 @@ fun Glyph(kind: Kind, on: Boolean, size: Dp = 8.dp, dashed: Boolean = false, mod
         drawRoundRect(color, topLeft = Offset(inset, inset), size = Size(s - 2 * inset, s - 2 * inset), cornerRadius = CornerRadius(s * 0.12f))
       }
       Kind.Update -> {
-        val p = androidx.compose.ui.graphics.Path().apply {
+        val p = triPath!!.apply {
+          reset()
           moveTo(s / 2, s * 0.05f); lineTo(s * 0.97f, s * 0.92f); lineTo(s * 0.03f, s * 0.92f); close()
         }
         drawPath(p, color)
