@@ -353,6 +353,7 @@ fun MainScreen(route: Route.Main) {
     val bundledEntries = remember(useBundles, shown, expanded.toList()) {
       if (useBundles) buildBundledEntries(shown, expanded.toSet()) else emptyList()
     }
+    val selSet = remember(sel.toList()) { if (sel.isEmpty()) emptySet() else sel.toHashSet() }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
       if (place == Place.Screener) item("note", contentType = "note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
@@ -365,13 +366,13 @@ fun MainScreen(route: Route.Main) {
           val group = shown.filter { it.kind == k }
           if (group.isNotEmpty()) {
             item("h-${k.key}", contentType = "caption") { Caption("${k.label} · ${group.count { it.unread }} unread") }
-            rowItems(group, place, sel, ::open, ::toggle, ::onAct, moving)
+            rowItems(group, place, selSet, ::open, ::toggle, ::onAct, moving)
           }
         }
       } else if (useBundles) {
-        bundledItems(bundledEntries, expanded, place, sel, ::open, ::toggle, ::onAct, moving)
+        bundledItems(bundledEntries, expanded, place, selSet, ::open, ::toggle, ::onAct, moving)
       } else {
-        rowItems(shown, place, sel, ::open, ::toggle, ::onAct, moving)
+        rowItems(shown, place, selSet, ::open, ::toggle, ::onAct, moving)
       }
       if (ThreadStore.canLoadOlder && senderRows == null) item("more", contentType = "spinner") {
         Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { com.echomail.android.ui.Spinner() }
@@ -549,13 +550,13 @@ private fun LazyItemScope.rowMotion(moving: Boolean): Modifier =
 private fun LazyListScope.rowItems(
   rows: List<SyncRow>,
   place: Place,
-  sel: List<String>,
+  sel: Set<String>,
   open: (SyncRow) -> Unit,
   toggle: (SyncRow) -> Unit,
   onAct: (SyncRow, Act) -> Unit,
   moving: Boolean,
 ) {
-  items(rows, key = { it.id }) { r ->
+  items(rows, key = { it.id }, contentType = { "row" }) { r ->
     Box(rowMotion(moving)) {
       MailRow(r, place, selMode = sel.isNotEmpty(), selected = r.id in sel, onOpen = { open(r) }, onSelect = { toggle(r) }, onAct = { onAct(r, it) })
     }
@@ -603,7 +604,7 @@ private fun LazyListScope.bundledItems(
   entries: List<BundledEntry>,
   expanded: MutableList<String>,
   place: Place,
-  sel: List<String>,
+  sel: Set<String>,
   open: (SyncRow) -> Unit,
   toggle: (SyncRow) -> Unit,
   onAct: (SyncRow, Act) -> Unit,
