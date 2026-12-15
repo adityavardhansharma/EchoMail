@@ -538,7 +538,7 @@ suspend fun attachmentUrl(a: JsonObject, download: Boolean): String? {
   return r.o("urls").str(a.s("id"))
 }
 
-private val fileHttp by lazy { okhttp3.OkHttpClient() }
+private val fileHttp get() = com.echomail.android.data.Http.client
 
 /**
  * Opens an attachment in the app that handles its type: it's downloaded to the app's cache first (the links
