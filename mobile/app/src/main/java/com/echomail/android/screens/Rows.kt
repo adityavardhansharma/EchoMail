@@ -140,7 +140,10 @@ fun MailRow(
   var side by remember(row.id) { mutableIntStateOf(1) }
   var leaving by remember(row.id) { mutableStateOf(false) }
   var peak by remember(row.id) { mutableIntStateOf(0) }
-  val map = swipesFor(box).map { if (it == Act.Pin && row.starred) Act.Unpin else if (it == Act.Read && !row.unread) Act.Unread else it }
+  val swipeVersion = SwipePrefs.version
+  val map = remember(box, row.starred, row.unread, swipeVersion) {
+    swipesFor(box).map { if (it == Act.Pin && row.starred) Act.Unpin else if (it == Act.Read && !row.unread) Act.Unread else it }
+  }
   val act by rememberUpdatedState(onAct)
   val px = { dp: Float -> with(density) { dp.dp.toPx() } }
 
@@ -281,16 +284,21 @@ private fun androidx.compose.foundation.layout.RowScope.RowBody(row: SyncRow, bo
       if (row.bounced) T("bounced", size = 11f, mono = true, color = p.ink)
       if (row.starred) Icon(R.drawable.ic_pin, 14.dp, p.inkFaint)
       if (row.attachmentCount > 0) Icon(R.drawable.ic_attach, 14.dp, p.inkFaint)
+      val ts = if (box == Place.Sent && row.sentAt > 0) row.sentAt else if (box == Place.Snoozed) row.snoozedUntil ?: row.lastMessageAt else row.lastMessageAt
+      val timeText = remember(sub, ts) { sub ?: shortTime(ts) }
       T(
-        sub ?: shortTime(if (box == Place.Sent && row.sentAt > 0) row.sentAt else if (box == Place.Snoozed) row.snoozedUntil ?: row.lastMessageAt else row.lastMessageAt),
+        timeText,
         size = 11.5f, mono = true, color = if (unread) p.inkSoft else p.inkFaint, lines = 1,
       )
     }
-    T(
+    val subjectLine = remember(row.subject, row.snippet, unread, p) {
       buildAnnotatedString {
         withStyle(SpanStyle(color = if (unread) p.ink else p.inkSoft, fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal)) { append(row.subject.ifBlank { "(no subject)" }) }
         if (row.snippet.isNotBlank()) withStyle(SpanStyle(color = p.inkFaint)) { append("  " + row.snippet) }
-      },
+      }
+    }
+    T(
+      subjectLine,
       size = 14f,
       lines = 1,
       lineHeight = 20f,
