@@ -85,6 +85,7 @@ object Session {
     ThreadStore.clear()
     ThreadCache.clear()
     BodyCache.clear()
+    ThreadPrefetcher.clear()
     Http.clearCache()
     com.echomail.android.screens.FrameHeightCache.clear()
     com.echomail.android.screens.WebViewPool.trim()
