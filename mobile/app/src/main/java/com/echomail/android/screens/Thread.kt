@@ -134,9 +134,12 @@ fun ThreadScreen(route: Route.Thread) {
   var rule by remember(route.id) { mutableStateOf<com.echomail.android.settings.RuleDraft?>(null) }
 
   LaunchedEffect(route.id) { Lessons.hit("open") }
-  // Opening a thread reads it, quietly.
+  // Opening a thread reads it, quietly — deferred past the 340ms nav slide-in so MainScreen doesn't recompose mid-transition.
   LaunchedEffect(route.id, row?.unread) {
-    if (row?.unread == true) Actions.act(listOf(route.id), Act.Read, silent = true)
+    if (row?.unread == true) {
+      kotlinx.coroutines.delay(360)
+      Actions.act(listOf(route.id), Act.Read, silent = true)
+    }
   }
 
   val focusRows = remember(version, route.focus) { route.focus?.let { ThreadStore.select(it) } }
