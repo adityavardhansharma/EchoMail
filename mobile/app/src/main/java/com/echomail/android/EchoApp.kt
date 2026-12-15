@@ -23,6 +23,7 @@ class EchoApp : Application() {
     ThreadStore.init(this)
     ThreadCache.init(this)
     BodyCache.init(this)
+    com.echomail.android.screens.FrameHeightCache.warmFromDb()
     val convex = Convex(Config.url)
     Session.appContext = this
     Session.init(convex)
