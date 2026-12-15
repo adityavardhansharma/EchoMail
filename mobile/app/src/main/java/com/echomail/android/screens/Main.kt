@@ -108,6 +108,40 @@ import kotlinx.coroutines.flow.filter
 
 private enum class MainSheet { Picker, Menu, Snooze, CatchUp, BulkMore, Kind, Labels, EmptyBox }
 
+/** Isolated back handlers so reading `isTopPage()` never recomposes the full MainScreen on push/pop. */
+@Composable
+private fun MainBackHandlers(sel: MutableList<String>, place: Place) {
+  val top = com.echomail.android.ui.isTopPage()
+  BackHandler(top && sel.isNotEmpty()) { sel.clear() }
+  BackHandler(top && Places.search && sel.isEmpty()) { Places.search = false }
+  BackHandler(top && !Places.search && sel.isEmpty() && (place != Place.Inbox || Places.senderInbox != null || Places.label != null || Places.addressId != null)) {
+    Places.go(Place.Inbox)
+    Places.addressId = null
+    Places.addressLabel = null
+  }
+}
+
+/** Isolated dock provider so reading `nav.entries.size` never recomposes MainScreen's LazyColumn on push/pop. */
+@Composable
+private fun MainDock(sel: MutableList<String>, onSnooze: () -> Unit, onBulkMore: () -> Unit, compose: () -> Unit) {
+  ProvideDock(
+    when {
+      sel.isNotEmpty() -> DockSpec(
+        key = "bulk",
+        items = listOf(
+          DockItem(R.drawable.ic_check, "Done") { Lessons.hit("bulk"); Actions.act(sel.toList(), Act.Done); sel.clear() },
+          DockItem(R.drawable.ic_later, "Reply later") { Actions.act(sel.toList(), Act.Later); sel.clear() },
+          DockItem(R.drawable.ic_snooze, "Snooze", onClick = onSnooze),
+          DockItem(R.drawable.ic_more, "More", onClick = onBulkMore),
+        ),
+        circle = R.drawable.ic_close,
+        onCircle = { sel.clear() },
+      )
+      else -> placesDock(compose)
+    },
+  )
+}
+
 /** The places dock: Inbox, two slots, Places. The circle writes. */
 @Composable
 fun placesDock(compose: () -> Unit): DockSpec {
@@ -232,32 +266,8 @@ fun MainScreen(route: Route.Main) {
     if (first == null) echo("Nothing here to focus on") else { Lessons.hit("focus"); nav.push(Route.Thread(first.id, focus = place)) }
   }
 
-  val top = com.echomail.android.ui.isTopPage()
-  BackHandler(top && sel.isNotEmpty()) { sel.clear() }
-  BackHandler(top && Places.search && sel.isEmpty()) { Places.search = false }
-  BackHandler(top && !Places.search && sel.isEmpty() && (place != Place.Inbox || Places.senderInbox != null || Places.label != null || Places.addressId != null)) {
-    Places.go(Place.Inbox)
-    Places.addressId = null
-    Places.addressLabel = null
-  }
-
-  // ---- dock ----
-  ProvideDock(
-    when {
-      sel.isNotEmpty() -> DockSpec(
-        key = "bulk",
-        items = listOf(
-          DockItem(R.drawable.ic_check, "Done") { Lessons.hit("bulk"); Actions.act(sel.toList(), Act.Done); sel.clear() },
-          DockItem(R.drawable.ic_later, "Reply later") { Actions.act(sel.toList(), Act.Later); sel.clear() },
-          DockItem(R.drawable.ic_snooze, "Snooze") { pending = sel.toList(); sheet = MainSheet.Snooze },
-          DockItem(R.drawable.ic_more, "More") { sheet = MainSheet.BulkMore },
-        ),
-        circle = R.drawable.ic_close,
-        onCircle = { sel.clear() },
-      )
-      else -> placesDock(::compose)
-    },
-  )
+  MainBackHandlers(sel = sel, place = place)
+  MainDock(sel = sel, onSnooze = { pending = sel.toList(); sheet = MainSheet.Snooze }, onBulkMore = { sheet = MainSheet.BulkMore }, compose = ::compose)
 
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     AnimatedContent(
