@@ -43,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -231,6 +234,16 @@ fun MailRow(
             }
           },
         )
+        .pointerInput(row.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val ev = awaitPointerEvent(PointerEventPass.Initial)
+              if (ev.type == PointerEventType.Press) {
+                com.echomail.android.data.ThreadPrefetcher.touch(row.id)
+              }
+            }
+          }
+        }
         .combinedClickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
