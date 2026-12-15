@@ -20,9 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -132,6 +132,7 @@ fun MailWebView(
   onMailto: (String) -> Unit = {},
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
+  val settled = com.echomail.android.ui.LocalNavSettled.current
   val bgArgb = if (dark) com.echomail.android.ui.DarkPalette.base.toArgb() else com.echomail.android.ui.LightPalette.base.toArgb()
   val widthDp = LocalConfiguration.current.screenWidthDp
   val docKey = remember(doc, allowImages) { doc.hashCode() * 31 + if (allowImages) 1 else 0 }
@@ -140,12 +141,13 @@ fun MailWebView(
   var painted by remember(heightKey) { mutableStateOf(false) }
 
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
-  LaunchedEffect(heightKey) {
+  LaunchedEffect(heightKey, settled) {
+    if (!settled) return@LaunchedEffect
     kotlinx.coroutines.delay(450)
     if (!painted) painted = true
   }
 
-  val reportHeight: (Int) -> Unit = { h ->
+  val reportHeight = androidx.compose.runtime.rememberUpdatedState<(Int) -> Unit> { h ->
     if (h > 0) {
       val clamped = maxOf(h, 24)
       if (clamped != measuredDp) {
@@ -154,60 +156,67 @@ fun MailWebView(
       }
     }
   }
+  val markPainted = androidx.compose.runtime.rememberUpdatedState<() -> Unit> {
+    if (!painted) painted = true
+  }
 
   val targetHeight = if (measuredDp > 0) measuredDp.dp else 120.dp
 
   Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
-    AndroidView(
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(targetHeight)
-        .clipToBounds()
-        .alpha(if (painted) 1f else 0f),
-      factory = { ctx ->
-        WebViewPool.borrow(ctx).apply {
-          setBackgroundColor(bgArgb)
-        }
-      },
-      onRelease = { w ->
-        WebViewPool.release(w)
-      },
-      update = { w ->
-        w.setBackgroundColor(bgArgb)
-        w.onContentHeight = reportHeight
-        w.settings.blockNetworkImage = !allowImages
-        w.settings.loadsImagesAutomatically = true
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-          // Mail designed for light pages gets darkened to match the app at night; dark-aware mail keeps its own.
-          WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
-        }
-        w.webViewClient = object : WebViewClient() {
-          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val u = request.url
-            if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
-            return true
-          }
+    if (settled) {
+      AndroidView(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(targetHeight)
+          .clipToBounds()
+          .graphicsLayer { alpha = if (painted) 1f else 0f },
+        factory = { ctx ->
+          WebViewPool.borrow(ctx).apply {
+            setBackgroundColor(bgArgb)
+            onContentHeight = { h -> reportHeight.value(h) }
+            webViewClient = object : WebViewClient() {
+              override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url
+                if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
+                return true
+              }
 
-          override fun onPageCommitVisible(view: WebView, url: String?) {
-            reportHeight(view.contentHeight)
-            painted = true
-          }
+              override fun onPageCommitVisible(view: WebView, url: String?) {
+                reportHeight.value(view.contentHeight)
+                markPainted.value()
+              }
 
-          override fun onPageFinished(view: WebView, url: String?) {
-            reportHeight(view.contentHeight)
-            painted = true
-            view.postDelayed({ reportHeight(view.contentHeight) }, 120)
-            view.postDelayed({ reportHeight(view.contentHeight) }, 350)
+              override fun onPageFinished(view: WebView, url: String?) {
+                reportHeight.value(view.contentHeight)
+                markPainted.value()
+                view.postDelayed({ reportHeight.value(view.contentHeight) }, 120)
+                view.postDelayed({ reportHeight.value(view.contentHeight) }, 350)
+              }
+            }
           }
-        }
-        if (w.tag != docKey) {
-          w.tag = docKey
-          painted = false
-          w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
-        }
-      },
-    )
-    if (!painted && placeholder != null) {
+        },
+        onRelease = { w ->
+          WebViewPool.release(w)
+        },
+        update = { w ->
+          if (w.tag != docKey) {
+            w.tag = docKey
+            w.setBackgroundColor(bgArgb)
+            w.settings.blockNetworkImage = !allowImages
+            w.settings.loadsImagesAutomatically = true
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+              WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
+            }
+            w.resetHeightTracking()
+            painted = false
+            w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+          }
+        },
+      )
+    } else if (measuredDp > 0) {
+      Box(Modifier.fillMaxWidth().height(targetHeight))
+    }
+    if ((!settled || !painted) && placeholder != null) {
       placeholder()
     }
   }
