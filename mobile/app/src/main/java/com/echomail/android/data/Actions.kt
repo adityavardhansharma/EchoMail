@@ -49,7 +49,7 @@ object Actions {
   fun act(ids: List<String>, what: Act, until: Long? = null, untilLabel: String? = null, silent: Boolean = false) {
     val before = ids.mapNotNull { ThreadStore[it] }
     if (before.isEmpty()) return
-    ThreadStore.patch(ids) { r ->
+    ThreadStore.patch(ids, animate = !silent && what != Act.Read && what != Act.Unread) { r ->
       when {
         what == Act.Snooze -> r.copy(folder = "snoozed", snoozedUntil = until)
         what.folder != null -> r.copy(folder = what.folder, unread = if (what == Act.Done) false else r.unread)
@@ -110,7 +110,7 @@ object Actions {
   }
 
   fun setLabels(ids: List<String>, add: List<String> = emptyList(), remove: List<String> = emptyList()) {
-    ThreadStore.patch(ids) { r -> r.copy(labels = (r.labels + add - remove.toSet()).distinct()) }
+    ThreadStore.patch(ids, animate = false) { r -> r.copy(labels = (r.labels + add - remove.toSet()).distinct()) }
     scope.launch { runCatching { c.mutation("mail:setLabels", args("sessionToken" to Session.t, "threadIds" to ids, "add" to add, "remove" to remove)) } }
   }
 }
