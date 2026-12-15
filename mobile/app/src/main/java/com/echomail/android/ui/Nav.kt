@@ -20,6 +20,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -159,7 +161,6 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
               if (isFront && (entries.size > 1 || leave != null)) {
                 val s = e.shown.value
                 translationX = (1f - s) * w
-                shadowElevation = if (s < 1f) 24f else 0f
                 val gesture = e.backGesture && leave == null
                 if (gesture) {
                   val k = (1f - s) / 0.4f
@@ -170,10 +171,18 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
                 }
               } else if (isUnder) {
                 translationX = -fs * w * 0.25f
-                alpha = 1f - fs * 0.25f
               }
             }
-            .background(p.base),
+            .background(p.base)
+            .drawWithContent {
+              drawContent()
+              if (isUnder) {
+                val fs = front.shown.value
+                if (fs > 0f && fs < 1f) {
+                  drawRect(Color.Black.copy(alpha = fs * 0.22f))
+                }
+              }
+            },
         ) {
           CompositionLocalProvider(LocalEntry provides e.id) {
             holder.SaveableStateProvider(e.id) { page(e.route) }
