@@ -3,7 +3,6 @@ package com.echomail.android.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -13,23 +12,48 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Background prefetcher mirroring desktop's `ThreadPrefetch` + `usePrewarm`.
  *
- * Silently warms `mail:threadMeta`, `shared:threadMeta`, and open message bodies into [ThreadCache] and
- * [BodyCache] with bounded concurrency (3 in-flight max), so tapping any visible row or advancing in Focus
- * mode opens in 0 ms with zero spinner and zero layout shift.
+ * Silently hydrates `mail:threadMeta` and open message bodies into [ThreadCache] + [BodyCache] + [EchoDb]
+ * with bounded HTTP/2 concurrency (5 in-flight max). Never blocks body downloads on `shared:threadMeta`,
+ * and proactively warms the top 20 inbox threads on startup/sync so taps hit RAM in <1 ms.
  */
 object ThreadPrefetcher {
   private const val COOLDOWN_MS = 60_000L
-  private const val MAX_BATCH = 6
+  private const val MAX_BATCH = 20
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val gate = Semaphore(3)
+  private val gate = Semaphore(5)
   private val recent = ConcurrentHashMap<String, Long>()
   private val inflight = ConcurrentHashMap.newKeySet<String>()
 
-  /** High-priority prewarm on touch-down (gives an 80–150 ms head start before onClick fires). */
+  /** High-priority prewarm on touch-down (skips threads already warm in RAM to avoid scroll-start storms). */
   fun touch(threadId: String) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
-    prefetch(threadId, force = true)
+    val cached = ThreadCache.getMeta(threadId)
+    if (cached != null) {
+      scope.launch { warmOpenBodies(cached) }
+      return
+    }
+    prefetch(threadId, force = false)
+  }
+
+  /** Proactively hydrates top inbox threads from SQLite into RAM, then fetches any network misses. */
+  fun hydrateTop(ids: List<String>) {
+    if (Session.t.isEmpty() || ids.isEmpty()) return
+    val targets = ids.take(MAX_BATCH)
+    scope.launch {
+      // First pass: warm RAM from SQLite WAL in milliseconds (zero network).
+      val missing = ArrayList<String>(targets.size)
+      for (id in targets) {
+        val meta = ThreadCache.loadMeta(id)
+        if (meta != null) {
+          warmOpenBodies(meta)
+        } else {
+          missing.add(id)
+        }
+      }
+      // Second pass: fetch uncached threads over HTTP/2.
+      if (missing.isNotEmpty()) prefetchMany(missing)
+    }
   }
 
   /** Prefetches a batch of visible or upcoming threads (capped at [MAX_BATCH]). */
@@ -59,24 +83,24 @@ object ThreadPrefetcher {
       try {
         gate.withPermit {
           if (Session.t.isEmpty()) return@withPermit
-          val metaJob = async {
-            ThreadCache.getMeta(threadId)
-              ?: ThreadCache.loadMeta(threadId)
-              ?: runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
-                ThreadCache.putMeta(threadId, it)
-              }
-          }
-          val sharedJob = async {
+          val meta = ThreadCache.getMeta(threadId)
+            ?: ThreadCache.loadMeta(threadId)
+            ?: runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
+              ThreadCache.putMeta(threadId, it)
+            }
+          if (meta != null) {
+            // Immediately warm open bodies without waiting on shared:threadMeta.
+            warmOpenBodies(meta)
+            // Warm shared:threadMeta in the background only if not cached yet.
             if (ThreadCache.getShared(threadId) == null) {
-              runCatching {
-                val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
-                ThreadCache.putShared(threadId, s)
+              scope.launch {
+                runCatching {
+                  val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
+                  ThreadCache.putShared(threadId, s)
+                }
               }
             }
           }
-          val meta = metaJob.await()
-          sharedJob.await()
-          if (meta != null) warmOpenBodies(meta)
         }
       } finally {
         inflight.remove(threadId)
