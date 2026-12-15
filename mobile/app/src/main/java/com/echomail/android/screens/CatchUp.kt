@@ -122,6 +122,10 @@ fun CatchUpScreen(route: Route.CatchUp) {
   val current: SyncRow? = remember(version, idx) { ids.getOrNull(idx)?.let { ThreadStore[it] } }
   val end = idx >= ids.size
   androidx.compose.runtime.LaunchedEffect(Unit) { Lessons.hit("cuopen") }
+  androidx.compose.runtime.LaunchedEffect(idx) {
+    val upcoming = ids.drop(idx).take(3)
+    if (upcoming.isNotEmpty()) com.echomail.android.data.ThreadPrefetcher.prefetchMany(upcoming)
+  }
   // A thread that left the set some other way (done on desktop) is skipped.
   if (!end && current == null) idx++
 
