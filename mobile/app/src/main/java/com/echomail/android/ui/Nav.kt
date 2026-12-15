@@ -131,19 +131,20 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
     val leave = nav.leaving
     val entries = nav.entries
     val front: NavEntry = leave ?: entries.last()
-    val frontShown = front.shown.value
     val under: NavEntry? = if (leave != null) entries.last() else entries.getOrNull(entries.lastIndex - 1)
 
     val all = if (leave != null) entries + leave else entries.toList()
     for (e in all) {
       key(e.id) {
         val isFront = e === front
-        val isUnder = e === under && frontShown < 1f
-        val visible = isFront || isUnder
+        val isUnder = e === under
         Box(
           Modifier
             .fillMaxSize()
             .graphicsLayer {
+              // Read Animatable.value strictly in the draw phase so transitions run at 120 fps with zero recomposition.
+              val fs = front.shown.value
+              val visible = isFront || (isUnder && fs < 1f)
               if (!visible) {
                 alpha = 0f
                 return@graphicsLayer
@@ -161,8 +162,8 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
                   clip = true
                 }
               } else if (isUnder) {
-                translationX = -frontShown * w * 0.25f
-                alpha = 1f - frontShown * 0.25f
+                translationX = -fs * w * 0.25f
+                alpha = 1f - fs * 0.25f
               }
             }
             .background(p.base),
