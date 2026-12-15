@@ -245,7 +245,8 @@ private fun BroadcastEditor(id: String) {
   // What a reader sees: the blocks as an email, on a light page like most mail apps show it.
   val postal = live("settings:get").obj.s("postalAddress")
   Sheet(sheet == "preview", { sheet = null }, title = subject.ifBlank { "Preview" }, scroll = true) {
-    com.echomail.android.screens.MailWebView(previewHtml(blocks, preheader, postal), allowImages = true, dark = false, modifier = Modifier.padding(horizontal = 6.dp))
+    val previewDoc = remember(blocks.toList(), preheader, postal) { previewHtml(blocks, preheader, postal) }
+    com.echomail.android.screens.MailWebView(previewDoc, allowImages = true, dark = false, modifier = Modifier.padding(horizontal = 6.dp), messageId = "broadcast-$id")
   }
   Sheet(sheet == "test", { sheet = null }, title = "Send a test") {
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
