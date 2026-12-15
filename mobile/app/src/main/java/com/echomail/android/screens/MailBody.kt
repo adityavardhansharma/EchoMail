@@ -29,23 +29,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import com.echomail.android.data.Api
+import com.echomail.android.data.BodyCache
 import com.echomail.android.data.bool
-import com.echomail.android.data.obj
 import com.echomail.android.data.s
 import com.echomail.android.data.str
 import com.echomail.android.ui.Palette
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import kotlinx.serialization.json.JsonObject
 
 /** A message body: text, html, and whether it's still on its way. */
 data class Body(val text: String?, val html: String?)
-
-private val http get() = com.echomail.android.data.Http.client
-private val bodyCache = HashMap<String, Body>()
 
 /**
  * Bounded LRU cache of measured HTML WebView heights (in dp), matching desktop's `frameHeights`.
@@ -67,34 +59,22 @@ object FrameHeightCache {
 }
 
 /**
- * Loads one message's body the way desktop does: inline in threadMeta when small, straight from Cloudflare
- * (bodyUrl) for rich bodies in R2, or once from mail.body / files.loadBody otherwise. Bodies never change, so
- * each is fetched once per app run.
+ * Loads one message's body via [BodyCache]: instant RAM hit on frame 0 (including prefetched bodies),
+ * disk cache hit across restarts, or a deduplicated Cloudflare Edge / Convex fetch otherwise.
  */
 @Composable
 fun rememberBody(m: JsonObject): Body? {
   val id = m.s("id")
-  var body by remember(id) { mutableStateOf(bodyCache[id] ?: if (m.bool("bodyIncluded")) Body(m.str("text"), m.str("html")) else null) }
-  LaunchedEffect(id, m.bool("bodyIncluded")) {
+  val included = m.bool("bodyIncluded")
+  var body by remember(id) {
+    mutableStateOf(
+      BodyCache.get(id) ?: if (included) Body(m.str("text"), m.str("html")) else null,
+    )
+  }
+  LaunchedEffect(id, included) {
     if (body != null && (body?.html != null || !m.bool("bodyInStorage"))) return@LaunchedEffect
-    val loaded = runCatching {
-      var html: String? = null
-      val url = m.str("bodyUrl")
-      if (m.bool("bodyInStorage") && url != null) {
-        html = withContext(Dispatchers.IO) { http.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body?.string() else null } }
-      }
-      if (html == null && m.bool("bodyInStorage")) {
-        html = Api.a("files:loadBody", "messageId" to id).obj.str("html")
-      }
-      if (html == null) {
-        val b = Api.q("mail:body", "messageId" to id).obj
-        Body(b.str("text") ?: m.str("text"), b.str("html"))
-      } else Body(m.str("text"), html)
-    }.getOrNull()
-    if (loaded != null) {
-      bodyCache[id] = loaded
-      body = loaded
-    }
+    val loaded = BodyCache.fetch(m)
+    if (loaded != null) body = loaded
   }
   return body
 }
