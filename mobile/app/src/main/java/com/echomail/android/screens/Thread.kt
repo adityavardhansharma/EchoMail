@@ -538,7 +538,9 @@ private fun Message(
             T("Always", Modifier.press { onAllowImages(from.s("address")) }.padding(8.dp), size = 12.5f, weight = W.Medium)
           }
         }
+        val simpleHtml = remember(html) { html != null && isSimpleHtml(html) }
         when {
+          html != null && simpleHtml -> SimpleHtmlBody(html, onMailto = onMailto)
           html != null -> {
             val id = m.s("id")
             val inline = remember(id, m) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
