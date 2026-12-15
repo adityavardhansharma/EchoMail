@@ -48,6 +48,10 @@ object ThreadStore {
   /** Bumps on the user's own edits only (not sync), so lists animate those and nothing else. */
   val edits = MutableStateFlow(0)
 
+  private data class SelectKey(val box: Box, val addressId: String?, val label: String?)
+  private val selectCache = HashMap<SelectKey, List<SyncRow>>()
+  private var labelsCache: List<String>? = null
+
   fun init(context: Context) {
     file = File(context.filesDir, FILE)
   }
@@ -156,6 +160,8 @@ object ThreadStore {
   val canLoadOlder: Boolean get() = !complete && cursor != null
 
   private fun bump(save: Boolean = true) {
+    selectCache.clear()
+    labelsCache = null
     _version.value++
     if (!save) return
     saveJob?.cancel()
@@ -190,8 +196,10 @@ object ThreadStore {
     edits.value++
   }
 
-  /** The rows of one place, newest first. */
+  /** The rows of one place, newest first. Memoized per store version to avoid redundant sorts on the main thread. */
   fun select(box: Box, addressId: String? = null, label: String? = null): List<SyncRow> {
+    val key = SelectKey(box, addressId, label)
+    selectCache[key]?.let { return it }
     val out = rows.values.filter { r ->
       val inPlace = when (box) {
         Box.Pinned -> r.starred && r.folder != "trash" && r.folder != "spam"
@@ -202,9 +210,12 @@ object ThreadStore {
       }
       inPlace && (addressId == null || r.addressId == addressId) && (label == null || label in r.labels)
     }
-    return if (box == Box.Sent) out.sortedByDescending { it.sentAt } else out.sortedByDescending { it.lastMessageAt }
+    val sorted = if (box == Box.Sent) out.sortedByDescending { it.sentAt } else out.sortedByDescending { it.lastMessageAt }
+    selectCache[key] = sorted
+    return sorted
   }
 
+  fun hasUnread(box: Box, addressId: String? = null): Boolean = select(box, addressId).any { it.unread }
   fun unread(box: Box, addressId: String? = null) = select(box, addressId).count { it.unread }
-  fun labels(): List<String> = rows.values.flatMap { it.labels }.distinct().sorted()
+  fun labels(): List<String> = labelsCache ?: rows.values.flatMap { it.labels }.distinct().sorted().also { labelsCache = it }
 }
