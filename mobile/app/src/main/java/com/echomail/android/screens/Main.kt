@@ -336,6 +336,14 @@ fun MainScreen(route: Route.Main) {
       return@Column
     }
 
+    val useBundles = place == Place.Inbox && viewMode == "classic" && bundlesOn && senderRows == null && Places.label == null
+    val bundledEntries = remember(useBundles, shown, expanded.toList()) {
+      if (useBundles) buildBundledEntries(shown, expanded.toSet()) else emptyList()
+    }
+    val selSet = remember(sel.toList()) { if (sel.isEmpty()) emptySet() else sel.toHashSet() }
+    val latestShown = androidx.compose.runtime.rememberUpdatedState(shown)
+    val latestBundled = androidx.compose.runtime.rememberUpdatedState(bundledEntries)
+
     LaunchedEffect(listState, shown.size) {
       snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
         .distinctUntilChanged()
@@ -343,27 +351,41 @@ fun MainScreen(route: Route.Main) {
         .collect { if (senderRows == null && splitRows == null) ThreadStore.loadOlder() }
     }
 
-    // Prefetch visible threads once scrolling settles (mirroring desktop's ThreadPrefetch).
-    LaunchedEffect(listState, shown) {
-      val rowIds = shown.mapTo(HashSet(shown.size)) { it.id }
+    // Prefetch all visible rows (including bundled newsletters) + 5 lookahead rows once scrolling settles.
+    LaunchedEffect(listState, useBundles) {
       snapshotFlow {
-        if (listState.isScrollInProgress) emptyList()
-        else listState.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? String)?.takeIf { k -> k in rowIds } }.take(6)
+        if (listState.isScrollInProgress) return@snapshotFlow emptyList<String>()
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (visible.isEmpty()) return@snapshotFlow emptyList<String>()
+        val firstIdx = visible.first().index
+        val lastIdx = visible.last().index + 5
+        if (useBundles) {
+          val entries = latestBundled.value
+          val out = ArrayList<String>(16)
+          val start = firstIdx.coerceAtLeast(0)
+          val end = lastIdx.coerceAtMost(entries.lastIndex)
+          for (i in start..end) {
+            when (val e = entries[i]) {
+              is BundledEntry.Single -> out.add(e.row.id)
+              is BundledEntry.Group -> e.members.firstOrNull()?.let { out.add(it.id) }
+            }
+          }
+          out
+        } else {
+          val rowsNow = latestShown.value
+          val start = firstIdx.coerceAtLeast(0)
+          val end = lastIdx.coerceAtMost(rowsNow.lastIndex)
+          if (start <= end) (start..end).map { rowsNow[it].id } else emptyList()
+        }
       }
         .distinctUntilChanged()
-        .collect { visible ->
-          if (visible.isNotEmpty()) {
-            delay(150)
-            if (!listState.isScrollInProgress) ThreadPrefetcher.prefetchMany(visible)
+        .collect { targets ->
+          if (targets.isNotEmpty()) {
+            delay(120)
+            if (!listState.isScrollInProgress) ThreadPrefetcher.prefetchMany(targets)
           }
         }
     }
-
-    val useBundles = place == Place.Inbox && viewMode == "classic" && bundlesOn && senderRows == null && Places.label == null
-    val bundledEntries = remember(useBundles, shown, expanded.toList()) {
-      if (useBundles) buildBundledEntries(shown, expanded.toSet()) else emptyList()
-    }
-    val selSet = remember(sel.toList()) { if (sel.isEmpty()) emptySet() else sel.toHashSet() }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
       if (place == Place.Screener) item("note", contentType = "note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }

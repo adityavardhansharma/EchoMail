@@ -149,6 +149,7 @@ fun ThreadScreen(route: Route.Thread) {
   val focusRows = remember(version, route.focus) { route.focus?.let { ThreadStore.select(it) } }
   val pos = focusRows?.indexOfFirst { it.id == route.id }?.takeIf { it >= 0 }
   LaunchedEffect(route.id, route.focus) {
+    kotlinx.coroutines.delay(400)
     val upcoming = if (focusRows != null) {
       focusRows.filter { it.id != route.id }.sortedByDescending { it.unread }.take(2).map { it.id }
     } else {
@@ -294,21 +295,23 @@ fun ThreadScreen(route: Route.Thread) {
         messages.forEachIndexed { i, m ->
           val id = m.s("id")
           val open = id in opened || i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread)
-          Message(
-            m,
-            open = open,
-            showImages = showImages || m.bool("imagesAllowed"),
-            onToggle = { if (id in opened) opened.remove(id) else opened.add(id) },
-            onAllowImages = { sender ->
-              showImages = true
-              Api.run("Images from $sender will load from now on") { Api.m("mail:allowImages", "sender" to sender) }
-            },
-            onShowOnce = { showImages = true },
-            onMailto = { addr -> nav.push(Route.Compose(to = addr)) },
-            onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
-            onMenu = { menuFor = m; sheet = ThreadSheet.Message },
-            onSender = { contactFor = m.o("from").s("address") },
-          )
+          androidx.compose.runtime.key(id) {
+            Message(
+              m,
+              open = open,
+              showImages = showImages || m.bool("imagesAllowed"),
+              onToggle = { if (id in opened) opened.remove(id) else opened.add(id) },
+              onAllowImages = { sender ->
+                showImages = true
+                Api.run("Images from $sender will load from now on") { Api.m("mail:allowImages", "sender" to sender) }
+              },
+              onShowOnce = { showImages = true },
+              onMailto = { addr -> nav.push(Route.Compose(to = addr)) },
+              onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
+              onMenu = { menuFor = m; sheet = ThreadSheet.Message },
+              onSender = { contactFor = m.o("from").s("address") },
+            )
+          }
         }
         if (row?.noReply == true) T("The sender doesn’t read replies to this address.", size = 12.5f, color = p.inkFaint)
       }
@@ -547,7 +550,8 @@ private fun Message(
           html != null && simpleHtml -> SimpleHtmlBody(html, onMailto = onMailto)
           html != null -> {
             val id = m.s("id")
-            val inline = remember(id, m) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+            val attCount = m.os("attachments").size
+            val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
             val doc = remember(html, p, inline) { mailDocument(html, p, inline) }
             val snippet = m.s("snippet")
             MailWebView(
