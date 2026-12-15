@@ -21,8 +21,11 @@ import com.echomail.android.ui.ago
 import androidx.compose.ui.unit.dp
 import com.echomail.android.R
 import com.echomail.android.data.Api
+import com.echomail.android.data.Live
 import com.echomail.android.data.Session
+import com.echomail.android.data.ThreadCache
 import com.echomail.android.data.live
+import com.echomail.android.data.liveState
 import com.echomail.android.data.obj
 import com.echomail.android.data.os
 import com.echomail.android.data.s
@@ -44,7 +47,15 @@ import com.echomail.android.ui.press
 @Composable
 fun TeamPanel(threadId: String) {
   val p = c
-  val meta = live("shared:threadMeta", "threadId" to threadId).obj ?: return
+  val state = liveState("shared:threadMeta", "threadId" to threadId)
+  val liveMeta = (state as? Live.Value)?.value?.obj
+  androidx.compose.runtime.LaunchedEffect(threadId, state) {
+    if (state is Live.Value) ThreadCache.putShared(threadId, liveMeta)
+  }
+  val meta = when (state) {
+    is Live.Value -> liveMeta
+    else -> remember(threadId) { ThreadCache.getShared(threadId)?.meta }
+  } ?: return
   val viewer = meta.s("role") == "viewer"
   var assigning by remember { mutableStateOf(false) }
   // Presence: tell the team you're here every 20 s while the thread is open, and that you've gone after.
