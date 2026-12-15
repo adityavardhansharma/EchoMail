@@ -349,26 +349,31 @@ fun MainScreen(route: Route.Main) {
         }
     }
 
+    val useBundles = place == Place.Inbox && viewMode == "classic" && bundlesOn && senderRows == null && Places.label == null
+    val bundledEntries = remember(useBundles, shown, expanded.toList()) {
+      if (useBundles) buildBundledEntries(shown, expanded.toSet()) else emptyList()
+    }
+
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
-      if (place == Place.Screener) item("note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
-      if (place == Place.Inbox) item("quota") { QuotaNote() }
-      if (place == Place.Inbox && pendingDomain != null) item("setup") {
+      if (place == Place.Screener) item("note", contentType = "note") { Note("First-time senders wait here. Swipe right to let them in, left to screen them out.") }
+      if (place == Place.Inbox) item("quota", contentType = "note") { QuotaNote() }
+      if (place == Place.Inbox && pendingDomain != null) item("setup", contentType = "note") {
         Note("Finish setting up ${pendingDomain.s("name")}: some DNS records aren’t verified yet, so mail may not arrive.", "Open") { nav.push(Route.Tool("domains")) }
       }
       if (place == Place.Inbox && viewMode == "streams" && tab == null && splitRows == null) {
         Kind.entries.forEach { k ->
           val group = shown.filter { it.kind == k }
           if (group.isNotEmpty()) {
-            item("h-${k.key}") { Caption("${k.label} · ${group.count { it.unread }} unread") }
+            item("h-${k.key}", contentType = "caption") { Caption("${k.label} · ${group.count { it.unread }} unread") }
             rowItems(group, place, sel, ::open, ::toggle, ::onAct, moving)
           }
         }
-      } else if (place == Place.Inbox && viewMode == "classic" && bundlesOn && senderRows == null && Places.label == null) {
-        bundled(shown, expanded, place, sel, ::open, ::toggle, ::onAct, moving)
+      } else if (useBundles) {
+        bundledItems(bundledEntries, expanded, place, sel, ::open, ::toggle, ::onAct, moving)
       } else {
         rowItems(shown, place, sel, ::open, ::toggle, ::onAct, moving)
       }
-      if (ThreadStore.canLoadOlder && senderRows == null) item("more") {
+      if (ThreadStore.canLoadOlder && senderRows == null) item("more", contentType = "spinner") {
         Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { com.echomail.android.ui.Spinner() }
       }
     }
@@ -557,12 +562,45 @@ private fun LazyListScope.rowItems(
   }
 }
 
+private sealed interface BundledEntry {
+  val key: String
+  data class Single(val row: SyncRow, val indented: Boolean = false) : BundledEntry {
+    override val key: String get() = row.id
+  }
+  data class Group(val groupKey: String, val members: List<SyncRow>, val open: Boolean) : BundledEntry {
+    override val key: String get() = "bundle-$groupKey"
+  }
+}
+
+private fun buildBundledEntries(rows: List<SyncRow>, expanded: Set<String>): List<BundledEntry> {
+  val groups = rows.filter { it.kind != Kind.Person }.groupBy { it.primaryAddress }.filterValues { it.size >= 2 }
+  if (groups.isEmpty()) return rows.map { BundledEntry.Single(it) }
+  val firstOf = groups.mapValues { it.value.first().id }
+  val inGroup = HashMap<String, String>(rows.size)
+  for ((g, list) in groups) for (r in list) inGroup[r.id] = g
+  val out = ArrayList<BundledEntry>(rows.size)
+  for (r in rows) {
+    val g = inGroup[r.id]
+    if (g == null) {
+      out.add(BundledEntry.Single(r))
+    } else if (firstOf[g] == r.id) {
+      val members = groups.getValue(g)
+      val open = g in expanded
+      out.add(BundledEntry.Group(g, members, open))
+      if (open) {
+        for (m in members) out.add(BundledEntry.Single(m, indented = true))
+      }
+    }
+  }
+  return out
+}
+
 /**
  * Bundles: two or more threads from the same newsletter or service share one row. People are never bundled.
  * Tap opens the bundle in place; swiping right clears the whole bundle.
  */
-private fun LazyListScope.bundled(
-  rows: List<SyncRow>,
+private fun LazyListScope.bundledItems(
+  entries: List<BundledEntry>,
   expanded: MutableList<String>,
   place: Place,
   sel: List<String>,
@@ -571,32 +609,22 @@ private fun LazyListScope.bundled(
   onAct: (SyncRow, Act) -> Unit,
   moving: Boolean,
 ) {
-  val groups = rows.filter { it.kind != Kind.Person }.groupBy { it.participants.firstOrNull()?.address ?: it.id }.filterValues { it.size >= 2 }
-  val firstOf = groups.mapValues { it.value.first().id }
-  val inGroup = groups.values.flatten().associate { it.id to (it.participants.firstOrNull()?.address ?: it.id) }
-  rows.forEach { r ->
-    val g = inGroup[r.id]
-    if (g == null) {
-      item(key = r.id) {
-        Box(rowMotion(moving)) {
-          MailRow(r, place, sel.isNotEmpty(), r.id in sel, { open(r) }, { toggle(r) }, { onAct(r, it) })
-        }
+  items(
+    items = entries,
+    key = { it.key },
+    contentType = { when (it) { is BundledEntry.Group -> "bundle"; is BundledEntry.Single -> if (it.indented) "indented" else "row" } },
+  ) { entry ->
+    when (entry) {
+      is BundledEntry.Single -> Box(if (entry.indented) rowMotion(moving).padding(start = 18.dp) else rowMotion(moving)) {
+        MailRow(entry.row, place, sel.isNotEmpty(), entry.row.id in sel, { open(entry.row) }, { toggle(entry.row) }, { onAct(entry.row, it) })
       }
-    } else if (firstOf[g] == r.id) {
-      val members = groups.getValue(g)
-      item(key = "bundle-$g") {
-        Box(rowMotion(moving)) {
-          BundleRow(members, open = g in expanded, onToggle = { if (g in expanded) expanded.remove(g) else expanded.add(g) }, onDoneAll = { Actions.act(members.map { it.id }, Act.Done) })
-        }
-      }
-      if (g in expanded) {
-        members.forEach { m ->
-          item(key = m.id) {
-            Box(rowMotion(moving).padding(start = 18.dp)) {
-              MailRow(m, place, sel.isNotEmpty(), m.id in sel, { open(m) }, { toggle(m) }, { onAct(m, it) })
-            }
-          }
-        }
+      is BundledEntry.Group -> Box(rowMotion(moving)) {
+        BundleRow(
+          entry.members,
+          open = entry.open,
+          onToggle = { if (entry.groupKey in expanded) expanded.remove(entry.groupKey) else expanded.add(entry.groupKey) },
+          onDoneAll = { Actions.act(entry.members.map { it.id }, Act.Done) },
+        )
       }
     }
   }
