@@ -59,6 +59,7 @@ import com.echomail.android.data.Kind
 import com.echomail.android.data.Lessons
 import com.echomail.android.data.num
 import com.echomail.android.data.SyncRow
+import com.echomail.android.data.ThreadPrefetcher
 import com.echomail.android.data.ThreadStore
 import com.echomail.android.data.bool
 import com.echomail.android.data.live
@@ -330,6 +331,22 @@ fun MainScreen(route: Route.Main) {
         .distinctUntilChanged()
         .filter { it >= shown.size - 15 }
         .collect { if (senderRows == null && splitRows == null) ThreadStore.loadOlder() }
+    }
+
+    // Prefetch visible threads once scrolling settles (mirroring desktop's ThreadPrefetch).
+    LaunchedEffect(listState, shown) {
+      val rowIds = shown.mapTo(HashSet(shown.size)) { it.id }
+      snapshotFlow {
+        if (listState.isScrollInProgress) emptyList()
+        else listState.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? String)?.takeIf { k -> k in rowIds } }.take(6)
+      }
+        .distinctUntilChanged()
+        .collect { visible ->
+          if (visible.isNotEmpty()) {
+            delay(150)
+            if (!listState.isScrollInProgress) ThreadPrefetcher.prefetchMany(visible)
+          }
+        }
     }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = DockClearance)) {
