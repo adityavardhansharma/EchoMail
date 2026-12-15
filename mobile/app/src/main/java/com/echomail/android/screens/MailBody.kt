@@ -99,6 +99,10 @@ fun rememberBody(m: JsonObject): Body? {
   return body
 }
 
+private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)
+
+fun hasRemoteImages(html: String): Boolean = REMOTE_IMG_RE.containsMatchIn(html)
+
 /**
  * Builds the page a message renders in. Mail is untrusted: scripts never run (JavaScript is off), forms
  * can't submit anywhere, and remote images stay blocked until the sender is allowed.
