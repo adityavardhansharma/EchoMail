@@ -49,6 +49,7 @@ import com.echomail.android.data.Kind
 import com.echomail.android.data.Lessons
 import com.echomail.android.data.Live
 import com.echomail.android.data.SyncRow
+import com.echomail.android.data.ThreadCache
 import com.echomail.android.data.ThreadStore
 import com.echomail.android.data.a
 import com.echomail.android.data.bool
@@ -115,7 +116,15 @@ fun ThreadScreen(route: Route.Thread) {
   val version by ThreadStore.version.collectAsState()
   val row = remember(version, route.id) { ThreadStore[route.id] }
   val state = liveState("mail:threadMeta", "threadId" to route.id)
-  val meta = (state as? Live.Value)?.value?.obj
+  val liveMeta = (state as? Live.Value)?.value?.obj
+  var cachedMeta by remember(route.id) { mutableStateOf(ThreadCache.getMeta(route.id)) }
+  LaunchedEffect(route.id) {
+    if (cachedMeta == null) cachedMeta = ThreadCache.loadMeta(route.id)
+  }
+  LaunchedEffect(route.id, liveMeta) {
+    if (liveMeta != null) ThreadCache.putMeta(route.id, liveMeta)
+  }
+  val meta = liveMeta ?: cachedMeta
   var sheet by remember { mutableStateOf<ThreadSheet?>(null) }
   val opened = remember(route.id) { mutableStateListOf<String>() }
   var showImages by remember(route.id) { mutableStateOf(false) }
@@ -194,9 +203,46 @@ fun ThreadScreen(route: Route.Thread) {
       RoundButton(R.drawable.ic_more) { sheet = ThreadSheet.More }
     }
     when {
-      state is Live.Failed -> Empty("This thread didn’t open", state.message)
-      state is Live.Value && meta == null -> Empty("This thread is gone", "It was deleted, or it belongs to another account.")
-      meta == null -> Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { Spinner(22.dp) }
+      state is Live.Failed && meta == null -> Empty("This thread didn’t open", state.message)
+      state is Live.Value && liveMeta == null -> Empty("This thread is gone", "It was deleted, or it belongs to another account.")
+      meta == null && row == null -> Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { Spinner(22.dp) }
+      meta == null && row != null -> Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = DockClearance),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          T(row.subject.ifBlank { "(no subject)" }, size = 24f, weight = W.Semi, lineHeight = 30f)
+          if (row.realSubject != null) T("Renamed for you · was “${row.realSubject}”", size = 11.5f, mono = true, color = p.inkFaint)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).background(p.lift).padding(horizontal = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+              Glyph(row.kind, true, 7.dp)
+              T(row.kind.label, size = 12f, color = p.inkSoft)
+            }
+            row.labels.forEach { l ->
+              Box(Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).border(1.dp, p.line, RoundedCornerShape(13.dp)).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                T(l, size = 12f, color = p.inkSoft)
+              }
+            }
+          }
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Avatar(row.from)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+              T(row.from, size = 15f, weight = W.Semi, lines = 1)
+              T(longTime(row.lastMessageAt), size = 11f, mono = true, color = p.inkFaint, lines = 1)
+            }
+          }
+          if (row.snippet.isNotBlank()) {
+            T(row.snippet, size = 15f, color = p.inkSoft, lineHeight = 24f)
+          }
+        }
+      }
       else -> Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = DockClearance),
         verticalArrangement = Arrangement.spacedBy(18.dp),
