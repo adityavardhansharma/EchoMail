@@ -25,4 +25,11 @@ class EchoApp : Application() {
       override fun onStop(owner: LifecycleOwner) = convex.pause()
     })
   }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_BACKGROUND) {
+      com.echomail.android.screens.WebViewPool.trim()
+    }
+  }
 }
