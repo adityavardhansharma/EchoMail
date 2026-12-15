@@ -302,7 +302,7 @@ class Convex(private val url: String) {
     private const val TAG = "Convex"
     private const val PROTOCOL_VERSION = "1.51.0"
     private const val CLIENT = "android-echomail"
-    private const val LINGER_MS = 5_000L
+    private const val LINGER_MS = 60_000L
     private const val INACTIVITY_MS = 65_000L
     private val JSON_TYPE = "application/json".toMediaType()
 
