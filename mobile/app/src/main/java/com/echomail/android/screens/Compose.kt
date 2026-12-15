@@ -459,7 +459,7 @@ private fun fileInfo(ctx: android.content.Context, uri: Uri): Pair<String, Long>
   return name to size
 }
 
-private val uploadHttp by lazy { OkHttpClient() }
+private val uploadHttp get() = com.echomail.android.data.Http.client
 
 /** Uploads one file to wherever the server says (Cloudflare edge, R2 or Convex storage), then attaches it. */
 private suspend fun upload(ctx: android.content.Context, uri: Uri, draftId: String, name: String, size: Long) {

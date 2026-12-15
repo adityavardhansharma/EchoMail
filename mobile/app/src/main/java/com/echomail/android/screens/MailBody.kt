@@ -44,7 +44,7 @@ import kotlinx.serialization.json.JsonObject
 /** A message body: text, html, and whether it's still on its way. */
 data class Body(val text: String?, val html: String?)
 
-private val http by lazy { OkHttpClient() }
+private val http get() = com.echomail.android.data.Http.client
 private val bodyCache = HashMap<String, Body>()
 
 /**
