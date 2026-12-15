@@ -29,8 +29,18 @@ object WebViewPool {
     private var lastReportedHeight = 0
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-      // Allow horizontal gestures inside wide tables if needed, but never block parent vertical scrolling.
+      // Never block parent Compose vertical scrolling; taps and link clicks still reach the WebView.
+      parent?.requestDisallowInterceptTouchEvent(false)
       return super.onTouchEvent(event)
+    }
+
+    override fun overScrollBy(
+      deltaX: Int, deltaY: Int, scrollX: Int, scrollY: Int,
+      scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int,
+      isTouchEvent: Boolean,
+    ): Boolean {
+      // Lock vertical scroll inside the WebView so the parent Compose Column owns all vertical scrolling.
+      return super.overScrollBy(deltaX, 0, scrollX, 0, scrollRangeX, 0, maxOverScrollX, 0, isTouchEvent)
     }
 
     override fun invalidate() {
