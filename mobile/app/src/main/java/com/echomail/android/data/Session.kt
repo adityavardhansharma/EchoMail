@@ -83,6 +83,7 @@ object Session {
     meJob?.cancel()
     Prefs.sessionToken = null
     ThreadStore.clear()
+    Http.clearCache()
     com.echomail.android.screens.FrameHeightCache.clear()
     com.echomail.android.screens.WebViewPool.trim()
     me.value = null
