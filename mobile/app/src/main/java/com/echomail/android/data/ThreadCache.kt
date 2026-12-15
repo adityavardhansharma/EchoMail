@@ -4,26 +4,26 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 
 /**
- * Bounded RAM + disk cache for `mail:threadMeta` and `shared:threadMeta`.
+ * Bounded RAM LRU + SQLite WAL ([EchoDb]) cache for `mail:threadMeta` and `shared:threadMeta`.
  *
- * Opening any recently viewed or prefetched thread renders immediately from RAM (<0.1 ms) or disk (~2 ms)
- * while Convex's live subscription silently refreshes in the background. Negative-caching `shared:threadMeta`
- * (`meta == null`) prevents `TeamPanel` from causing layout jumps.
+ * Exposes an observable [observeMeta] [StateFlow] so an active `ThreadScreen` immediately renders when
+ * `ThreadPrefetcher` finishes a touch-down or background fetch, and offloads all JSON encoding + SQLite
+ * writes strictly to `Dispatchers.IO` (never on the main thread).
  */
 object ThreadCache {
-  private const val MAX_RAM = 150
-  private const val MAX_DISK = 150
+  private const val MAX_RAM = 200
 
   data class SharedEntry(val meta: JsonObject?)
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private var dir: File? = null
 
   private val metaRam = object : LinkedHashMap<String, JsonObject>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JsonObject>?): Boolean = size > MAX_RAM
@@ -33,38 +33,50 @@ object ThreadCache {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SharedEntry>?): Boolean = size > MAX_RAM
   }
 
+  private val activeFlows = HashMap<String, MutableStateFlow<JsonObject?>>()
+
   fun init(context: Context) {
-    dir = File(context.filesDir, "thread-cache-v1").apply { mkdirs() }
+    // Clean up legacy per-file directory from earlier builds in the background.
+    val legacy = File(context.filesDir, "thread-cache-v1")
+    if (legacy.exists()) scope.launch { runCatching { legacy.deleteRecursively() } }
   }
 
   @Synchronized fun getMeta(threadId: String): JsonObject? = metaRam[threadId]
 
   @Synchronized fun hasMeta(threadId: String): Boolean = metaRam.containsKey(threadId)
 
-  @Synchronized fun putMeta(threadId: String, meta: JsonObject) {
-    metaRam[threadId] = meta
-    val d = dir ?: return
-    val encoded = meta.encode()
+  @Synchronized fun observeMeta(threadId: String): StateFlow<JsonObject?> =
+    activeFlows.getOrPut(threadId) { MutableStateFlow(metaRam[threadId]) }
+
+  @Synchronized fun releaseObserver(threadId: String) {
+    activeFlows.remove(threadId)
+  }
+
+  fun putMeta(threadId: String, meta: JsonObject) {
+    val flow: MutableStateFlow<JsonObject?>?
+    synchronized(this) {
+      metaRam[threadId] = meta
+      flow = activeFlows[threadId]
+    }
+    if (flow != null) flow.value = meta
     scope.launch {
-      runCatching {
-        File(d, safeName("m_$threadId")).writeText(encoded)
-        trimDisk(d)
-      }
+      runCatching { EchoDb.putThreadMeta(threadId, meta.encode()) }
     }
   }
 
   suspend fun loadMeta(threadId: String): JsonObject? {
     getMeta(threadId)?.let { return it }
-    val d = dir ?: return null
     val parsed = withContext(Dispatchers.IO) {
-      runCatching {
-        val f = File(d, safeName("m_$threadId"))
-        if (!f.exists()) return@runCatching null
-        parseJson(f.readText()) as? JsonObject
-      }.getOrNull()
+      val raw = EchoDb.getThreadMeta(threadId) ?: return@withContext null
+      runCatching { parseJson(raw) as? JsonObject }.getOrNull()
     }
     if (parsed != null) {
-      synchronized(this) { metaRam[threadId] = parsed }
+      val flow: MutableStateFlow<JsonObject?>?
+      synchronized(this) {
+        metaRam[threadId] = parsed
+        flow = activeFlows[threadId]
+      }
+      if (flow != null && flow.value == null) flow.value = parsed
     }
     return parsed
   }
@@ -78,19 +90,6 @@ object ThreadCache {
   @Synchronized fun clear() {
     metaRam.clear()
     sharedRam.clear()
-    val d = dir ?: return
-    scope.launch { runCatching { d.listFiles()?.forEach { it.delete() } } }
-  }
-
-  private fun safeName(raw: String): String =
-    raw.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120) + ".json"
-
-  private fun trimDisk(d: File) {
-    val files = d.listFiles() ?: return
-    if (files.size <= MAX_DISK) return
-    files.sortByDescending { it.lastModified() }
-    for (i in MAX_DISK until files.size) {
-      runCatching { files[i].delete() }
-    }
+    activeFlows.values.forEach { it.value = null }
   }
 }
