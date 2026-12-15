@@ -141,6 +141,17 @@ fun ThreadScreen(route: Route.Thread) {
 
   val focusRows = remember(version, route.focus) { route.focus?.let { ThreadStore.select(it) } }
   val pos = focusRows?.indexOfFirst { it.id == route.id }?.takeIf { it >= 0 }
+  LaunchedEffect(route.id, route.focus) {
+    val upcoming = if (focusRows != null) {
+      focusRows.filter { it.id != route.id }.sortedByDescending { it.unread }.take(2).map { it.id }
+    } else {
+      val folder = row?.folder?.let { Place.of(it) } ?: Place.Inbox
+      val siblings = ThreadStore.select(folder)
+      val idx = siblings.indexOfFirst { it.id == route.id }
+      if (idx >= 0) listOfNotNull(siblings.getOrNull(idx + 1)?.id, siblings.getOrNull(idx - 1)?.id) else emptyList()
+    }
+    if (upcoming.isNotEmpty()) com.echomail.android.data.ThreadPrefetcher.prefetchMany(upcoming)
+  }
   fun next(): SyncRow? {
     val list = route.focus?.let { ThreadStore.select(it) } ?: return null
     return list.firstOrNull { it.id != route.id && it.unread } ?: list.firstOrNull { it.id != route.id }
