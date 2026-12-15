@@ -4,11 +4,13 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.echomail.android.data.BodyCache
 import com.echomail.android.data.Config
 import com.echomail.android.data.Convex
 import com.echomail.android.data.Http
 import com.echomail.android.data.Prefs
 import com.echomail.android.data.Session
+import com.echomail.android.data.ThreadCache
 import com.echomail.android.data.ThreadStore
 
 class EchoApp : Application() {
@@ -17,6 +19,8 @@ class EchoApp : Application() {
     Prefs.init(this)
     Http.init(this)
     ThreadStore.init(this)
+    ThreadCache.init(this)
+    BodyCache.init(this)
     val convex = Convex(Config.url)
     Session.appContext = this
     Session.init(convex)
