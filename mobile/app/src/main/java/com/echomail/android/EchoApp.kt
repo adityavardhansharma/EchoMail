@@ -7,6 +7,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.echomail.android.data.BodyCache
 import com.echomail.android.data.Config
 import com.echomail.android.data.Convex
+import com.echomail.android.data.EchoDb
 import com.echomail.android.data.Http
 import com.echomail.android.data.Prefs
 import com.echomail.android.data.Session
@@ -18,6 +19,7 @@ class EchoApp : Application() {
     super.onCreate()
     Prefs.init(this)
     Http.init(this)
+    EchoDb.init(this)
     ThreadStore.init(this)
     ThreadCache.init(this)
     BodyCache.init(this)
