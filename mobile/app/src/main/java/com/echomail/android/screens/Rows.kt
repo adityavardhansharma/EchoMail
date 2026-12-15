@@ -319,19 +319,30 @@ object SwipePrefs {
   var version by androidx.compose.runtime.mutableIntStateOf(0)
     private set
 
+  private val cache = HashMap<Place, List<Act>>()
+  private val loaded = HashSet<Place>()
+
   fun get(box: Place): List<Act>? {
     version
-    val raw = com.echomail.android.data.Prefs.string("swipes-${box.key}") ?: return null
-    return raw.split(',').mapNotNull { n -> Act.entries.firstOrNull { it.name == n } }.takeIf { it.size == 4 }
+    if (box in loaded) return cache[box]
+    val raw = com.echomail.android.data.Prefs.string("swipes-${box.key}")
+    val parsed = raw?.split(',')?.mapNotNull { n -> Act.entries.firstOrNull { it.name == n } }?.takeIf { it.size == 4 }
+    loaded.add(box)
+    if (parsed != null) cache[box] = parsed else cache.remove(box)
+    return parsed
   }
 
   fun set(box: Place, lanes: List<Act>) {
     com.echomail.android.data.Prefs.putString("swipes-${box.key}", lanes.joinToString(",") { it.name })
+    loaded.add(box)
+    cache[box] = lanes
     version++
   }
 
   fun reset(box: Place) {
     com.echomail.android.data.Prefs.putString("swipes-${box.key}", null)
+    loaded.add(box)
+    cache.remove(box)
     version++
   }
 }
