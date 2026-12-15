@@ -465,7 +465,7 @@ private fun Message(
         val body = rememberBody(m)
         val html = body?.html
         val text = body?.text
-        val hasRemote = html != null && Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        val hasRemote = remember(html) { html != null && hasRemoteImages(html) }
         if (hasRemote && !showImages) {
           Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.raised).border(1.dp, p.line, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -480,13 +480,15 @@ private fun Message(
         }
         when {
           html != null -> {
-            val inline = m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") }
+            val id = m.s("id")
+            val inline = remember(id, m) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+            val doc = remember(html, p, inline) { mailDocument(html, p, inline) }
             val snippet = m.s("snippet")
             MailWebView(
-              doc = mailDocument(html, p, inline),
+              doc = doc,
               allowImages = showImages,
               dark = p.dark,
-              messageId = m.s("id"),
+              messageId = id,
               placeholder = if (snippet.isNotBlank()) ({ T(snippet, size = 15f, color = p.inkSoft, lineHeight = 24f) }) else null,
               onMailto = onMailto,
             )
