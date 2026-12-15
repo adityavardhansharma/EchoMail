@@ -1,5 +1,6 @@
 package com.echomail.android.data
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.json.JsonObject
 
 enum class Kind(val key: String, val label: String) {
@@ -13,18 +14,21 @@ enum class Kind(val key: String, val label: String) {
   }
 }
 
+@Immutable
 data class Participant(val name: String?, val address: String) {
   /** A name, else the part before the @. */
-  val short: String get() = name?.takeIf { it.isNotBlank() } ?: address.substringBefore('@')
+  val short: String = name?.takeIf { it.isNotBlank() } ?: address.substringBefore('@')
 
   companion object {
     fun of(o: JsonObject?) = Participant(o.str("name"), o.s("address"))
   }
 }
 
+@Immutable
 data class Highlight(val kind: String?, val title: String?, val label: String?, val whenAt: Long?)
 
 /** A thread row as the sync log sends it (convex/lib/threadRow.ts syncRow). [raw] goes back to disk as-is. */
+@Immutable
 data class SyncRow(
   val id: String,
   val subject: String,
@@ -47,7 +51,8 @@ data class SyncRow(
   val hidden: Boolean,
   val sentAt: Long,
 ) {
-  val from: String get() = participants.take(3).joinToString(", ") { it.short }.ifEmpty { "(unknown)" }
+  val from: String = participants.take(3).joinToString(", ") { it.short }.ifEmpty { "(unknown)" }
+  val primaryAddress: String = participants.firstOrNull()?.address ?: id
 
   fun toJson(): JsonObject = args(
     "id" to id, "subject" to subject, "realSubject" to realSubject, "bounced" to bounced, "snippet" to snippet,
