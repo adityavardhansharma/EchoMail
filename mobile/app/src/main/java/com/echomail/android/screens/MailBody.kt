@@ -41,6 +41,25 @@ private val http by lazy { OkHttpClient() }
 private val bodyCache = HashMap<String, Body>()
 
 /**
+ * Bounded LRU cache of measured HTML WebView heights (in dp), matching desktop's `frameHeights`.
+ * Reopening a message immediately allocates its exact height on frame 0 with zero reflow jump.
+ */
+object FrameHeightCache {
+  private const val MAX = 500
+  private val map = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > MAX
+  }
+
+  @Synchronized fun get(key: String): Int? = map[key]
+
+  @Synchronized fun put(key: String, heightDp: Int) {
+    if (heightDp > 0) map[key] = heightDp
+  }
+
+  @Synchronized fun clear() = map.clear()
+}
+
+/**
  * Loads one message's body the way desktop does: inline in threadMeta when small, straight from Cloudflare
  * (bodyUrl) for rich bodies in R2, or once from mail.body / files.loadBody otherwise. Bodies never change, so
  * each is fetched once per app run.
