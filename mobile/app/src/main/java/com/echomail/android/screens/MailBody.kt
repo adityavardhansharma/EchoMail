@@ -100,6 +100,8 @@ fun rememberBody(m: JsonObject): Body? {
 }
 
 private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)
+private val SCRIPT_RE = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+private val TEXT_URL_RE = Regex("(https?://[^\\s<]+)")
 
 fun hasRemoteImages(html: String): Boolean = REMOTE_IMG_RE.containsMatchIn(html)
 
@@ -111,7 +113,7 @@ fun mailDocument(html: String, p: Palette, inline: Map<String, String>): String 
   var body = html
   // cid: images that came with the message point at their signed attachment URLs.
   for ((cid, url) in inline) body = body.replace("cid:$cid", url)
-  body = body.replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+  body = SCRIPT_RE.replace(body, "")
   val bg = css(p.base)
   val ink = css(p.ink)
   val link = css(p.inkSoft)
@@ -134,7 +136,7 @@ private fun css(c: Color): String = "#%06X".format(c.toArgb() and 0xFFFFFF)
 /** Plain text mail, shown the same way: escaped, with links clickable. */
 fun textDocument(text: String, p: Palette): String {
   val esc = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-  val linked = esc.replace(Regex("(https?://[^\\s<]+)")) { "<a href=\"${it.value}\">${it.value}</a>" }
+  val linked = TEXT_URL_RE.replace(esc) { "<a href=\"${it.value}\">${it.value}</a>" }
   return mailDocument("<div style=\"white-space:pre-wrap\">$linked</div>", p, emptyMap())
 }
 
