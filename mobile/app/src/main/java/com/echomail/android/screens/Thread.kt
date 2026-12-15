@@ -117,9 +117,13 @@ fun ThreadScreen(route: Route.Thread) {
   val row = remember(version, route.id) { ThreadStore[route.id] }
   val state = liveState("mail:threadMeta", "threadId" to route.id)
   val liveMeta = (state as? Live.Value)?.value?.obj
-  var cachedMeta by remember(route.id) { mutableStateOf(ThreadCache.getMeta(route.id)) }
+  val cachedFlow = remember(route.id) { ThreadCache.observeMeta(route.id) }
+  val cachedMeta by cachedFlow.collectAsState()
+  androidx.compose.runtime.DisposableEffect(route.id) {
+    onDispose { ThreadCache.releaseObserver(route.id) }
+  }
   LaunchedEffect(route.id) {
-    if (cachedMeta == null) cachedMeta = ThreadCache.loadMeta(route.id)
+    if (cachedFlow.value == null) ThreadCache.loadMeta(route.id)
   }
   LaunchedEffect(route.id, liveMeta) {
     if (liveMeta != null) ThreadCache.putMeta(route.id, liveMeta)
@@ -170,8 +174,8 @@ fun ThreadScreen(route: Route.Thread) {
   }
   val messages = meta.os("messages")
   val last = messages.lastOrNull()
-  val shared = live("shared:threadMeta", "threadId" to route.id).obj
   fun reply(mode: String) {
+    val shared = ThreadCache.getShared(route.id)?.meta
     // In a shared inbox the server starts (or reopens) the team's draft, sent as the shared address.
     if (shared != null && shared.s("role") != "viewer") {
       Api.run {
