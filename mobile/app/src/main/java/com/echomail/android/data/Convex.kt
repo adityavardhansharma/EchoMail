@@ -54,7 +54,8 @@ sealed interface Live {
  * It holds no auth state: EchoMail passes the session token as an argument to every function.
  */
 class Convex(private val url: String) {
-  private val http = OkHttpClient.Builder()
+  private val http = Http.client.newBuilder()
+    .cache(null)
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .build()
