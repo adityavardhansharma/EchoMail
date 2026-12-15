@@ -45,6 +45,8 @@ val EmphasizedAccel = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 class NavEntry(val route: Route, val id: Long, shown: Float) {
   /** 1 = on screen, 0 = off to the right. */
   val shown = Animatable(shown)
+  /** True only while the user is actively dragging a predictive-back gesture. */
+  @Volatile var backGesture: Boolean = false
 }
 
 /**
@@ -118,9 +120,14 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
   PredictiveBackHandler(enabled = backEnabled && nav.entries.size > 1) { events ->
     val top = nav.top
     try {
-      events.collect { e -> top.shown.snapTo(1f - e.progress * 0.4f) }
+      events.collect { e ->
+        top.backGesture = true
+        top.shown.snapTo(1f - e.progress * 0.4f)
+      }
+      top.backGesture = false
       nav.pop()
     } catch (e: CancellationException) {
+      top.backGesture = false
       scope.launch { top.shown.animateTo(1f, tween(220, easing = Emphasized)) }
       throw e
     }
@@ -153,7 +160,7 @@ fun NavHost(nav: Nav, backEnabled: Boolean, page: @Composable (Route) -> Unit) {
                 val s = e.shown.value
                 translationX = (1f - s) * w
                 shadowElevation = if (s < 1f) 24f else 0f
-                val gesture = s in 0.6f..0.999f && leave == null
+                val gesture = e.backGesture && leave == null
                 if (gesture) {
                   val k = (1f - s) / 0.4f
                   scaleX = 1f - 0.06f * k
