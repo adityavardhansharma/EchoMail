@@ -34,6 +34,7 @@ import com.echomail.android.data.bool
 import com.echomail.android.data.s
 import com.echomail.android.data.str
 import com.echomail.android.ui.Palette
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** A message body: text, html, and whether it's still on its way. */
@@ -45,14 +46,34 @@ data class Body(val text: String?, val html: String?)
  */
 object FrameHeightCache {
   private const val MAX = 500
+  private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
   private val map = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > MAX
   }
 
+  fun warmFromDb() {
+    scope.launch {
+      val saved = com.echomail.android.data.EchoDb.loadAllHeights()
+      if (saved.isNotEmpty()) {
+        synchronized(this@FrameHeightCache) {
+          for ((k, v) in saved) if (!map.containsKey(k)) map[k] = v
+        }
+      }
+    }
+  }
+
   @Synchronized fun get(key: String): Int? = map[key]
 
-  @Synchronized fun put(key: String, heightDp: Int) {
-    if (heightDp > 0) map[key] = heightDp
+  fun put(key: String, heightDp: Int) {
+    if (heightDp <= 0) return
+    val changed = synchronized(this) {
+      val prev = map[key]
+      map[key] = heightDp
+      prev != heightDp
+    }
+    if (changed) {
+      scope.launch { com.echomail.android.data.EchoDb.putHeight(key, heightDp) }
+    }
   }
 
   @Synchronized fun clear() = map.clear()
@@ -60,18 +81,19 @@ object FrameHeightCache {
 
 /**
  * Loads one message's body via [BodyCache]: instant RAM hit on frame 0 (including prefetched bodies),
- * disk cache hit across restarts, or a deduplicated Cloudflare Edge / Convex fetch otherwise.
+ * SQLite WAL hit across restarts, or a deduplicated Cloudflare Edge / Convex fetch otherwise.
  */
 @Composable
 fun rememberBody(m: JsonObject): Body? {
   val id = m.s("id")
   val included = m.bool("bodyIncluded")
+  val bodyUrl = m.str("bodyUrl")
   var body by remember(id) {
     mutableStateOf(
       BodyCache.get(id) ?: if (included) Body(m.str("text"), m.str("html")) else null,
     )
   }
-  LaunchedEffect(id, included) {
+  LaunchedEffect(id, included, bodyUrl) {
     if (body != null && (body?.html != null || !m.bool("bodyInStorage"))) return@LaunchedEffect
     val loaded = BodyCache.fetch(m)
     if (loaded != null) body = loaded
