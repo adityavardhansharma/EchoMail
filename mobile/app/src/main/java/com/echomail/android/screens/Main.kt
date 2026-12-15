@@ -116,7 +116,7 @@ fun placesDock(compose: () -> Unit): DockSpec {
   val slots = DockSlots.slots
   val atMain = nav.entries.size == 1
   val version by ThreadStore.version.collectAsState()
-  val laterDot = remember(version) { ThreadStore.select(Place.Later).any { it.unread } }
+  val laterDot = remember(version) { ThreadStore.hasUnread(Place.Later) }
   return DockSpec(
     key = "places",
     items = listOf(
