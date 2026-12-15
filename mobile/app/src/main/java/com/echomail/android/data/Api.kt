@@ -57,9 +57,10 @@ object Api {
 /** A live query with the session token added. Null until the first answer (and while signed out). */
 @Composable
 fun live(name: String, vararg pairs: Pair<String, Any?>, enabled: Boolean = true): JsonElement? {
+  if (!enabled) return null
   val a = args("sessionToken" to Session.t, *pairs)
   val key = name + a.encode()
-  val flow = remember(key, enabled) { if (enabled) Session.convex.watch(name, a) else null } ?: return null
+  val flow = remember(key) { Session.convex.watch(name, a) }
   val state by flow.collectAsState(Live.Loading)
   return (state as? Live.Value)?.value
 }

@@ -61,9 +61,8 @@ fun Shell() {
         }
       }
       PlacesPanel(shell, nav)
-      val dockShown = shell.docks[nav.top.id] != null
       LessonBanner(nav)
-      EchoStrip(dockShown, shell.echoLift)
+      EchoStrip(nav, shell)
       DockHost(nav, shell)
       com.echomail.android.ui.SheetLayerHost()
       // A tapped notification: open its thread over the list.

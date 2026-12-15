@@ -113,8 +113,15 @@ fun ProvideDock(spec: DockSpec?) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoxScope.DockHost(nav: Nav, shell: ShellState) {
-  val topId = (nav.leaving ?: nav.top).id.let { if (nav.leaving != null) nav.top.id else it }
-  val spec = shell.docks[topId]
+  val topEntry = nav.top
+  val rawSpec = shell.docks[topEntry.id]
+  // Avoid Frame-0 exit/re-enter flicker while a newly pushed page's ProvideDock SideEffect commits.
+  var lastSpec by remember { mutableStateOf<DockSpec?>(null) }
+  val spec = when {
+    rawSpec != null -> rawSpec.also { lastSpec = it }
+    !topEntry.settled -> lastSpec
+    else -> null.also { lastSpec = null }
+  }
   val ime = WindowInsets.isImeVisible
   AnimatedVisibility(
     visible = spec != null && !ime,
@@ -200,9 +207,11 @@ private fun androidx.compose.foundation.layout.RowScope.DockButton(item: DockIte
 
 /** The echo strip: rises above the dock for 4 s and never covers it, so switching place is never blocked. */
 @Composable
-fun BoxScope.EchoStrip(dockShown: Boolean, lift: Dp) {
+fun BoxScope.EchoStrip(nav: Nav, shell: ShellState) {
   val p = c
   val line by Echo.current.collectAsState()
+  val dockShown = shell.docks[nav.top.id] != null || !nav.top.settled
+  val lift = shell.echoLift
   AnimatedContent(
     targetState = line,
     contentKey = { it?.id },
