@@ -184,10 +184,10 @@ object ThreadStore {
   fun all(): Collection<SyncRow> = rows.values
 
   /** Optimistic edit: shows at once; the server's change replaces it. */
-  fun patch(ids: Collection<String>, edit: (SyncRow) -> SyncRow) {
+  fun patch(ids: Collection<String>, animate: Boolean = true, edit: (SyncRow) -> SyncRow) {
     for (id in ids) rows[id]?.let { rows[id] = edit(it) }
     bump()
-    edits.value++
+    if (animate) edits.value++
   }
 
   fun restore(list: Collection<SyncRow>) {
