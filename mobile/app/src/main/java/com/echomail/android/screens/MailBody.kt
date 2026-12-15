@@ -9,16 +9,23 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -129,56 +136,108 @@ fun textDocument(text: String, p: Palette): String {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun MailWebView(doc: String, allowImages: Boolean, dark: Boolean, modifier: Modifier = Modifier, onMailto: (String) -> Unit = {}) {
+fun MailWebView(
+  doc: String,
+  allowImages: Boolean,
+  dark: Boolean,
+  modifier: Modifier = Modifier,
+  messageId: String? = null,
+  placeholder: (@Composable () -> Unit)? = null,
+  onMailto: (String) -> Unit = {},
+) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
-  AndroidView(
-    modifier = modifier.fillMaxWidth(),
-    factory = { ctx ->
-      WebView(ctx).apply {
-        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        isVerticalScrollBarEnabled = false
-        overScrollMode = WebView.OVER_SCROLL_NEVER
-        settings.apply {
-          javaScriptEnabled = false
-          allowFileAccess = false
-          allowContentAccess = false
-          domStorageEnabled = false
-          setSupportZoom(false)
-          loadWithOverviewMode = true
-          useWideViewPort = false
-          cacheMode = WebSettings.LOAD_DEFAULT
-          textZoom = 100
-          mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+  val widthDp = LocalConfiguration.current.screenWidthDp
+  val docKey = remember(doc, allowImages) { doc.hashCode() * 31 + if (allowImages) 1 else 0 }
+  val heightKey = remember(messageId, docKey, widthDp) { "${messageId ?: docKey}:$docKey:$widthDp" }
+  var measuredDp by remember(heightKey) { mutableIntStateOf(FrameHeightCache.get(heightKey) ?: 0) }
+  var painted by remember(heightKey) { mutableStateOf(false) }
+
+  // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
+  LaunchedEffect(heightKey) {
+    kotlinx.coroutines.delay(450)
+    if (!painted) painted = true
+  }
+
+  val reportHeight: (Int) -> Unit = { h ->
+    if (h > 0) {
+      val clamped = maxOf(h, 24)
+      if (clamped != measuredDp) {
+        measuredDp = clamped
+        FrameHeightCache.put(heightKey, clamped)
+      }
+    }
+  }
+
+  val targetHeight = if (measuredDp > 0) measuredDp.dp else 120.dp
+
+  Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
+    AndroidView(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(targetHeight)
+        .clipToBounds()
+        .alpha(if (painted) 1f else 0f),
+      factory = { ctx ->
+        WebView(ctx).apply {
+          layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+          setBackgroundColor(android.graphics.Color.TRANSPARENT)
+          isVerticalScrollBarEnabled = false
+          overScrollMode = WebView.OVER_SCROLL_NEVER
+          settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            domStorageEnabled = false
+            setSupportZoom(false)
+            loadWithOverviewMode = true
+            useWideViewPort = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            textZoom = 100
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+          }
         }
-        webViewClient = object : WebViewClient() {
+      },
+      onRelease = { w ->
+        w.stopLoading()
+        w.destroy()
+      },
+      update = { w ->
+        w.settings.blockNetworkImage = !allowImages
+        w.settings.loadsImagesAutomatically = true
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+          // Mail designed for light pages gets darkened to match the app at night; dark-aware mail keeps its own.
+          WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
+        }
+        w.webViewClient = object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val u = request.url
             if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
             return true
           }
+
+          override fun onPageCommitVisible(view: WebView, url: String?) {
+            reportHeight(view.contentHeight)
+            painted = true
+          }
+
+          override fun onPageFinished(view: WebView, url: String?) {
+            reportHeight(view.contentHeight)
+            painted = true
+            view.postDelayed({ reportHeight(view.contentHeight) }, 120)
+            view.postDelayed({ reportHeight(view.contentHeight) }, 350)
+          }
         }
-      }
-    },
-    // Free the WebView's renderer and graphics memory as soon as its message leaves the screen.
-    onRelease = { w ->
-      w.stopLoading()
-      w.destroy()
-    },
-    update = { w ->
-      w.settings.blockNetworkImage = !allowImages
-      w.settings.loadsImagesAutomatically = true
-      if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-        // Mail designed for light pages gets darkened to match the app at night; dark-aware mail keeps its own.
-        WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
-      }
-      val key = doc.hashCode() * 31 + if (allowImages) 1 else 0
-      if (w.tag != key) {
-        w.tag = key
-        w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
-      }
-    },
-  )
+        if (w.tag != docKey) {
+          w.tag = docKey
+          painted = false
+          w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+        }
+      },
+    )
+    if (!painted && placeholder != null) {
+      placeholder()
+    }
+  }
 }
 
 fun openLink(context: Context, uri: Uri) {
