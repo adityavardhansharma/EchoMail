@@ -178,30 +178,15 @@ fun MailWebView(
         .clipToBounds()
         .alpha(if (painted) 1f else 0f),
       factory = { ctx ->
-        WebView(ctx).apply {
-          layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        WebViewPool.borrow(ctx).apply {
           setBackgroundColor(android.graphics.Color.TRANSPARENT)
-          isVerticalScrollBarEnabled = false
-          overScrollMode = WebView.OVER_SCROLL_NEVER
-          settings.apply {
-            javaScriptEnabled = false
-            allowFileAccess = false
-            allowContentAccess = false
-            domStorageEnabled = false
-            setSupportZoom(false)
-            loadWithOverviewMode = true
-            useWideViewPort = false
-            cacheMode = WebSettings.LOAD_DEFAULT
-            textZoom = 100
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-          }
         }
       },
       onRelease = { w ->
-        w.stopLoading()
-        w.destroy()
+        WebViewPool.release(w)
       },
       update = { w ->
+        w.onContentHeight = reportHeight
         w.settings.blockNetworkImage = !allowImages
         w.settings.loadsImagesAutomatically = true
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
