@@ -173,7 +173,9 @@ class Convex(private val url: String) {
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        scope.launch { if (webSocket === socket) received(text) }
+        // Parse JSON off the single-threaded sync loop so large Transition payloads never stall ModifyQuerySet.
+        val parsed = runCatching { parseJson(text) }.getOrNull() as? JsonObject ?: return
+        scope.launch { if (webSocket === socket) received(parsed) }
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -228,9 +230,8 @@ class Convex(private val url: String) {
     send(ws, args("type" to "ModifyQuerySet", "baseVersion" to base, "newVersion" to querySetVersion, "modifications" to JsonArray(mods)))
   }
 
-  private fun received(text: String) {
+  private fun received(msg: JsonObject) {
     lastMessageAt = System.currentTimeMillis()
-    val msg = runCatching { parseJson(text) }.getOrNull() as? JsonObject ?: return
     when (msg.str("type")) {
       "Transition" -> applyTransition(msg)
       "TransitionChunk" -> {
@@ -244,7 +245,10 @@ class Convex(private val url: String) {
         if (chunks.size == total) {
           val whole = chunks.joinToString("")
           chunks.clear()
-          (runCatching { parseJson(whole) }.getOrNull() as? JsonObject)?.let { applyTransition(it) }
+          scope.launch(Dispatchers.Default) {
+            val parsed = runCatching { parseJson(whole) }.getOrNull() as? JsonObject ?: return@launch
+            scope.launch { applyTransition(parsed) }
+          }
         }
       }
       "FatalError", "AuthError" -> {
