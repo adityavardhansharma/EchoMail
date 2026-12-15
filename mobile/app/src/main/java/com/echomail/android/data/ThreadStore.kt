@@ -62,10 +62,14 @@ object ThreadStore {
     token = t
     job = scope.launch {
       readDisk()
-      while (isActive && token == t) {
-        val ok = runCatching { firstPage(t) }.isSuccess
-        if (ok) break
-        delay(3_000)
+      // When disk already gave us a valid change-log head, go straight to delta sync (sync:changes).
+      // If the head is too old, the server replies with `reset: true` and follow() calls firstPage().
+      if (head <= 0L || rows.isEmpty()) {
+        while (isActive && token == t) {
+          val ok = runCatching { firstPage(t) }.isSuccess
+          if (ok) break
+          delay(3_000)
+        }
       }
       follow(t)
     }
