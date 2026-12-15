@@ -19,11 +19,8 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     Haptics.attach(this)
     takeOpen(intent)
-    // Pre-warm one Chromium WebView once the first frame settles so opening the first HTML email is instant.
-    Looper.myQueue().addIdleHandler {
-      WebViewPool.prewarm(applicationContext)
-      false
-    }
+    // Pre-warm Chromium WebViews one per idle pass so opening HTML threads never stalls the UI thread.
+    WebViewPool.prewarm(applicationContext, count = 2)
     setContent {
       EchoTheme {
         // Status and gesture bar icons follow the app's own light or dark, not only the system's.

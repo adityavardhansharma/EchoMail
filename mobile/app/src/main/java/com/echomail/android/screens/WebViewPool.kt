@@ -3,6 +3,7 @@ package com.echomail.android.screens
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.WebSettings
@@ -14,22 +15,29 @@ import java.util.ArrayDeque
  * A small pool of pre-warmed Chromium WebViews.
  *
  * Creating a WebView on Android stalls the main thread for 150–400 ms (Chromium IPC + Skia context setup).
- * Borrowing a warm WebView takes <1 ms, and recycling it on exit avoids paying that cost on every thread.
- * Uses [MutableContextWrapper] so the Activity context is swapped in while attached and reset to
- * [applicationContext] on release (preventing Activity leaks).
+ * Borrowing a warm WebView takes <1 ms. On release, heavy Chromium teardown (`about:blank`, `clearHistory`,
+ * `onPause`) is deferred to `Looper.myQueue().addIdleHandler` so closing a thread never hitches a frame.
  */
 object WebViewPool {
   private const val MAX_POOL = 3
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
-  /** Custom WebView that never intercepts vertical scroll gestures from the parent Compose scroll container. */
+  /** Custom WebView that never intercepts vertical scroll gestures and coalesces height reports off invalidate(). */
   class MailHtmlWebView(context: Context) : WebView(context) {
     var onContentHeight: ((Int) -> Unit)? = null
     private var lastReportedHeight = 0
+    private var heightPending = false
+    private val reportRunnable = Runnable {
+      heightPending = false
+      val h = contentHeight
+      if (h > 0 && h != lastReportedHeight) {
+        lastReportedHeight = h
+        onContentHeight?.invoke(h)
+      }
+    }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-      // Never block parent Compose vertical scrolling; taps and link clicks still reach the WebView.
       parent?.requestDisallowInterceptTouchEvent(false)
       return super.onTouchEvent(event)
     }
@@ -39,31 +47,42 @@ object WebViewPool {
       scrollRangeX: Int, scrollRangeY: Int, maxOverScrollX: Int, maxOverScrollY: Int,
       isTouchEvent: Boolean,
     ): Boolean {
-      // Lock vertical scroll inside the WebView so the parent Compose Column owns all vertical scrolling.
       return super.overScrollBy(deltaX, 0, scrollX, 0, scrollRangeX, 0, maxOverScrollX, 0, isTouchEvent)
     }
 
     override fun invalidate() {
       super.invalidate()
-      val h = contentHeight
-      if (h > 0 && h != lastReportedHeight) {
-        lastReportedHeight = h
-        onContentHeight?.invoke(h)
+      if (!heightPending && onContentHeight != null) {
+        val h = contentHeight
+        if (h > 0 && h != lastReportedHeight) {
+          heightPending = true
+          postDelayed(reportRunnable, 32L)
+        }
       }
     }
 
     fun resetHeightTracking() {
+      removeCallbacks(reportRunnable)
+      heightPending = false
       lastReportedHeight = 0
     }
   }
 
-  /** Pre-warms one WebView on idle so the very first HTML email opens without cold-start jank. */
-  fun prewarm(context: Context) {
+  /** Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap. */
+  fun prewarm(context: Context, count: Int = 2) {
     val app = context.applicationContext
     appContext = app
-    if (pool.isEmpty()) {
-      runCatching { pool.addLast(create(app)) }
+    val target = count.coerceAtMost(MAX_POOL)
+    fun scheduleNext() {
+      Looper.myQueue().addIdleHandler {
+        if (pool.size < target) {
+          runCatching { pool.addLast(create(app)) }
+          if (pool.size < target) scheduleNext()
+        }
+        false
+      }
     }
+    scheduleNext()
   }
 
   fun borrow(context: Context): MailHtmlWebView {
@@ -77,21 +96,30 @@ object WebViewPool {
   }
 
   fun release(w: MailHtmlWebView) {
+    // Immediate cheap detach on the transition frame (0 ms).
     w.onContentHeight = null
     w.resetHeightTracking()
-    w.stopLoading()
     w.webViewClient = WebViewClient()
     w.tag = null
     (w.parent as? ViewGroup)?.removeView(w)
     val app = appContext
-    if (app != null && pool.size < MAX_POOL) {
+    if (app != null) {
       (w.context as? MutableContextWrapper)?.baseContext = app
-      w.loadUrl("about:blank")
-      w.clearHistory()
-      w.onPause()
-      pool.addLast(w)
-    } else {
-      w.destroy()
+    }
+    // Defer Chromium IPC teardown off the closing animation frame.
+    Looper.myQueue().addIdleHandler {
+      runCatching {
+        w.stopLoading()
+        if (app != null && pool.size < MAX_POOL) {
+          w.loadUrl("about:blank")
+          w.clearHistory()
+          w.onPause()
+          pool.addLast(w)
+        } else {
+          w.destroy()
+        }
+      }
+      false
     }
   }
 
