@@ -451,7 +451,7 @@ private fun Message(
       }
       if (!open) T(shortTime(m.long("date")), size = 11.5f, mono = true, color = p.inkFaint)
     }
-    AnimatedVisibility(open, enter = expandVertically(tween(220)) + fadeIn(tween(200)), exit = shrinkVertically(tween(180)) + fadeOut(tween(120))) {
+    if (open) {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         m.o("delivery")?.let { d ->
           val status = d.s("status")
