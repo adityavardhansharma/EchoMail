@@ -152,6 +152,7 @@ fun MailWebView(
   onMailto: (String) -> Unit = {},
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
+  val bgArgb = if (dark) com.echomail.android.ui.DarkPalette.base.toArgb() else com.echomail.android.ui.LightPalette.base.toArgb()
   val widthDp = LocalConfiguration.current.screenWidthDp
   val docKey = remember(doc, allowImages) { doc.hashCode() * 31 + if (allowImages) 1 else 0 }
   val heightKey = remember(messageId, docKey, widthDp) { "${messageId ?: docKey}:$docKey:$widthDp" }
@@ -185,13 +186,14 @@ fun MailWebView(
         .alpha(if (painted) 1f else 0f),
       factory = { ctx ->
         WebViewPool.borrow(ctx).apply {
-          setBackgroundColor(android.graphics.Color.TRANSPARENT)
+          setBackgroundColor(bgArgb)
         }
       },
       onRelease = { w ->
         WebViewPool.release(w)
       },
       update = { w ->
+        w.setBackgroundColor(bgArgb)
         w.onContentHeight = reportHeight
         w.settings.blockNetworkImage = !allowImages
         w.settings.loadsImagesAutomatically = true
