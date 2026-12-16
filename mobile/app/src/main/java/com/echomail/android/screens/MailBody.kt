@@ -279,7 +279,8 @@ fun MailWebView(
   val reportHeight = androidx.compose.runtime.rememberUpdatedState<(Int) -> Unit> { h ->
     if (h > 0) {
       val clamped = maxOf(h, 24)
-      if (clamped != measuredDp) {
+      // Each new height re-lays out the whole thread column; rounding jitter of a dp or two isn't worth it.
+      if (measuredDp == 0 || kotlin.math.abs(clamped - measuredDp) > 2) {
         measuredDp = clamped
         FrameHeightCache.put(heightKey, clamped)
       }
