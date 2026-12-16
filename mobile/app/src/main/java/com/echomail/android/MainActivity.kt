@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
     Haptics.attach(this)
     takeOpen(intent)
     // Pre-warm Chromium WebViews one per idle pass so opening HTML threads never stalls the UI thread.
-    WebViewPool.prewarm(applicationContext, count = 2)
+    WebViewPool.prewarm(applicationContext, count = 3)
     setContent {
       EchoTheme {
         // Status and gesture bar icons follow the app's own light or dark, not only the system's.

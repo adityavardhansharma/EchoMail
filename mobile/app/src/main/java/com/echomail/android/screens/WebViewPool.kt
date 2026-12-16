@@ -23,7 +23,7 @@ import kotlin.math.ceil
  * [takePrepared] hands over the already-loaded, already-measured WebView in <1 ms.
  */
 object WebViewPool {
-  private const val MAX_POOL = 3
+  private const val MAX_POOL = 4
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
@@ -34,7 +34,12 @@ object WebViewPool {
     @Volatile var heightDp: Int = 0,
   )
 
-  private var prepared: Prepared? = null
+  /**
+   * Pages loading off-screen, by document. One slot meant a thread with two open HTML messages threw away
+   * the first one's page when preparing the second, and the first then loaded from cold after the slide.
+   */
+  private const val MAX_PREPARED = 3
+  private val prepared = LinkedHashMap<Int, Prepared>()
 
   /** Custom WebView that never intercepts vertical scroll gestures and reports exact scaled dp heights. */
   class MailHtmlWebView(context: Context) : WebView(context) {
@@ -91,7 +96,10 @@ object WebViewPool {
     }
   }
 
-  /** Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap. */
+  /**
+   * Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap.
+   * Creating one costs 50-150 ms on the main thread; up to 3 can be preparing at once, so 3 are kept ready.
+   */
   fun prewarm(context: Context, count: Int = 2) {
     val app = context.applicationContext
     appContext = app
@@ -122,12 +130,14 @@ object WebViewPool {
     widthPx: Int,
     heightPx: Int,
   ) {
-    if (prepared?.docKey == docKey) return
-    prepared?.let { release(it.webView) }
-    prepared = null
+    if (prepared.containsKey(docKey)) return
+    while (prepared.size >= MAX_PREPARED) {
+      val oldest = prepared.keys.first()
+      prepared.remove(oldest)?.let { release(it.webView) }
+    }
     val w = borrow(context)
     val entry = Prepared(docKey, w)
-    prepared = entry
+    prepared[docKey] = entry
     w.tag = docKey
     w.setBackgroundColor(bgArgb)
     w.settings.blockNetworkImage = !allowImages
@@ -163,11 +173,14 @@ object WebViewPool {
 
   /** Adopts an already-prepared WebView if it matches [docKey], else returns null. */
   fun takePrepared(context: Context, docKey: Int): Prepared? {
-    val cur = prepared ?: return null
-    if (cur.docKey != docKey) return null
-    prepared = null
+    val cur = prepared.remove(docKey) ?: return null
     (cur.webView.context as? MutableContextWrapper)?.baseContext = context
     return cur
+  }
+
+  /** A page that was prepared but never shown (the thread closed mid-slide): back to the pool now. */
+  fun dropPrepared(docKey: Int) {
+    prepared.remove(docKey)?.let { release(it.webView) }
   }
 
   fun borrow(context: Context): MailHtmlWebView {
@@ -210,10 +223,8 @@ object WebViewPool {
 
   /** Frees pooled and prepared WebViews under memory pressure or on sign-out. */
   fun trim() {
-    prepared?.let {
-      prepared = null
-      runCatching { it.webView.destroy() }
-    }
+    prepared.values.forEach { runCatching { it.webView.destroy() } }
+    prepared.clear()
     while (pool.isNotEmpty()) {
       runCatching { pool.removeFirst().destroy() }
     }

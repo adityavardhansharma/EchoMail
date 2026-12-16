@@ -50,13 +50,21 @@ fun SimpleHtmlBody(
 ) {
   val p = c
   val ctx = LocalContext.current
-  val styled = remember(html, p) {
-    buildSimpleHtml(
-      html = html,
-      palette = p,
-      onUrl = { url -> openLink(ctx, Uri.parse(url)) },
-      onMailto = onMailto,
-    )
+  val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
+  // HtmlCompat parsing and span building happen off the main thread; the page is already sliding in.
+  val styled = androidx.compose.runtime.produceState<androidx.compose.ui.text.AnnotatedString?>(null, html, p) {
+    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+      buildSimpleHtml(
+        html = html,
+        palette = p,
+        onUrl = { url -> openLink(ctx, Uri.parse(url)) },
+        onMailto = { mailto.value(it) },
+      )
+    }
+  }.value
+  if (styled == null) {
+    MailBodySkeleton(modifier)
+    return
   }
   SelectionContainer(modifier = modifier.fillMaxWidth()) {
     BasicText(

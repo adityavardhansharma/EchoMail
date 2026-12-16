@@ -141,12 +141,21 @@ fun ThreadScreen(route: Route.Thread) {
     com.echomail.android.ui.Echo.clear()
     Lessons.hit("open")
   }
-  // Opening a thread reads it, quietly — deferred past the 340ms nav slide-in so MainScreen doesn't recompose mid-transition.
+  // Opening a thread reads it, quietly. Marking read changes the thread, so the server re-runs and re-sends
+  // threadMeta and the list updates; at 360ms that landed while the bodies were still loading. 1.2s is after
+  // the slide and the first paint, and still well before anyone leaves a thread they opened.
+  val unreadNow = androidx.compose.runtime.rememberUpdatedState(row?.unread == true)
+  /** Set by "Mark unread": leaving then must not read it again. */
+  val keepUnread = remember(route.id) { booleanArrayOf(false) }
   LaunchedEffect(route.id, row?.unread) {
     if (row?.unread == true) {
-      kotlinx.coroutines.delay(360)
+      kotlinx.coroutines.delay(1_200)
       Actions.act(listOf(route.id), Act.Read, silent = true)
     }
+  }
+  // Going back before then still reads it, as it did before the delay grew.
+  androidx.compose.runtime.DisposableEffect(route.id) {
+    onDispose { if (unreadNow.value && !keepUnread[0]) Actions.act(listOf(route.id), Act.Read, silent = true) }
   }
 
   val focusRows = remember(version, route.focus) { route.focus?.let { ThreadStore.select(it) } }
@@ -325,7 +334,7 @@ fun ThreadScreen(route: Route.Thread) {
     SheetRow("Reply all", R.drawable.ic_replyall) { sheet = null; reply("replyAll") }
     SheetRow("Forward", R.drawable.ic_forward) { sheet = null; reply("forward") }
     SheetRow(if (starred) "Unpin" else "Pin", R.drawable.ic_pin) { sheet = null; act(if (starred) Act.Unpin else Act.Pin) }
-    SheetRow("Mark unread", R.drawable.ic_unread) { sheet = null; Actions.act(listOf(route.id), Act.Unread); nav.pop() }
+    SheetRow("Mark unread", R.drawable.ic_unread) { sheet = null; keepUnread[0] = true; Actions.act(listOf(route.id), Act.Unread); nav.pop() }
     SheetRow("Set aside", R.drawable.ic_aside) { sheet = null; act(Act.Aside) }
     if ((row?.folder ?: "") != "inbox") SheetRow("Move to inbox", R.drawable.ic_inbox) { sheet = null; act(Act.Inbox) }
     SheetRow("Move to category", R.drawable.ic_stack) { sheet = ThreadSheet.Kind }
@@ -533,7 +542,11 @@ private fun Message(
         val body = rememberBody(m)
         val html = body?.html
         val text = body?.text
-        val hasRemote = remember(html) { html != null && hasRemoteImages(html) }
+        val id = m.s("id")
+        val attCount = m.os("attachments").size
+        val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+        val rendered = rememberRendered(html, p, inline)
+        val hasRemote = rendered?.remote == true
         if (hasRemote && !showImages) {
           Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.raised).border(1.dp, p.line, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -546,16 +559,12 @@ private fun Message(
             T("Always", Modifier.press { onAllowImages(from.s("address")) }.padding(8.dp), size = 12.5f, weight = W.Medium)
           }
         }
-        val simpleHtml = remember(html) { html != null && isSimpleHtml(html) }
         when {
-          html != null && simpleHtml -> SimpleHtmlBody(html, onMailto = onMailto)
+          html != null && rendered == null -> MailBodySkeleton()
+          html != null && rendered!!.simple -> SimpleHtmlBody(html, onMailto = onMailto)
           html != null -> {
-            val id = m.s("id")
-            val attCount = m.os("attachments").size
-            val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
-            val doc = remember(html, p, inline) { mailDocument(html, p, inline) }
             MailWebView(
-              doc = doc,
+              doc = rendered!!.doc!!,
               allowImages = showImages,
               dark = p.dark,
               messageId = id,

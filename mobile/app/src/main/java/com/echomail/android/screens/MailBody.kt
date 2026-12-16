@@ -108,6 +108,67 @@ fun rememberBody(m: JsonObject): Body? {
   return body
 }
 
+/** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
+class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean)
+
+/** Works out [Rendered] for [html]. */
+fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
+  val simple = isSimpleHtml(html)
+  return Rendered(if (simple) null else mailDocument(html, p, inline), simple, hasRemoteImages(html))
+}
+
+/**
+ * [render] on a background thread. Newsletters run to hundreds of KB, and the script strip, the cid
+ * replacements and the remote-image scan each walk the whole string: done in composition, that was main-thread
+ * work on the frame the thread opened.
+ */
+@Composable
+fun rememberRendered(html: String?, p: Palette, inline: Map<String, String>): Rendered? {
+  val key = remember(html, p, inline) { html?.let { RenderCache.key(it, p, inline) } }
+  val state = androidx.compose.runtime.produceState(initialValue = key?.let { RenderCache.get(it) }, key) {
+    if (html == null || key == null) { value = null; return@produceState }
+    RenderCache.get(key)?.let { value = it; return@produceState }
+    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { render(html, p, inline) }
+    RenderCache.put(key, r)
+    value = r
+  }
+  return state.value
+}
+
+/**
+ * Built pages, by body + palette + inline images (~8 MB). Reopening a message, or going back and forth in
+ * Focus mode, has its page on the first frame instead of a skeleton frame and another background build.
+ */
+object RenderCache {
+  private const val MAX_CHARS = 4 * 1024 * 1024
+  private var chars = 0
+  private val map = LinkedHashMap<String, Rendered>(32, 0.75f, true)
+
+  fun key(html: String, p: Palette, inline: Map<String, String>): String =
+    "${html.length}:${html.hashCode()}:${p.hashCode()}:${inline.hashCode()}"
+
+  private fun size(r: Rendered) = (r.doc?.length ?: 0) + 64
+
+  @Synchronized fun get(key: String): Rendered? = map[key]
+
+  @Synchronized fun put(key: String, r: Rendered) {
+    map.put(key, r)?.let { chars -= size(it) }
+    chars += size(r)
+    val it = map.entries.iterator()
+    while (chars > MAX_CHARS && it.hasNext()) {
+      val e = it.next()
+      if (e.key == key) continue
+      chars -= size(e.value)
+      it.remove()
+    }
+  }
+
+  @Synchronized fun clear() {
+    map.clear()
+    chars = 0
+  }
+}
+
 private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)
 private val SCRIPT_RE = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
 private val TEXT_URL_RE = Regex("(https?://[^\\s<]+)")
@@ -162,6 +223,9 @@ fun MailBodySkeleton(modifier: Modifier = Modifier) {
   }
 }
 
+/** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
+private const val SAFETY_REVEAL_MS = 300L
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MailWebView(
@@ -196,10 +260,16 @@ fun MailWebView(
     }
   }
 
+  // With several pages preparing at once, one that is never adopted (back pressed mid-slide) must not hold a
+  // WebView, and a load, until something else pushes it out.
+  androidx.compose.runtime.DisposableEffect(docKey) {
+    onDispose { WebViewPool.dropPrepared(docKey) }
+  }
+
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
   LaunchedEffect(heightKey, settled) {
     if (!settled) return@LaunchedEffect
-    kotlinx.coroutines.delay(550)
+    kotlinx.coroutines.delay(SAFETY_REVEAL_MS)
     if (!revealed) {
       painted = true
       revealed = true
@@ -209,16 +279,19 @@ fun MailWebView(
   val reportHeight = androidx.compose.runtime.rememberUpdatedState<(Int) -> Unit> { h ->
     if (h > 0) {
       val clamped = maxOf(h, 24)
-      if (clamped != measuredDp) {
+      // Each new height re-lays out the whole thread column; rounding jitter of a dp or two isn't worth it.
+      if (measuredDp == 0 || kotlin.math.abs(clamped - measuredDp) > 2) {
         measuredDp = clamped
         FrameHeightCache.put(heightKey, clamped)
       }
       if (painted && !revealed) revealed = true
     }
   }
+  // Painted is enough to show it: the height arrives with the same callback (or a frame later), and waiting on
+  // both kept the skeleton up until the 550 ms safety timer whenever the height lagged.
   val markPainted = androidx.compose.runtime.rememberUpdatedState<() -> Unit> {
     if (!painted) painted = true
-    if (measuredDp > 0 && !revealed) revealed = true
+    if (!revealed) revealed = true
   }
 
   val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp

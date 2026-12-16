@@ -39,6 +39,7 @@ class EchoApp : Application() {
     super.onTrimMemory(level)
     if (level >= TRIM_MEMORY_BACKGROUND) {
       com.echomail.android.screens.WebViewPool.trim()
+      com.echomail.android.screens.RenderCache.clear()
     }
   }
 }
