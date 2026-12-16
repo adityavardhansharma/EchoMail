@@ -137,7 +137,10 @@ fun ThreadScreen(route: Route.Thread) {
   var contactFor by remember(route.id) { mutableStateOf<String?>(null) }
   var rule by remember(route.id) { mutableStateOf<com.echomail.android.settings.RuleDraft?>(null) }
 
-  LaunchedEffect(route.id) { Lessons.hit("open") }
+  LaunchedEffect(route.id) {
+    com.echomail.android.ui.Echo.clear()
+    Lessons.hit("open")
+  }
   // Opening a thread reads it, quietly — deferred past the 340ms nav slide-in so MainScreen doesn't recompose mid-transition.
   LaunchedEffect(route.id, row?.unread) {
     if (row?.unread == true) {
@@ -257,9 +260,7 @@ fun ThreadScreen(route: Route.Thread) {
               T(longTime(row.lastMessageAt), size = 11f, mono = true, color = p.inkFaint, lines = 1)
             }
           }
-          if (row.snippet.isNotBlank()) {
-            T(row.snippet, size = 15f, color = p.inkSoft, lineHeight = 24f)
-          }
+          MailBodySkeleton()
         }
       }
       else -> Column(
@@ -553,21 +554,16 @@ private fun Message(
             val attCount = m.os("attachments").size
             val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
             val doc = remember(html, p, inline) { mailDocument(html, p, inline) }
-            val snippet = m.s("snippet")
             MailWebView(
               doc = doc,
               allowImages = showImages,
               dark = p.dark,
               messageId = id,
-              placeholder = if (snippet.isNotBlank()) ({ T(snippet, size = 15f, color = p.inkSoft, lineHeight = 24f) }) else null,
               onMailto = onMailto,
             )
           }
           text != null -> PlainTextBody(text, onMailto = onMailto)
-          else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spinner(14.dp)
-            T(m.s("snippet"), size = 15f, color = p.inkSoft, lineHeight = 24f)
-          }
+          else -> MailBodySkeleton()
         }
         val atts = m.os("attachments").filter { !it.bool("inline") }
         if (atts.isNotEmpty()) {
