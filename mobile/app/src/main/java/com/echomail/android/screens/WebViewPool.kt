@@ -23,7 +23,7 @@ import kotlin.math.ceil
  * [takePrepared] hands over the already-loaded, already-measured WebView in <1 ms.
  */
 object WebViewPool {
-  private const val MAX_POOL = 3
+  private const val MAX_POOL = 4
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
@@ -96,7 +96,10 @@ object WebViewPool {
     }
   }
 
-  /** Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap. */
+  /**
+   * Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap.
+   * Creating one costs 50-150 ms on the main thread; up to 3 can be preparing at once, so 3 are kept ready.
+   */
   fun prewarm(context: Context, count: Int = 2) {
     val app = context.applicationContext
     appContext = app
