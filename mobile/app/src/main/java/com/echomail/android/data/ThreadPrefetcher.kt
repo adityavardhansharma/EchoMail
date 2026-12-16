@@ -5,7 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +33,9 @@ object ThreadPrefetcher {
   private val urgentGate = Semaphore(4)
   private val urgentActive = AtomicInteger(0)
   private const val MAX_YIELD_MS = 2_000L
+  private const val LIVE_WAIT_MS = 15_000L
+  /** Long enough to cover the tap and the slide-in; ThreadScreen holds it from then on. */
+  private const val LIVE_LINGER_MS = 15_000L
   private val recent = ConcurrentHashMap<String, Long>()
   private val inflight = ConcurrentHashMap.newKeySet<String>()
   private val urgentInflight = ConcurrentHashMap.newKeySet<String>()
@@ -42,7 +48,23 @@ object ThreadPrefetcher {
       scope.launch { warmOpenBodies(cached) }
       return
     }
+    // Subscribe to threadMeta now, ~100 ms before ThreadScreen would: the screen's liveState() uses the same
+    // query and arguments, so it picks up this subscription (and its answer) instead of starting its own, and
+    // the server builds the payload once rather than once over HTTP and again over the socket.
+    openLive(threadId)
     prefetch(threadId, withShared = true, urgent = true)
+  }
+
+  private fun openLive(threadId: String) {
+    val a = args("sessionToken" to Session.t, "threadId" to threadId)
+    scope.launch {
+      val v = withTimeoutOrNull(LIVE_WAIT_MS) {
+        Session.convex.watch("mail:threadMeta", a, lingerMs = LIVE_LINGER_MS).filterIsInstance<Live.Value>().first()
+      } ?: return@launch
+      val meta = v.value as? JsonObject ?: return@launch
+      ThreadCache.putMeta(threadId, meta)
+      warmOpenBodies(meta)
+    }
   }
 
   /** Proactively hydrates top inbox threads from SQLite into RAM, then fetches any network misses. */
@@ -97,7 +119,7 @@ object ThreadPrefetcher {
       if (urgent) urgentActive.incrementAndGet()
       try {
         if (urgent) {
-          urgentGate.withPermit { load(threadId, withShared) }
+          urgentGate.withPermit { load(threadId, withShared, overHttp = false) }
         } else {
           yieldToUrgent()
           gate.withPermit {
@@ -125,17 +147,17 @@ object ThreadPrefetcher {
     }
   }
 
-  private suspend fun load(threadId: String, withShared: Boolean) {
+  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true) {
     if (Session.t.isEmpty()) return
     val meta = ThreadCache.getMeta(threadId)
       ?: ThreadCache.loadMeta(threadId)
-      ?: runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
+      ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
         ThreadCache.putMeta(threadId, it)
       }
     if (meta != null) warmOpenBodies(meta)
     // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
     // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
-    if (meta != null && withShared && ThreadCache.getShared(threadId) == null) {
+    if (withShared && ThreadCache.getShared(threadId) == null) {
       runCatching {
         val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
         ThreadCache.putShared(threadId, s)
