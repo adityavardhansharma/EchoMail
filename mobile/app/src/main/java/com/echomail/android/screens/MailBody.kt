@@ -124,10 +124,49 @@ fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
  */
 @Composable
 fun rememberRendered(html: String?, p: Palette, inline: Map<String, String>): Rendered? {
-  val state = androidx.compose.runtime.produceState<Rendered?>(initialValue = null, html, p, inline) {
-    value = if (html == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { render(html, p, inline) }
+  val key = remember(html, p, inline) { html?.let { RenderCache.key(it, p, inline) } }
+  val state = androidx.compose.runtime.produceState(initialValue = key?.let { RenderCache.get(it) }, key) {
+    if (html == null || key == null) { value = null; return@produceState }
+    RenderCache.get(key)?.let { value = it; return@produceState }
+    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { render(html, p, inline) }
+    RenderCache.put(key, r)
+    value = r
   }
   return state.value
+}
+
+/**
+ * Built pages, by body + palette + inline images (~8 MB). Reopening a message, or going back and forth in
+ * Focus mode, has its page on the first frame instead of a skeleton frame and another background build.
+ */
+object RenderCache {
+  private const val MAX_CHARS = 4 * 1024 * 1024
+  private var chars = 0
+  private val map = LinkedHashMap<String, Rendered>(32, 0.75f, true)
+
+  fun key(html: String, p: Palette, inline: Map<String, String>): String =
+    "${html.length}:${html.hashCode()}:${p.hashCode()}:${inline.hashCode()}"
+
+  private fun size(r: Rendered) = (r.doc?.length ?: 0) + 64
+
+  @Synchronized fun get(key: String): Rendered? = map[key]
+
+  @Synchronized fun put(key: String, r: Rendered) {
+    map.put(key, r)?.let { chars -= size(it) }
+    chars += size(r)
+    val it = map.entries.iterator()
+    while (chars > MAX_CHARS && it.hasNext()) {
+      val e = it.next()
+      if (e.key == key) continue
+      chars -= size(e.value)
+      it.remove()
+    }
+  }
+
+  @Synchronized fun clear() {
+    map.clear()
+    chars = 0
+  }
 }
 
 private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)

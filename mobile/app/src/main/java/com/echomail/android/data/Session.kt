@@ -89,6 +89,7 @@ object Session {
     EchoDb.clearAll()
     Http.clearCache()
     com.echomail.android.screens.FrameHeightCache.clear()
+    com.echomail.android.screens.RenderCache.clear()
     com.echomail.android.screens.WebViewPool.trim()
     me.value = null
     _token.value = null
