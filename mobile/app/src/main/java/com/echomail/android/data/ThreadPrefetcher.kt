@@ -33,7 +33,7 @@ object ThreadPrefetcher {
       scope.launch { warmOpenBodies(cached) }
       return
     }
-    prefetch(threadId, force = false)
+    prefetch(threadId, force = false, withShared = true)
   }
 
   /** Proactively hydrates top inbox threads from SQLite into RAM, then fetches any network misses. */
@@ -69,7 +69,7 @@ object ThreadPrefetcher {
     }
   }
 
-  fun prefetch(threadId: String, force: Boolean = false) {
+  fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
     val now = System.currentTimeMillis()
     if (!force) {
@@ -88,17 +88,13 @@ object ThreadPrefetcher {
             ?: runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
               ThreadCache.putMeta(threadId, it)
             }
-          if (meta != null) {
-            // Immediately warm open bodies without waiting on shared:threadMeta.
-            warmOpenBodies(meta)
-            // Warm shared:threadMeta in the background only if not cached yet.
-            if (ThreadCache.getShared(threadId) == null) {
-              scope.launch {
-                runCatching {
-                  val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
-                  ThreadCache.putShared(threadId, s)
-                }
-              }
+          if (meta != null) warmOpenBodies(meta)
+          // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
+          // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
+          if (meta != null && withShared && ThreadCache.getShared(threadId) == null) {
+            runCatching {
+              val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
+              ThreadCache.putShared(threadId, s)
             }
           }
         }
