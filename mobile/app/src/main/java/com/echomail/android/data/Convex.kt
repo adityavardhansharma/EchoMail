@@ -116,9 +116,11 @@ class Convex(private val url: String) {
 
   /**
    * A live query. Collecting it subscribes; the subscription lingers a few seconds after the last collector
-   * leaves, so a screen that recomposes or comes straight back doesn't resubscribe.
+   * leaves, so a screen that recomposes or comes straight back doesn't resubscribe. [lingerMs] 0 drops it at
+   * once: for a query that is superseded the moment it answers (sync:changes moves `after` forward), a lingering
+   * copy keeps re-running on the server and re-sending its page on every later change.
    */
-  fun watch(name: String, args: JsonObject): Flow<Live> = flow {
+  fun watch(name: String, args: JsonObject, lingerMs: Long = LINGER_MS): Flow<Live> = flow {
     val key = name + args.encode()
     val sub = withContext(loop) {
       val s = subs.getOrPut(key) {
@@ -136,7 +138,7 @@ class Convex(private val url: String) {
         sub.refs--
         if (sub.refs <= 0) {
           sub.removal = scope.launch {
-            delay(LINGER_MS)
+            if (lingerMs > 0) delay(lingerMs)
             if (sub.refs <= 0 && subs[key] === sub) {
               subs.remove(key)
               if (connected) modify(remove = listOf(sub))
