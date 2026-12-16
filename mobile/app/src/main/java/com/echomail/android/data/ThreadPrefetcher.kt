@@ -3,6 +3,7 @@ package com.echomail.android.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -145,11 +146,14 @@ object ThreadPrefetcher {
   private suspend fun warmOpenBodies(meta: JsonObject) {
     val messages = meta.os("messages")
     if (messages.isEmpty()) return
-    val open = messages.filterIndexed { i, m -> i == messages.lastIndex || m.bool("unread") }.takeLast(2)
-    for (m in open) {
-      val id = m.s("id")
-      if (id.isNotEmpty() && !BodyCache.has(id)) {
-        BodyCache.fetch(m)
+    // The same messages ThreadScreen opens: the newest, and every one from the first unread on (capped).
+    val firstUnread = messages.indexOfFirst { it.bool("unread") }
+    val open = messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+    // Fetched together, not one after another: each is its own round trip to the edge.
+    coroutineScope {
+      for (m in open) {
+        val id = m.s("id")
+        if (id.isNotEmpty() && !BodyCache.has(id)) launch { BodyCache.fetch(m) }
       }
     }
   }
