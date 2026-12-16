@@ -5,36 +5,59 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import java.util.ArrayDeque
+import kotlin.math.ceil
 
 /**
- * A small pool of pre-warmed Chromium WebViews.
+ * A small pool of pre-warmed Chromium WebViews with off-screen parallel pre-loading.
  *
- * Creating a WebView on Android stalls the main thread for 150–400 ms (Chromium IPC + Skia context setup).
- * Borrowing a warm WebView takes <1 ms. On release, heavy Chromium teardown (`about:blank`, `clearHistory`,
- * `onPause`) is deferred to `Looper.myQueue().addIdleHandler` so closing a thread never hitches a frame.
+ * Calling [prepare] at `t = 0ms` (while the 280ms slide-in runs) loads and lays out the HTML on Chromium's
+ * renderer thread off-screen without touching Compose's animating `graphicsLayer`. When the slide settles,
+ * [takePrepared] hands over the already-loaded, already-measured WebView in <1 ms.
  */
 object WebViewPool {
   private const val MAX_POOL = 3
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
-  /** Custom WebView that never intercepts vertical scroll gestures and coalesces height reports off invalidate(). */
+  class Prepared(
+    val docKey: Int,
+    val webView: MailHtmlWebView,
+    @Volatile var painted: Boolean = false,
+    @Volatile var heightDp: Int = 0,
+  )
+
+  private var prepared: Prepared? = null
+
+  /** Custom WebView that never intercepts vertical scroll gestures and reports exact scaled dp heights. */
   class MailHtmlWebView(context: Context) : WebView(context) {
     var onContentHeight: ((Int) -> Unit)? = null
     private var lastReportedHeight = 0
     private var heightPending = false
     private val reportRunnable = Runnable {
       heightPending = false
-      val h = contentHeight
+      val h = measuredContentHeightDp()
       if (h > 0 && h != lastReportedHeight) {
         lastReportedHeight = h
         onContentHeight?.invoke(h)
       }
+    }
+
+    @Suppress("DEPRECATION")
+    fun measuredContentHeightDp(): Int {
+      val ch = contentHeight
+      if (ch <= 0) return 0
+      val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+      val s = scale
+      val px = if (s > 0f) ch * s else ch * density
+      return ceil(px / density).toInt()
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
@@ -53,7 +76,7 @@ object WebViewPool {
     override fun invalidate() {
       super.invalidate()
       if (!heightPending && onContentHeight != null) {
-        val h = contentHeight
+        val h = measuredContentHeightDp()
         if (h > 0 && h != lastReportedHeight) {
           heightPending = true
           postDelayed(reportRunnable, 32L)
@@ -83,6 +106,68 @@ object WebViewPool {
       }
     }
     scheduleNext()
+  }
+
+  /**
+   * Starts loading [doc] off-screen in a detached pooled WebView in parallel with the nav slide-in.
+   * Zero impact on the animating Compose tree; by the time the slide ends, HTML is already painted & measured.
+   */
+  fun prepare(
+    context: Context,
+    docKey: Int,
+    doc: String,
+    allowImages: Boolean,
+    dark: Boolean,
+    bgArgb: Int,
+    widthPx: Int,
+    heightPx: Int,
+  ) {
+    if (prepared?.docKey == docKey) return
+    prepared?.let { release(it.webView) }
+    prepared = null
+    val w = borrow(context)
+    val entry = Prepared(docKey, w)
+    prepared = entry
+    w.tag = docKey
+    w.setBackgroundColor(bgArgb)
+    w.settings.blockNetworkImage = !allowImages
+    w.settings.loadsImagesAutomatically = true
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+      WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, dark)
+    }
+    if (widthPx > 0 && heightPx > 0) {
+      w.measure(
+        View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.AT_MOST),
+      )
+      w.layout(0, 0, widthPx, heightPx)
+    }
+    w.onContentHeight = { h ->
+      if (h > 0) entry.heightDp = h
+    }
+    w.webViewClient = object : WebViewClient() {
+      override fun onPageCommitVisible(view: WebView, url: String?) {
+        entry.painted = true
+        val h = w.measuredContentHeightDp()
+        if (h > 0) entry.heightDp = h
+      }
+
+      override fun onPageFinished(view: WebView, url: String?) {
+        entry.painted = true
+        val h = w.measuredContentHeightDp()
+        if (h > 0) entry.heightDp = h
+      }
+    }
+    w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+  }
+
+  /** Adopts an already-prepared WebView if it matches [docKey], else returns null. */
+  fun takePrepared(context: Context, docKey: Int): Prepared? {
+    val cur = prepared ?: return null
+    if (cur.docKey != docKey) return null
+    prepared = null
+    (cur.webView.context as? MutableContextWrapper)?.baseContext = context
+    return cur
   }
 
   fun borrow(context: Context): MailHtmlWebView {
@@ -123,8 +208,12 @@ object WebViewPool {
     }
   }
 
-  /** Frees pooled WebViews under memory pressure or on sign-out. */
+  /** Frees pooled and prepared WebViews under memory pressure or on sign-out. */
   fun trim() {
+    prepared?.let {
+      prepared = null
+      runCatching { it.webView.destroy() }
+    }
     while (pool.isNotEmpty()) {
       runCatching { pool.removeFirst().destroy() }
     }
@@ -150,7 +239,7 @@ object WebViewPool {
         builtInZoomControls = false
         displayZoomControls = false
         loadWithOverviewMode = true
-        useWideViewPort = false
+        useWideViewPort = true
         cacheMode = WebSettings.LOAD_DEFAULT
         textZoom = 100
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
