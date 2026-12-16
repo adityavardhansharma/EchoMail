@@ -223,6 +223,9 @@ fun MailBodySkeleton(modifier: Modifier = Modifier) {
   }
 }
 
+/** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
+private const val SAFETY_REVEAL_MS = 300L
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MailWebView(
@@ -260,7 +263,7 @@ fun MailWebView(
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
   LaunchedEffect(heightKey, settled) {
     if (!settled) return@LaunchedEffect
-    kotlinx.coroutines.delay(550)
+    kotlinx.coroutines.delay(SAFETY_REVEAL_MS)
     if (!revealed) {
       painted = true
       revealed = true
@@ -277,9 +280,11 @@ fun MailWebView(
       if (painted && !revealed) revealed = true
     }
   }
+  // Painted is enough to show it: the height arrives with the same callback (or a frame later), and waiting on
+  // both kept the skeleton up until the 550 ms safety timer whenever the height lagged.
   val markPainted = androidx.compose.runtime.rememberUpdatedState<() -> Unit> {
     if (!painted) painted = true
-    if (measuredDp > 0 && !revealed) revealed = true
+    if (!revealed) revealed = true
   }
 
   val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp
