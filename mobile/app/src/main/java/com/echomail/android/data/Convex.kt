@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -59,6 +60,13 @@ class Convex(private val url: String) {
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .build()
+
+  /**
+   * The sync socket gets its own dispatcher: its upgrade request is an ordinary call, and on a reconnect it
+   * would otherwise wait for a free slot behind queued queries — and every live screen waits on the socket.
+   * It shares the connection pool, so TLS sessions are still reused.
+   */
+  private val wsHttp = http.newBuilder().dispatcher(Dispatcher()).build()
 
   @OptIn(ExperimentalCoroutinesApi::class)
   private val loop = Dispatchers.IO.limitedParallelism(1)
@@ -116,9 +124,11 @@ class Convex(private val url: String) {
 
   /**
    * A live query. Collecting it subscribes; the subscription lingers a few seconds after the last collector
-   * leaves, so a screen that recomposes or comes straight back doesn't resubscribe.
+   * leaves, so a screen that recomposes or comes straight back doesn't resubscribe. [lingerMs] 0 drops it at
+   * once: for a query that is superseded the moment it answers (sync:changes moves `after` forward), a lingering
+   * copy keeps re-running on the server and re-sending its page on every later change.
    */
-  fun watch(name: String, args: JsonObject): Flow<Live> = flow {
+  fun watch(name: String, args: JsonObject, lingerMs: Long = LINGER_MS): Flow<Live> = flow {
     val key = name + args.encode()
     val sub = withContext(loop) {
       val s = subs.getOrPut(key) {
@@ -136,7 +146,7 @@ class Convex(private val url: String) {
         sub.refs--
         if (sub.refs <= 0) {
           sub.removal = scope.launch {
-            delay(LINGER_MS)
+            if (lingerMs > 0) delay(lingerMs)
             if (sub.refs <= 0 && subs[key] === sub) {
               subs.remove(key)
               if (connected) modify(remove = listOf(sub))
@@ -151,15 +161,36 @@ class Convex(private val url: String) {
   fun pause() {
     scope.launch {
       paused = true
-      delay(30_000)
+      delay(PAUSE_CLOSE_MS)
       if (paused) close("paused")
     }
   }
 
+  /**
+   * Back in front. A socket that has been quiet for a while (the phone changed networks or slept) is likely
+   * dead, and the watchdog would take up to a minute to notice, so it is replaced now instead of waiting.
+   */
   fun resume() {
     scope.launch {
       paused = false
-      if (socket == null && subs.isNotEmpty()) ensureSocket()
+      if (subs.isEmpty()) return@launch
+      val quiet = System.currentTimeMillis() - lastMessageAt
+      if (socket != null && quiet > STALE_ON_RESUME_MS) {
+        retry = 0
+        reconnectJob?.cancel()
+        val ws = socket
+        socket = null
+        connected = false
+        online.value = false
+        lastCloseReason = "stale on resume"
+        watchdog?.cancel()
+        ws?.cancel()
+      }
+      if (socket == null) {
+        reconnectJob?.cancel()
+        retry = 0
+        ensureSocket()
+      }
     }
   }
 
@@ -167,7 +198,7 @@ class Convex(private val url: String) {
     if (socket != null || paused) return
     val wsUrl = url.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/api/$PROTOCOL_VERSION/sync"
     val req = Request.Builder().url(wsUrl).header("Convex-Client", CLIENT).build()
-    socket = http.newWebSocket(req, object : WebSocketListener() {
+    socket = wsHttp.newWebSocket(req, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         scope.launch { if (webSocket === socket) opened(webSocket) }
       }
@@ -308,6 +339,9 @@ class Convex(private val url: String) {
     private const val CLIENT = "android-echomail"
     private const val LINGER_MS = 60_000L
     private const val INACTIVITY_MS = 65_000L
+    /** How long the socket stays open in the background: a quick app switch shouldn't cost a reconnect. */
+    private const val PAUSE_CLOSE_MS = 180_000L
+    private const val STALE_ON_RESUME_MS = 25_000L
     private val JSON_TYPE = "application/json".toMediaType()
 
     /** Server errors arrive as "[Request ID: …] Server Error\nUncaught Error: Sentence  at handler (…)". */

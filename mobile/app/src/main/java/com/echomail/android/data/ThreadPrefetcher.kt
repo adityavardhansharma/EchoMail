@@ -3,27 +3,44 @@ package com.echomail.android.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Background prefetcher mirroring desktop's `ThreadPrefetch` + `usePrewarm`.
  *
  * Silently hydrates `mail:threadMeta` and open message bodies into [ThreadCache] + [BodyCache] + [EchoDb]
- * with bounded HTTP/2 concurrency (5 in-flight max). Never blocks body downloads on `shared:threadMeta`,
+ * in two lanes: the thread under the finger (4 at once, first) and background warming (3 at once, waits
+ * for the first lane). Never blocks body downloads on `shared:threadMeta`,
  * and proactively warms the top 20 inbox threads on startup/sync so taps hit RAM in <1 ms.
  */
 object ThreadPrefetcher {
   private const val COOLDOWN_MS = 60_000L
   private const val MAX_BATCH = 20
+  private const val NETWORK_HYDRATE = 8
+  @Volatile private var hydratedFor: String? = null
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val gate = Semaphore(5)
+  /** Background (list, startup, neighbours): kept small so it never crowds out what the user opens. */
+  private val gate = Semaphore(3)
+  private val urgentGate = Semaphore(4)
+  private val urgentActive = AtomicInteger(0)
+  private const val MAX_YIELD_MS = 2_000L
+  private const val LIVE_WAIT_MS = 15_000L
+  /** Long enough to cover the tap and the slide-in; ThreadScreen holds it from then on. */
+  private const val LIVE_LINGER_MS = 15_000L
   private val recent = ConcurrentHashMap<String, Long>()
   private val inflight = ConcurrentHashMap.newKeySet<String>()
+  private val urgentInflight = ConcurrentHashMap.newKeySet<String>()
 
   /** High-priority prewarm on touch-down (skips threads already warm in RAM to avoid scroll-start storms). */
   fun touch(threadId: String) {
@@ -33,12 +50,31 @@ object ThreadPrefetcher {
       scope.launch { warmOpenBodies(cached) }
       return
     }
-    prefetch(threadId, force = false)
+    // Subscribe to threadMeta now, ~100 ms before ThreadScreen would: the screen's liveState() uses the same
+    // query and arguments, so it picks up this subscription (and its answer) instead of starting its own, and
+    // the server builds the payload once rather than once over HTTP and again over the socket.
+    openLive(threadId)
+    prefetch(threadId, withShared = true, urgent = true)
+  }
+
+  private fun openLive(threadId: String) {
+    val a = args("sessionToken" to Session.t, "threadId" to threadId)
+    scope.launch {
+      val v = withTimeoutOrNull(LIVE_WAIT_MS) {
+        Session.convex.watch("mail:threadMeta", a, lingerMs = LIVE_LINGER_MS).filterIsInstance<Live.Value>().first()
+      } ?: return@launch
+      val meta = v.value as? JsonObject ?: return@launch
+      ThreadCache.putMeta(threadId, meta)
+      warmOpenBodies(meta)
+    }
   }
 
   /** Proactively hydrates top inbox threads from SQLite into RAM, then fetches any network misses. */
   fun hydrateTop(ids: List<String>) {
     if (Session.t.isEmpty() || ids.isEmpty()) return
+    // The store calls this after reading disk and again after a snapshot; once per session is enough.
+    if (hydratedFor == Session.t) return
+    hydratedFor = Session.t
     val targets = ids.take(MAX_BATCH)
     scope.launch {
       // First pass: warm RAM from SQLite WAL in milliseconds (zero network).
@@ -51,8 +87,9 @@ object ThreadPrefetcher {
           missing.add(id)
         }
       }
-      // Second pass: fetch uncached threads over HTTP/2.
-      if (missing.isNotEmpty()) prefetchMany(missing)
+      // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
+      // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
+      if (missing.isNotEmpty()) prefetchMany(missing.take(NETWORK_HYDRATE))
     }
   }
 
@@ -69,41 +106,67 @@ object ThreadPrefetcher {
     }
   }
 
-  fun prefetch(threadId: String, force: Boolean = false) {
+  fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
     val now = System.currentTimeMillis()
-    if (!force) {
+    if (!force && !urgent) {
       val last = recent[threadId]
       if (last != null && now - last < COOLDOWN_MS) return
     }
-    if (!inflight.add(threadId)) return
+    // A thread under the finger skips the background queue: it may be sitting there behind 20 others.
+    if (urgent) {
+      if (!urgentInflight.add(threadId)) return
+    } else if (!inflight.add(threadId)) {
+      return
+    }
     recent[threadId] = now
 
     scope.launch {
+      if (urgent) urgentActive.incrementAndGet()
       try {
-        gate.withPermit {
-          if (Session.t.isEmpty()) return@withPermit
-          val meta = ThreadCache.getMeta(threadId)
-            ?: ThreadCache.loadMeta(threadId)
-            ?: runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
-              ThreadCache.putMeta(threadId, it)
-            }
-          if (meta != null) {
-            // Immediately warm open bodies without waiting on shared:threadMeta.
-            warmOpenBodies(meta)
-            // Warm shared:threadMeta in the background only if not cached yet.
-            if (ThreadCache.getShared(threadId) == null) {
-              scope.launch {
-                runCatching {
-                  val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
-                  ThreadCache.putShared(threadId, s)
-                }
-              }
-            }
+        if (urgent) {
+          urgentGate.withPermit { load(threadId, withShared, overHttp = false) }
+        } else {
+          yieldToUrgent()
+          gate.withPermit {
+            yieldToUrgent()
+            load(threadId, withShared)
           }
         }
       } finally {
-        inflight.remove(threadId)
+        if (urgent) {
+          urgentActive.decrementAndGet()
+          urgentInflight.remove(threadId)
+        } else {
+          inflight.remove(threadId)
+        }
+      }
+    }
+  }
+
+  /** Background work waits (briefly) while a thread the user is opening is loading. */
+  private suspend fun yieldToUrgent() {
+    var waited = 0L
+    while (urgentActive.get() > 0 && waited < MAX_YIELD_MS) {
+      delay(40)
+      waited += 40
+    }
+  }
+
+  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true) {
+    if (Session.t.isEmpty()) return
+    val meta = ThreadCache.getMeta(threadId)
+      ?: ThreadCache.loadMeta(threadId)
+      ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
+        ThreadCache.putMeta(threadId, it)
+      }
+    if (meta != null) warmOpenBodies(meta)
+    // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
+    // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
+    if (withShared && ThreadCache.getShared(threadId) == null) {
+      runCatching {
+        val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
+        ThreadCache.putShared(threadId, s)
       }
     }
   }
@@ -111,11 +174,14 @@ object ThreadPrefetcher {
   private suspend fun warmOpenBodies(meta: JsonObject) {
     val messages = meta.os("messages")
     if (messages.isEmpty()) return
-    val open = messages.filterIndexed { i, m -> i == messages.lastIndex || m.bool("unread") }.takeLast(2)
-    for (m in open) {
-      val id = m.s("id")
-      if (id.isNotEmpty() && !BodyCache.has(id)) {
-        BodyCache.fetch(m)
+    // The same messages ThreadScreen opens: the newest, and every one from the first unread on (capped).
+    val firstUnread = messages.indexOfFirst { it.bool("unread") }
+    val open = messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+    // Fetched together, not one after another: each is its own round trip to the edge.
+    coroutineScope {
+      for (m in open) {
+        val id = m.s("id")
+        if (id.isNotEmpty() && !BodyCache.has(id)) launch { BodyCache.fetch(m) }
       }
     }
   }
@@ -128,5 +194,7 @@ object ThreadPrefetcher {
   fun clear() {
     recent.clear()
     inflight.clear()
+    urgentInflight.clear()
+    hydratedFor = null
   }
 }

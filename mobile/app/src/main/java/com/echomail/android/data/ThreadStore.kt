@@ -124,7 +124,7 @@ object ThreadStore {
   private suspend fun follow(t: String) {
     while (token == t) {
       val after = head
-      val live = Session.convex.watch("sync:changes", args("sessionToken" to t, "after" to after))
+      val live = Session.convex.watch("sync:changes", args("sessionToken" to t, "after" to after), lingerMs = 0)
         .filterIsInstance<Live.Value>()
         .first { v ->
           val o = v.value as? JsonObject
