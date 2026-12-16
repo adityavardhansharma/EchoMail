@@ -108,6 +108,28 @@ fun rememberBody(m: JsonObject): Body? {
   return body
 }
 
+/** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
+class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean)
+
+/** Works out [Rendered] for [html]. */
+fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
+  val simple = isSimpleHtml(html)
+  return Rendered(if (simple) null else mailDocument(html, p, inline), simple, hasRemoteImages(html))
+}
+
+/**
+ * [render] on a background thread. Newsletters run to hundreds of KB, and the script strip, the cid
+ * replacements and the remote-image scan each walk the whole string: done in composition, that was main-thread
+ * work on the frame the thread opened.
+ */
+@Composable
+fun rememberRendered(html: String?, p: Palette, inline: Map<String, String>): Rendered? {
+  val state = androidx.compose.runtime.produceState<Rendered?>(initialValue = null, html, p, inline) {
+    value = if (html == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { render(html, p, inline) }
+  }
+  return state.value
+}
+
 private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)
 private val SCRIPT_RE = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
 private val TEXT_URL_RE = Regex("(https?://[^\\s<]+)")

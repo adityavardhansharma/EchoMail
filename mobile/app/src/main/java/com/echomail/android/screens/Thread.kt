@@ -533,7 +533,11 @@ private fun Message(
         val body = rememberBody(m)
         val html = body?.html
         val text = body?.text
-        val hasRemote = remember(html) { html != null && hasRemoteImages(html) }
+        val id = m.s("id")
+        val attCount = m.os("attachments").size
+        val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+        val rendered = rememberRendered(html, p, inline)
+        val hasRemote = rendered?.remote == true
         if (hasRemote && !showImages) {
           Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.raised).border(1.dp, p.line, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -546,16 +550,12 @@ private fun Message(
             T("Always", Modifier.press { onAllowImages(from.s("address")) }.padding(8.dp), size = 12.5f, weight = W.Medium)
           }
         }
-        val simpleHtml = remember(html) { html != null && isSimpleHtml(html) }
         when {
-          html != null && simpleHtml -> SimpleHtmlBody(html, onMailto = onMailto)
+          html != null && rendered == null -> MailBodySkeleton()
+          html != null && rendered!!.simple -> SimpleHtmlBody(html, onMailto = onMailto)
           html != null -> {
-            val id = m.s("id")
-            val attCount = m.os("attachments").size
-            val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
-            val doc = remember(html, p, inline) { mailDocument(html, p, inline) }
             MailWebView(
-              doc = doc,
+              doc = rendered!!.doc!!,
               allowImages = showImages,
               dark = p.dark,
               messageId = id,
