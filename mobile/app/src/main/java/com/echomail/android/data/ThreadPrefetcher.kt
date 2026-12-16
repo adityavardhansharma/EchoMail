@@ -26,6 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger
 object ThreadPrefetcher {
   private const val COOLDOWN_MS = 60_000L
   private const val MAX_BATCH = 20
+  private const val NETWORK_HYDRATE = 8
+  @Volatile private var hydratedFor: String? = null
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   /** Background (list, startup, neighbours): kept small so it never crowds out what the user opens. */
@@ -70,6 +72,9 @@ object ThreadPrefetcher {
   /** Proactively hydrates top inbox threads from SQLite into RAM, then fetches any network misses. */
   fun hydrateTop(ids: List<String>) {
     if (Session.t.isEmpty() || ids.isEmpty()) return
+    // The store calls this after reading disk and again after a snapshot; once per session is enough.
+    if (hydratedFor == Session.t) return
+    hydratedFor = Session.t
     val targets = ids.take(MAX_BATCH)
     scope.launch {
       // First pass: warm RAM from SQLite WAL in milliseconds (zero network).
@@ -82,8 +87,9 @@ object ThreadPrefetcher {
           missing.add(id)
         }
       }
-      // Second pass: fetch uncached threads over HTTP/2.
-      if (missing.isNotEmpty()) prefetchMany(missing)
+      // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
+      // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
+      if (missing.isNotEmpty()) prefetchMany(missing.take(NETWORK_HYDRATE))
     }
   }
 
@@ -189,5 +195,6 @@ object ThreadPrefetcher {
     recent.clear()
     inflight.clear()
     urgentInflight.clear()
+    hydratedFor = null
   }
 }
