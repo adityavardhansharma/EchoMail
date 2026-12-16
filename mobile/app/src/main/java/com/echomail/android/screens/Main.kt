@@ -352,8 +352,13 @@ fun MainScreen(route: Route.Main) {
     }
 
     // Prefetch all visible rows (including bundled newsletters) + 5 lookahead rows once scrolling settles.
+    // Only while this list is the page in front: it stays composed under an open thread, and every sync change
+    // to the list would otherwise queue prefetches that compete with the thread being read.
+    val navForPrefetch = com.echomail.android.ui.LocalNav.current
+    val entryForPrefetch = com.echomail.android.ui.LocalEntry.current
     LaunchedEffect(listState, useBundles) {
       snapshotFlow {
+        if (navForPrefetch.top.id != entryForPrefetch) return@snapshotFlow emptyList<String>()
         if (listState.isScrollInProgress) return@snapshotFlow emptyList<String>()
         val visible = listState.layoutInfo.visibleItemsInfo
         if (visible.isEmpty()) return@snapshotFlow emptyList<String>()
