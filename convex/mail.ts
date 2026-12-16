@@ -190,9 +190,8 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bo
   const userId = t.userId;
   const edge = edgeConfig();
   {
-    const [all, allowedRows, al, mergeHit] = await Promise.all([
+    const [all, al, mergeHit] = await Promise.all([
       ctx.db.query("messages").withIndex("by_thread", (i) => i.eq("threadId", t._id)).collect(),
-      ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId)).collect(),
       t.aliasId ? ctx.db.get(t.aliasId) : Promise.resolve(null),
       t.hasMerges !== undefined
         ? Promise.resolve(t.hasMerges)
@@ -202,7 +201,17 @@ export async function threadPayload(ctx: QueryCtx, t: Doc<"threads">, opts: { bo
     const msgs = all.filter((m) => !m.reaction);
     const reactionsOf = new Map<string, { emoji: string; from: typeof all[number]["from"]; date: number }[]>();
     for (const r of all) if (r.reaction) reactionsOf.set(r.reaction.targetId, [...(reactionsOf.get(r.reaction.targetId) ?? []), { emoji: r.reaction.emoji, from: r.from, date: r.date }]);
-    const allowed = new Set(allowedRows.map((x) => x.sender));
+    // Only this thread's senders and their domains: reading the whole allow-list made every thread payload
+    // (a live query) re-run whenever any sender anywhere was allowed, and grew with the list.
+    const candidates = new Set<string>();
+    for (const m of msgs) if (m.direction !== "out") candidates.add(m.from.address).add(`@${domainOf(m.from.address)}`);
+    const allowed = new Set<string>();
+    await Promise.all(
+      [...candidates].map(async (sender) => {
+        const hit = await ctx.db.query("imageAllow").withIndex("by_user", (i) => i.eq("userId", userId).eq("sender", sender)).first();
+        if (hit) allowed.add(sender);
+      }),
+    );
     // Deduplicate sentBy user lookups across messages in the same thread.
     const sentByIds = [...new Set(msgs.map((m) => m.sentBy).filter((x): x is Id<"users"> => !!x))];
     const sentByUsers = new Map<string, string | null>(
