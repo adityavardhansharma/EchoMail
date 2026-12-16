@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -59,6 +60,13 @@ class Convex(private val url: String) {
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .build()
+
+  /**
+   * The sync socket gets its own dispatcher: its upgrade request is an ordinary call, and on a reconnect it
+   * would otherwise wait for a free slot behind queued queries — and every live screen waits on the socket.
+   * It shares the connection pool, so TLS sessions are still reused.
+   */
+  private val wsHttp = http.newBuilder().dispatcher(Dispatcher()).build()
 
   @OptIn(ExperimentalCoroutinesApi::class)
   private val loop = Dispatchers.IO.limitedParallelism(1)
@@ -169,7 +177,7 @@ class Convex(private val url: String) {
     if (socket != null || paused) return
     val wsUrl = url.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/api/$PROTOCOL_VERSION/sync"
     val req = Request.Builder().url(wsUrl).header("Convex-Client", CLIENT).build()
-    socket = http.newWebSocket(req, object : WebSocketListener() {
+    socket = wsHttp.newWebSocket(req, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         scope.launch { if (webSocket === socket) opened(webSocket) }
       }
