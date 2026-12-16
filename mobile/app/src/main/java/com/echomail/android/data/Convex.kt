@@ -161,15 +161,36 @@ class Convex(private val url: String) {
   fun pause() {
     scope.launch {
       paused = true
-      delay(30_000)
+      delay(PAUSE_CLOSE_MS)
       if (paused) close("paused")
     }
   }
 
+  /**
+   * Back in front. A socket that has been quiet for a while (the phone changed networks or slept) is likely
+   * dead, and the watchdog would take up to a minute to notice, so it is replaced now instead of waiting.
+   */
   fun resume() {
     scope.launch {
       paused = false
-      if (socket == null && subs.isNotEmpty()) ensureSocket()
+      if (subs.isEmpty()) return@launch
+      val quiet = System.currentTimeMillis() - lastMessageAt
+      if (socket != null && quiet > STALE_ON_RESUME_MS) {
+        retry = 0
+        reconnectJob?.cancel()
+        val ws = socket
+        socket = null
+        connected = false
+        online.value = false
+        lastCloseReason = "stale on resume"
+        watchdog?.cancel()
+        ws?.cancel()
+      }
+      if (socket == null) {
+        reconnectJob?.cancel()
+        retry = 0
+        ensureSocket()
+      }
     }
   }
 
@@ -318,6 +339,9 @@ class Convex(private val url: String) {
     private const val CLIENT = "android-echomail"
     private const val LINGER_MS = 60_000L
     private const val INACTIVITY_MS = 65_000L
+    /** How long the socket stays open in the background: a quick app switch shouldn't cost a reconnect. */
+    private const val PAUSE_CLOSE_MS = 180_000L
+    private const val STALE_ON_RESUME_MS = 25_000L
     private val JSON_TYPE = "application/json".toMediaType()
 
     /** Server errors arrive as "[Request ID: …] Server Error\nUncaught Error: Sentence  at handler (…)". */
