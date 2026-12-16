@@ -175,6 +175,11 @@ object WebViewPool {
     return cur
   }
 
+  /** A page that was prepared but never shown (the thread closed mid-slide): back to the pool now. */
+  fun dropPrepared(docKey: Int) {
+    prepared.remove(docKey)?.let { release(it.webView) }
+  }
+
   fun borrow(context: Context): MailHtmlWebView {
     val app = context.applicationContext
     appContext = app

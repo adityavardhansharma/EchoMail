@@ -260,6 +260,12 @@ fun MailWebView(
     }
   }
 
+  // With several pages preparing at once, one that is never adopted (back pressed mid-slide) must not hold a
+  // WebView, and a load, until something else pushes it out.
+  androidx.compose.runtime.DisposableEffect(docKey) {
+    onDispose { WebViewPool.dropPrepared(docKey) }
+  }
+
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
   LaunchedEffect(heightKey, settled) {
     if (!settled) return@LaunchedEffect
