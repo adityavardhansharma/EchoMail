@@ -1,6 +1,10 @@
 package com.echomail.android.data
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -66,6 +70,7 @@ object Http {
   private const val BLOB_ORIGIN = "blobOrigin"
   /** The pool drops idle connections after 5 minutes; asking again before this would find one still open. */
   private const val WARM_EVERY_MS = 4 * 60_000L
+  private val warming = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   @Volatile private var warmedAt = 0L
   @Volatile private var origin: String? = null
 
@@ -87,6 +92,10 @@ object Http {
     if (warmedAt != 0L && now - warmedAt < WARM_EVERY_MS) return
     val o = origin ?: Prefs.string(BLOB_ORIGIN)?.also { origin = it } ?: return
     warmedAt = now
+    if (Quic.available) {
+      warming.launch { if (Quic.get(o) == null) warmedAt = 0L }
+      return
+    }
     client.newCall(okhttp3.Request.Builder().url(o).cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build()).enqueue(object : okhttp3.Callback {
       override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { runCatching { response.use { it.body?.bytes() } } }
       override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { warmedAt = 0L }

@@ -20,6 +20,7 @@ class EchoApp : Application() {
     Prefs.init(this)
     com.echomail.android.data.OpenTiming.init()
     Http.init(this)
+    com.echomail.android.data.Quic.init(this)
     EchoDb.init(this)
     ThreadStore.init(this)
     ThreadCache.init(this)

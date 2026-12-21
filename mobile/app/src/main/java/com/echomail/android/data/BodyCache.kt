@@ -11,6 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Request
 import java.io.File
@@ -22,6 +23,9 @@ import java.io.File
 object BodyCache {
   private const val MAX_RAM_BYTES = 12 * 1024 * 1024
   private const val MAX_SINGLE_BYTES = MAX_RAM_BYTES / 3
+
+  /** After this long over HTTP/3, ask again over OkHttp rather than leave the message waiting. */
+  private const val QUIC_WAIT_MS = 8_000L
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -115,7 +119,8 @@ object BodyCache {
         var html: String? = null
         if (m.bool("bodyInStorage") && url != null) {
           Http.sawBlobUrl(url)
-          html = withContext(Dispatchers.IO) {
+          val quic = withTimeoutOrNull(QUIC_WAIT_MS) { Quic.get(url) }
+          html = if (quic != null) quic.takeIf { it.code == 200 }?.text() else withContext(Dispatchers.IO) {
             Http.bodies.newCall(Request.Builder().url(url).build()).execute().use { r ->
               if (r.isSuccessful) r.body?.string() else null
             }
