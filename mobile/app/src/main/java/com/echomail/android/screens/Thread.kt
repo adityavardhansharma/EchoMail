@@ -548,8 +548,9 @@ private fun Message(
         val html = body?.html
         val text = body?.text
         val id = m.s("id")
-        val attCount = m.os("attachments").size
-        val inline = remember(id, attCount) { com.echomail.android.data.EdgeUrl.inlineOf(m) }
+        // A thread drawn from the phone's copy can carry links that ran out; the live answer replaces those.
+        val held = remember(id) { arrayOfNulls<Map<String, String>>(1) }
+        val inline = remember(m) { com.echomail.android.data.EdgeUrl.keepOrRefresh(held[0], com.echomail.android.data.EdgeUrl.inlineOf(m)).also { held[0] = it } }
         val rendered = rememberRendered(html, p, inline)
         val hasRemote = rendered?.remote == true
         if (hasRemote && !showImages) {

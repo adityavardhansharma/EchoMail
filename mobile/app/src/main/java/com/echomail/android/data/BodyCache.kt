@@ -1,7 +1,7 @@
 package com.echomail.android.data
 
 import android.content.Context
-import android.net.Uri
+
 import com.echomail.android.screens.Body
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -60,11 +60,7 @@ object BodyCache {
     }
   }
 
-  /** True if a Cloudflare Edge signed URL's `exp` query parameter is already expired (or expires within 30s). */
-  private fun isUrlExpired(url: String): Boolean {
-    val exp = runCatching { Uri.parse(url).getQueryParameter("exp")?.toLongOrNull() }.getOrNull() ?: return false
-    return (System.currentTimeMillis() / 1000L) >= exp - 30L
-  }
+
 
   /** Fetches a message body (RAM -> SQLite WAL -> deduplicated network fetch) and caches it. */
   suspend fun fetch(m: JsonObject): Body? {
@@ -104,7 +100,7 @@ object BodyCache {
       // 2. If bodyUrl came from a stale (>2h) cached threadMeta, don't waste 800ms on a 403 -> files:loadBody;
       //    let the fresh live threadMeta provide a valid signed R2 URL moments later.
       val url = m.str("bodyUrl")
-      if (m.bool("bodyInStorage") && url != null && isUrlExpired(url)) {
+      if (m.bool("bodyInStorage") && url != null && EdgeUrl.expired(url)) {
         deferred.complete(null)
         return null
       }

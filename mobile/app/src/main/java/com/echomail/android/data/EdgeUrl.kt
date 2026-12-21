@@ -12,6 +12,13 @@ object EdgeUrl {
     return nowMs / 1000 >= exp - marginSec
   }
 
+  /**
+   * The inline image links to render with, given the ones in use. Links are re-signed every couple of hours, and
+   * swapping them reloads the page, so the ones in use stay until one has expired or the images themselves change.
+   */
+  fun keepOrRefresh(inUse: Map<String, String>?, fresh: Map<String, String>, nowMs: Long = System.currentTimeMillis()): Map<String, String> =
+    if (inUse != null && inUse.keys == fresh.keys && inUse.values.none { expired(it, nowMs) }) inUse else fresh
+
   /** A message's inline images: content id to signed link. */
   fun inlineOf(m: JsonObject): Map<String, String> =
     m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }
