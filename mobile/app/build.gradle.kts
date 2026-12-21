@@ -54,6 +54,8 @@ android {
     }
   }
 
+  // This check (for LiveData, which the app doesn't use) crashes on Kotlin 2.1 and fails the release build.
+  lint { disable += "NullSafeMutableLiveData" }
   buildFeatures {
     compose = true
     buildConfig = true
@@ -69,7 +71,7 @@ android {
 }
 
 dependencies {
-  val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+  val composeBom = platform("androidx.compose:compose-bom:2025.12.00")
   implementation(composeBom)
   implementation("androidx.compose.ui:ui")
   implementation("androidx.compose.foundation:foundation")
