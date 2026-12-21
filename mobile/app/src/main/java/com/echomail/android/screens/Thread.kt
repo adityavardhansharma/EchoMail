@@ -120,7 +120,10 @@ fun ThreadScreen(route: Route.Thread) {
   val cachedFlow = remember(route.id) { ThreadCache.observeMeta(route.id) }
   val cachedMeta by cachedFlow.collectAsState()
   androidx.compose.runtime.DisposableEffect(route.id) {
-    onDispose { ThreadCache.releaseObserver(route.id) }
+    onDispose {
+      ThreadCache.releaseObserver(route.id)
+      com.echomail.android.data.OpenTiming.abandoned(route.id)
+    }
   }
   LaunchedEffect(route.id) {
     if (cachedFlow.value == null) ThreadCache.loadMeta(route.id)
@@ -320,6 +323,7 @@ fun ThreadScreen(route: Route.Thread) {
               onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
               onMenu = { menuFor = m; sheet = ThreadSheet.Message },
               onSender = { contactFor = m.o("from").s("address") },
+              onShown = { com.echomail.android.data.OpenTiming.shown(route.id) },
             )
           }
         }
@@ -505,6 +509,7 @@ private fun Message(
   onRetry: () -> Unit,
   onMenu: () -> Unit,
   onSender: () -> Unit,
+  onShown: () -> Unit,
 ) {
   val p = c
   val ctx = LocalContext.current
@@ -569,10 +574,16 @@ private fun Message(
               dark = p.dark,
               messageId = id,
               onMailto = onMailto,
+              onShown = onShown,
             )
           }
           text != null -> PlainTextBody(text, onMailto = onMailto)
           else -> MailBodySkeleton()
+        }
+        // Native bodies are on screen the frame after they're composed; a web page says so itself (MailWebView).
+        if (html?.let { rendered?.simple } ?: (text != null)) LaunchedEffect(id) {
+          androidx.compose.runtime.withFrameNanos { }
+          onShown()
         }
         val atts = m.os("attachments").filter { !it.bool("inline") }
         if (atts.isNotEmpty()) {

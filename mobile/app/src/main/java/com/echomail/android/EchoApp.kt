@@ -18,6 +18,7 @@ class EchoApp : Application() {
   override fun onCreate() {
     super.onCreate()
     Prefs.init(this)
+    com.echomail.android.data.OpenTiming.init()
     Http.init(this)
     EchoDb.init(this)
     ThreadStore.init(this)

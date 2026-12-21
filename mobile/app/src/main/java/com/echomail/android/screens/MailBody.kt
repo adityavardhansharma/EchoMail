@@ -236,6 +236,7 @@ fun MailWebView(
   messageId: String? = null,
   placeholder: (@Composable () -> Unit)? = null,
   onMailto: (String) -> Unit = {},
+  onShown: () -> Unit = {},
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
   val settled = com.echomail.android.ui.LocalNavSettled.current
@@ -296,6 +297,7 @@ fun MailWebView(
 
   val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp
   val showWebView = settled && revealed
+  LaunchedEffect(heightKey, showWebView) { if (showWebView) onShown() }
 
   Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
     if (settled) {
