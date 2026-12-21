@@ -1,0 +1,28 @@
+# Compiled to machine code ahead of time instead of being interpreted until Android gets round to it. The app is
+# installed from an APK, not a store, so no profile from other people's phones ever arrives: this is the only one.
+# Libraries bring their own rules. H = used often, S = during startup, P = right after; L…; = the class itself.
+
+# Startup: the process, the session, the thread store and what they read and parse.
+HSPLcom/echomail/android/EchoApp;->**(**)**
+HSPLcom/echomail/android/EchoApp$*;->**(**)**
+HSPLcom/echomail/android/MainActivity;->**(**)**
+HSPLcom/echomail/android/MainActivity$*;->**(**)**
+HSPLcom/echomail/android/AppKt;->**(**)**
+HSPLcom/echomail/android/AppKt$*;->**(**)**
+HSPLcom/echomail/android/data/**;->**(**)**
+
+# The first screen, scrolling it, and opening a thread from it.
+HSPLcom/echomail/android/ui/**;->**(**)**
+HSPLcom/echomail/android/screens/Main*;->**(**)**
+HSPLcom/echomail/android/screens/Rows*;->**(**)**
+HSPLcom/echomail/android/screens/Places*;->**(**)**
+HPLcom/echomail/android/screens/**;->**(**)**
+
+Lcom/echomail/android/**;
+
+# Every Convex answer is parsed with these, and every request goes through OkHttp.
+HSPLkotlinx/serialization/json/**;->**(**)**
+HSPLokhttp3/internal/connection/**;->**(**)**
+HSPLokhttp3/internal/http2/**;->**(**)**
+HSPLokhttp3/internal/ws/**;->**(**)**
+HSPLokio/**;->**(**)**

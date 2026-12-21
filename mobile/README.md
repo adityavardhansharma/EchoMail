@@ -34,6 +34,20 @@ gradle :app:assembleDebug
 `ECHOMAIL_CONVEX_URL` overrides the deployment (production by default, like released desktop builds), and
 `ECHOMAIL_RESEND_CLIENT_ID` turns on "Connect with Resend" (otherwise sign-up takes an API key).
 
+## Tests and speed
+
+```bash
+gradle :app:testDebugUnitTest            # no device needed; CI runs this
+gradle :app:connectedDebugAndroidTest    # a phone or emulator (some tests need Android 14+)
+```
+
+`MailPageOpenTest` times a newsletter from the push that opens it to the page being shown, and logs it under
+`MailPageOpen`. Compare runs on the same device with each other, not across devices. On a real phone, Settings ›
+This phone › Speed shows tap-to-visible times for the last emails opened.
+
+`app/src/main/baseline-prof.txt` lists what is compiled ahead of time. A sideloaded APK gets no profile from a store,
+so a new screen that must be quick has to be covered there.
+
 ## Signed release APKs
 
 `.github/workflows/android.yml` builds a signed arm64 APK on every push to `mobile/` and attaches it to the GitHub

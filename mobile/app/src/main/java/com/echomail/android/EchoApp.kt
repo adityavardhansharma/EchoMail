@@ -1,6 +1,9 @@
 package com.echomail.android
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -14,7 +17,8 @@ import com.echomail.android.data.Session
 import com.echomail.android.data.ThreadCache
 import com.echomail.android.data.ThreadStore
 
-class EchoApp : Application() {
+class EchoApp : Application(), androidx.work.Configuration.Provider {
+  override val workManagerConfiguration get() = androidx.work.Configuration.Builder().build()
   override fun onCreate() {
     super.onCreate()
     Prefs.init(this)
@@ -30,7 +34,8 @@ class EchoApp : Application() {
     val convex = Convex(Config.url)
     Session.appContext = this
     Session.init(convex)
-    com.echomail.android.data.Notifier.schedule(this)
+    // Opens WorkManager's own database: nothing on screen waits for it, so it isn't done on the main thread.
+    CoroutineScope(Dispatchers.IO).launch { runCatching { com.echomail.android.data.Notifier.schedule(this@EchoApp) } }
     // The live connection sleeps a while after the app goes to the background and wakes when it comes back.
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {

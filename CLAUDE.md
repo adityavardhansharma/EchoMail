@@ -37,9 +37,12 @@ One-off data jobs after a deploy that adds them (each is idempotent and safe to 
 
 ## Android app (`mobile/`)
 
-- Kotlin + Jetpack Compose, built with Gradle (no wrapper: Gradle 8.11.1 in CI). Not part of the pnpm workspace or the desktop typecheck; `gradle :app:compileDebugKotlin` in `mobile/` checks it.
+- Kotlin + Jetpack Compose, built with Gradle (no wrapper: Gradle 8.11.1 in CI). Not part of the pnpm workspace or the desktop typecheck; `gradle :app:testDebugUnitTest` in `mobile/` checks it (CI runs it too).
 - Same Convex functions as desktop, by name (`Api.q/m/a` and `live(...)` add the session token); talks to production. The backend-compatibility rule above covers the phone too: released APKs keep calling what they were built against, so add optional args only.
 - Lists come from the phone's own thread store (`data/ThreadStore.kt`), fed by `sync:snapshot` and `sync:changes` like desktop. Don't add a per-list subscription.
+- Opening mail fast depends on: bodies and built pages ready before the tap (`data/ThreadPrefetcher.kt`, `RenderCache`), WebViews made ahead (`screens/WebViewPool.kt`; every client must extend `MailClient`, or Android killing the page renderer kills the app), and pages mounted during the slide, not after. `MailPageOpenTest` measures it.
+- Thread rows are saved in SQLite (`EchoDb.saveRows`), changed rows only. Change a row through `ThreadStore.put`, or its lists go stale.
+- Remote images go through the Worker's `GET /i` when `files:edgeAccess` gives a pass (production needs `EDGE_IMAGE_PROXY=1`, set after the Worker is deployed). Deploy `workers/blobs` by hand with `npx wrangler deploy`; nothing else does.
 - The dock belongs to the shell (`ui/Shell.kt`); a page sets its contents with `ProvideDock`. Pages slide in `ui/Nav.kt`; every page in the stack stays composed.
 - `settings.phoneLessonsAt` records that an account has seen the phone lessons (separate from desktop `onboarded`).
 - New-mail notifications are a WorkManager check every 15 minutes (`data/Notifier.kt`), not push. Phone-only preferences (swipes, haptics, appearance, notifications) live in SharedPreferences, not Convex.
