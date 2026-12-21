@@ -7,6 +7,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -137,6 +139,9 @@ object BodyCache {
       synchronized(this) { inflight.remove(id) }
     }
   }
+
+  /** Waits for writes under way to reach the disk. */
+  suspend fun flush() = scope.coroutineContext.job.children.toList().joinAll()
 
   @Synchronized fun clear() {
     ram.clear()

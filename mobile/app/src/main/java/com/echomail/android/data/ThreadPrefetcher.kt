@@ -29,6 +29,7 @@ object ThreadPrefetcher {
   private const val COOLDOWN_MS = 60_000L
   private const val MAX_BATCH = 20
   private const val NETWORK_HYDRATE = 8
+  private const val MAX_DOWNLOAD = 5
   @Volatile private var hydratedFor: String? = null
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -211,6 +212,21 @@ object ThreadPrefetcher {
         }
       }.awaitAll().all { it }
     }
+  }
+
+  /**
+   * For the background check: saves these threads and the bodies they open on to the phone, and returns when they
+   * are written (the process may end right after). Opening the app from the notification then needs no network.
+   */
+  suspend fun download(threadIds: List<String>) {
+    if (Session.t.isEmpty()) return
+    for (id in threadIds.take(MAX_DOWNLOAD)) {
+      val meta = runCatching { Api.q("mail:threadMeta", "threadId" to id).obj }.getOrNull() ?: continue
+      ThreadCache.putMeta(id, meta)
+      for (m in openOnes(meta)) BodyCache.fetch(m)
+    }
+    ThreadCache.flush()
+    BodyCache.flush()
   }
 
   private fun isWarm(threadId: String): Boolean {
