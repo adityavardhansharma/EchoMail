@@ -114,7 +114,7 @@ object BodyCache {
         if (m.bool("bodyInStorage") && url != null) {
           Http.sawBlobUrl(url)
           html = withContext(Dispatchers.IO) {
-            Http.client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            Http.bodies.newCall(Request.Builder().url(url).build()).execute().use { r ->
               if (r.isSuccessful) r.body?.string() else null
             }
           }

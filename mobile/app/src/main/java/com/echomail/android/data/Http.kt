@@ -13,8 +13,8 @@ import java.util.concurrent.TimeUnit
  * Shared OkHttp client for the entire mobile app.
  *
  * Consolidates connection pools (HTTP/2 multiplexing + TLS session reuse) across Convex HTTP calls,
- * Cloudflare Edge R2 body fetches, attachment downloads, and uploads, backed by a 32 MB on-disk HTTP
- * cache so immutable R2 bodies survive app restarts with zero network round-trips.
+ * Cloudflare Edge R2 body fetches, attachment downloads, and uploads, with a 32 MB on-disk HTTP
+ * cache for everything but bodies ([bodies]).
  */
 object Http {
   private const val CACHE_BYTES = 32L * 1024 * 1024
@@ -42,6 +42,12 @@ object Http {
         .build()
         .also { _client = it }
     }
+
+  /**
+   * For message bodies: the same connections, no HTTP cache. Each body is saved in [EchoDb], and its link changes
+   * every couple of hours, so a second copy here was written every time and never read.
+   */
+  val bodies: OkHttpClient by lazy { client.newBuilder().cache(null).build() }
 
   fun init(context: Context) {
     synchronized(this) {
