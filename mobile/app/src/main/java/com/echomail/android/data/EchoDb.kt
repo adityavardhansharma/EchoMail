@@ -20,7 +20,7 @@ import java.util.zip.GZIPOutputStream
  */
 object EchoDb {
   private const val DB_NAME = "echomail-cache-v1.db"
-  private const val DB_VERSION = 1
+  private const val DB_VERSION = 2
   private const val MAX_META_ROWS = 300
   private const val MAX_BODY_ROWS = 400
   private const val MAX_HEIGHT_ROWS = 600
@@ -65,9 +65,24 @@ object EchoDb {
         )""",
       )
       db.execSQL("CREATE INDEX idx_frame_heights_updated ON frame_heights(updated_at)")
+      createRows(db)
+    }
+
+    /** The list's rows (ThreadStore) and, in `store`, how far through the change log they are. */
+    private fun createRows(db: SQLiteDatabase) {
+      db.execSQL("CREATE TABLE thread_rows (id TEXT PRIMARY KEY, last_at INTEGER NOT NULL, row_json TEXT NOT NULL)")
+      db.execSQL("CREATE INDEX idx_thread_rows_at ON thread_rows(last_at)")
+      db.execSQL("CREATE TABLE store (k TEXT PRIMARY KEY, v INTEGER NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      if (oldVersion < 2) createRows(db) // bodies and the rest stay as they are
+    }
+
+    /** An older app over a newer one: everything here is a copy of what the server has, so start again. */
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      db.execSQL("DROP TABLE IF EXISTS thread_rows")
+      db.execSQL("DROP TABLE IF EXISTS store")
       db.execSQL("DROP TABLE IF EXISTS thread_meta")
       db.execSQL("DROP TABLE IF EXISTS message_bodies")
       db.execSQL("DROP TABLE IF EXISTS frame_heights")
@@ -105,6 +120,50 @@ object EchoDb {
       d.insertWithOnConflict("thread_meta", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
       maybePrune(d)
     }
+  }
+
+  class SavedRow(val id: String, val at: Long, val json: String)
+
+  /** The saved list, newest first, and the change-log position it is current to. */
+  fun loadRows(): Pair<Long, List<String>> {
+    val d = db() ?: return 0L to emptyList()
+    return runCatching {
+      val head = d.rawQuery("SELECT v FROM store WHERE k = 'head'", null).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+      val rows = ArrayList<String>(256)
+      d.rawQuery("SELECT row_json FROM thread_rows ORDER BY last_at DESC", null).use { while (it.moveToNext()) rows.add(it.getString(0)) }
+      head to rows
+    }.getOrDefault(0L to emptyList())
+  }
+
+  /**
+   * Saves the rows that changed and the position they bring the list to, together or not at all: a position without
+   * its rows would skip those changes for good. [wanted] is asked once the database is held, so a save that was
+   * under way when the user signed out writes nothing.
+   */
+  fun saveRows(head: Long, changed: List<SavedRow>, gone: List<String>, replaceAll: Boolean, keep: Int, wanted: () -> Boolean): Boolean {
+    val d = db() ?: return false
+    return runCatching {
+      d.beginTransaction()
+      try {
+        if (!wanted()) return@runCatching false
+        if (replaceAll) d.delete("thread_rows", null, null)
+        d.compileStatement("INSERT OR REPLACE INTO thread_rows (id, last_at, row_json) VALUES (?, ?, ?)").use { st ->
+          for (r in changed) {
+            st.bindString(1, r.id)
+            st.bindLong(2, r.at)
+            st.bindString(3, r.json)
+            st.executeInsert()
+          }
+        }
+        for (id in gone) d.delete("thread_rows", "id = ?", arrayOf(id))
+        d.execSQL("DELETE FROM thread_rows WHERE id NOT IN (SELECT id FROM thread_rows ORDER BY last_at DESC LIMIT $keep)")
+        d.execSQL("INSERT OR REPLACE INTO store (k, v) VALUES ('head', $head)")
+        d.setTransactionSuccessful()
+      } finally {
+        d.endTransaction()
+      }
+      true
+    }.getOrDefault(false)
   }
 
   fun hasBody(messageId: String): Boolean {
@@ -170,6 +229,8 @@ object EchoDb {
       d.delete("thread_meta", null, null)
       d.delete("message_bodies", null, null)
       d.delete("frame_heights", null, null)
+      d.delete("thread_rows", null, null)
+      d.delete("store", null, null)
     }
   }
 

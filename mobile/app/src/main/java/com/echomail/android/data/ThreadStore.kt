@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import java.io.File
@@ -29,12 +29,13 @@ object ThreadStore {
   private const val PAGE = 200
   private const val KEEP_ON_PHONE = 600
   private const val MAX_ARRIVED = 5
-  private const val FILE = "threads-v1.json"
+  /** Where earlier versions kept the list: read once, then removed. */
+  private const val OLD_FILE = "threads-v1.json"
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val rows = LinkedHashMap<String, SyncRow>()
   private lateinit var file: File
-  private var token: String? = null
+  @Volatile private var token: String? = null
   private var job: Job? = null
   private var saveJob: Job? = null
   private var head = 0L
@@ -68,6 +69,9 @@ object ThreadStore {
   private val selectCache = HashMap<SelectKey, List<SyncRow>>()
   private val unreadCache = HashMap<SelectKey, Int>()
   private var labelsCache: List<String>? = null
+  /** Threads whose saved row is out of date, or [replaceAll] when all of them are. */
+  private val dirty = HashSet<String>()
+  private var replaceAll = false
 
   /**
    * Every change to a row goes through here. Only the lists it is in (or was in) are worked out again; the others
@@ -76,6 +80,7 @@ object ThreadStore {
   private fun put(id: String, new: SyncRow?): SyncRow? {
     val old = if (new != null) rows.put(id, new) else rows.remove(id)
     if (old == new) return old
+    dirty.add(id)
     selectCache.keys.removeAll { it.touchedBy(old, new) }
     unreadCache.keys.removeAll { it.touchedBy(old, new) }
     if (old?.labels != new?.labels) labelsCache = null
@@ -89,7 +94,7 @@ object ThreadStore {
   }
 
   fun init(context: Context) {
-    file = File(context.filesDir, FILE)
+    file = File(context.filesDir, OLD_FILE)
   }
 
   fun start(t: String) {
@@ -122,6 +127,8 @@ object ThreadStore {
     stop()
     rows.clear()
     forgetLists()
+    dirty.clear()
+    replaceAll = false
     head = 0
     cursor = null
     complete = false
@@ -131,17 +138,24 @@ object ThreadStore {
   }
 
   private suspend fun readDisk() {
+    var old = false
     val parsed = withContext(Dispatchers.IO) {
-      val saved = runCatching { parseJson(file.readText()) as? JsonObject }.getOrNull() ?: return@withContext null
-      val list = saved.os("rows").map(SyncRow::of)
-      if (list.isEmpty()) null else Pair(saved.long("head"), list)
+      val (at, saved) = EchoDb.loadRows()
+      val list = saved.mapNotNull { runCatching { SyncRow.of(parseJson(it) as JsonObject) }.getOrNull() }
+      if (list.isNotEmpty()) return@withContext at to list
+      if (!file.exists()) return@withContext null
+      val o = runCatching { parseJson(file.readText()) as? JsonObject }.getOrNull() ?: return@withContext null
+      old = true
+      o.long("head") to o.os("rows").map(SyncRow::of)
     } ?: return
+    if (parsed.second.isEmpty()) return
     rows.clear()
+    replaceAll = old
     forgetLists()
     parsed.second.forEach { rows[it.id] = it }
     head = parsed.first
     ready.value = true
-    bump(save = false)
+    bump(save = old)
     ThreadPrefetcher.hydrateTop(select(Box.Inbox).take(20).map { it.id })
   }
 
@@ -150,6 +164,7 @@ object ThreadStore {
     if (t != token) return
     rows.clear()
     forgetLists()
+    replaceAll = true
     res.os("page").forEach { val r = SyncRow.of(it); rows[r.id] = r }
     head = res.long("head")
     complete = res.bool("isDone")
@@ -222,14 +237,26 @@ object ThreadStore {
     saveJob = scope.launch {
       delay(1_500)
       if (token == null) return@launch
-      // Copy on the main thread (rows is only touched there); sort, encode and write off it, so a save never
-      // stalls a scroll.
-      val all = rows.values.toList()
+      // Picked out on the main thread (rows is only touched there); encoded and written off it. A normal change is
+      // a row or two, where this used to rewrite all of them.
+      val all = replaceAll
+      val ids = if (all) rows.keys.toList() else dirty.toList()
+      val changed = ids.mapNotNull { rows[it] }
+      val gone = ids.filter { it !in rows }
       val h = head
-      withContext(Dispatchers.Default) {
-        val keep = all.sortedByDescending { it.lastMessageAt }.take(KEEP_ON_PHONE).map { it.toJson() }
-        val text = args("head" to h, "rows" to JsonArray(keep)).encode()
-        runCatching { file.writeText(text) }
+      val t = token
+      dirty.clear()
+      replaceAll = false
+      // Not stopped halfway by the next change: these are no longer marked as unsaved.
+      withContext(NonCancellable) {
+        val ok = withContext(Dispatchers.IO) {
+          val saved = changed.map { EchoDb.SavedRow(it.id, it.lastMessageAt, it.toJson().encode()) }
+          EchoDb.saveRows(h, saved, gone, all, KEEP_ON_PHONE) { token == t }.also { if (it) file.delete() }
+        }
+        if (!ok && token == t) {
+          dirty.addAll(ids)
+          replaceAll = replaceAll || all
+        }
       }
     }
   }
