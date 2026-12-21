@@ -1,5 +1,6 @@
 package com.echomail.android.data
 
+import android.net.ConnectivityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,13 +98,19 @@ object ThreadPrefetcher {
       }
       // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
       // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
-      for (id in missing.take(NETWORK_HYDRATE)) prefetch(id, row = rows[id])
+      if (!savingData()) for (id in missing.take(NETWORK_HYDRATE)) prefetch(id, row = rows[id])
     }
   }
 
+  /** Data Saver is on and this network counts data: fetch what is opened, guess at nothing. */
+  private fun savingData(): Boolean = runCatching {
+    val cm = Session.appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
+    cm.isActiveNetworkMetered && cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+  }.getOrDefault(false)
+
   /** Prefetches a batch of visible or upcoming threads (capped at [MAX_BATCH]). */
   fun prefetchMany(ids: List<String>) {
-    if (Session.t.isEmpty()) return
+    if (Session.t.isEmpty() || savingData()) return
     var queued = 0
     for (id in ids) {
       if (queued >= MAX_BATCH) break
@@ -219,7 +226,7 @@ object ThreadPrefetcher {
    * are written (the process may end right after). Opening the app from the notification then needs no network.
    */
   suspend fun download(threadIds: List<String>) {
-    if (Session.t.isEmpty()) return
+    if (Session.t.isEmpty() || savingData()) return
     for (id in threadIds.take(MAX_DOWNLOAD)) {
       val meta = runCatching { Api.q("mail:threadMeta", "threadId" to id).obj }.getOrNull() ?: continue
       ThreadCache.putMeta(id, meta)
