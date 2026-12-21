@@ -227,6 +227,9 @@ object WebViewPool {
     prepared.remove(docKey)?.let { release(it.webView) }
   }
 
+  /** Whether a page can be shown without making a WebView, which costs 50-150 ms on the main thread. */
+  fun canServe(docKey: Int): Boolean = pool.isNotEmpty() || prepared.containsKey(docKey)
+
   fun borrow(context: Context): MailHtmlWebView {
     val app = context.applicationContext
     appContext = app

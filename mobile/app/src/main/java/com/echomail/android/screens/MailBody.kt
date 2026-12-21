@@ -29,8 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebSettingsCompat
@@ -263,13 +261,10 @@ private fun MailPage(
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
   val settled = com.echomail.android.ui.LocalNavSettled.current
-  val ctx = LocalContext.current
-  val density = LocalDensity.current.density
   val config = LocalConfiguration.current
   val bgArgb = if (dark) com.echomail.android.ui.DarkPalette.base.toArgb() else com.echomail.android.ui.LightPalette.base.toArgb()
   val widthDp = config.screenWidthDp
-  val widthPx = ((widthDp - 40).coerceAtLeast(240) * density).toInt()
-  val heightPx = (config.screenHeightDp * density).toInt()
+
   // Key document identity WITHOUT allowImages so unblocking images updates in-place with zero reload flash.
   val docKey = remember(doc, dark) { doc.hashCode() * 31 + if (dark) 1 else 0 }
   val heightKey = remember(messageId, docKey, widthDp) { "${messageId ?: docKey}:$docKey:$widthDp" }
@@ -277,22 +272,14 @@ private fun MailPage(
   var painted by remember(heightKey) { mutableStateOf(false) }
   var revealed by remember(heightKey) { mutableStateOf(false) }
 
-  // Parallel off-screen load DURING the 280ms slide-in so HTML is already painted & measured when the slide ends.
-  LaunchedEffect(docKey, settled) {
-    if (!settled) {
-      WebViewPool.prepare(ctx, docKey, doc, allowImages, dark, bgArgb, widthPx, heightPx)
-    }
-  }
-
-  // With several pages preparing at once, one that is never adopted (back pressed mid-slide) must not hold a
-  // WebView, and a load, until something else pushes it out.
-  androidx.compose.runtime.DisposableEffect(docKey) {
-    onDispose { WebViewPool.dropPrepared(docKey) }
-  }
+  // The page goes on screen with the thread and moves in with it. Attaching a ready WebView is cheap; only making
+  // one would drop frames, so with none to spare it waits for the slide to end.
+  val ready = remember(docKey) { WebViewPool.canServe(docKey) }
+  val mounted = settled || ready
 
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
-  LaunchedEffect(heightKey, settled) {
-    if (!settled) return@LaunchedEffect
+  LaunchedEffect(heightKey, mounted) {
+    if (!mounted) return@LaunchedEffect
     kotlinx.coroutines.delay(SAFETY_REVEAL_MS)
     if (!revealed) {
       painted = true
@@ -319,11 +306,11 @@ private fun MailPage(
   }
 
   val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp
-  val showWebView = settled && revealed
+  val showWebView = mounted && revealed
   LaunchedEffect(heightKey, showWebView) { if (showWebView) onShown() }
 
   Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
-    if (settled) {
+    if (mounted) {
       AndroidView(
         modifier = Modifier
           .fillMaxWidth()
