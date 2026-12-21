@@ -11,10 +11,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewOutcomeReceiver
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
 import androidx.webkit.WebViewFeature
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
 import kotlin.math.ceil
 
 /**
@@ -167,8 +173,27 @@ object WebViewPool {
     val app = context.applicationContext
     appContext = app
     if (prewarming) return
-    val target = count.coerceAtMost(MAX_POOL)
     prewarming = true
+    if (started) return fill(app, count)
+    // The first WebView of a process also loads Chromium itself, 100 ms or more on the main thread in one go. This
+    // does that on a background thread, and what must be on the main thread in short pieces between frames.
+    val worker = Executors.newSingleThreadExecutor()
+    val config = WebViewStartUpConfig.Builder(worker).build()
+    val then = object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
+      override fun onResult(result: WebViewStartUpResult) = ready()
+      override fun onError(error: WebViewStartupException) = ready()
+      private fun ready() {
+        worker.shutdown()
+        started = true
+        fill(app, count)
+      }
+    }
+    runCatching { WebViewCompat.startUpWebView(app, config, then) }.onFailure { then.onError(WebViewStartupException(it.message)) }
+  }
+  private var started = false
+
+  private fun fill(app: Context, count: Int) {
+    val target = count.coerceAtMost(MAX_POOL)
     fun scheduleNext() {
       Looper.myQueue().addIdleHandler {
         if (pool.size < target) runCatching { pool.addLast(create(app)) }.onFailure { prewarming = false; return@addIdleHandler false }
