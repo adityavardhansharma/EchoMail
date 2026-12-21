@@ -211,24 +211,33 @@ object ThreadStore {
   /** Older threads, a page at a time, when a list reaches its end. */
   fun loadOlder() {
     val t = token ?: return
-    val c = cursor ?: return
-    if (complete || loadingOlder) return
+    if (!canLoadOlder || loadingOlder) return
     loadingOlder = true
     scope.launch {
       runCatching {
-        val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to PAGE, "cursor" to c))) as JsonObject
-        if (t == token) {
-          res.os("page").forEach { val r = SyncRow.of(it); if (!rows.containsKey(r.id)) put(r.id, r) }
+        // A list read from the phone has no place in the server's pages yet, so paging starts from the top and
+        // goes past what is already here. It goes on until something new shows up: the list only asks again when
+        // its length changes.
+        var found = false
+        while (!found && canLoadOlder && t == token) {
+          val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to PAGE, "cursor" to (cursor ?: JsonNull)))) as JsonObject
+          if (t != token) break
+          for (o in res.os("page")) {
+            val r = SyncRow.of(o)
+            if (rows.containsKey(r.id)) continue
+            put(r.id, r)
+            found = true
+          }
           complete = res.bool("isDone")
           cursor = res.str("continueCursor")
-          bump()
         }
+        if (t == token) bump()
       }
       loadingOlder = false
     }
   }
 
-  val canLoadOlder: Boolean get() = !complete && cursor != null
+  val canLoadOlder: Boolean get() = !complete && (cursor != null || rows.isNotEmpty())
 
   private fun bump(save: Boolean = true) {
     _version.value++
