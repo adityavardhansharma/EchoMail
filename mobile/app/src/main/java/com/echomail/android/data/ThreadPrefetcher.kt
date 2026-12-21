@@ -31,6 +31,9 @@ object ThreadPrefetcher {
   private const val MAX_BATCH = 20
   private const val NETWORK_HYDRATE = 8
   private const val MAX_DOWNLOAD = 5
+  /** What mail:threadMetaMany answers at most. */
+  private const val META_BATCH = 8
+  @Volatile private var batchMissing = false
   @Volatile private var hydratedFor: String? = null
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -66,7 +69,7 @@ object ThreadPrefetcher {
     // query and arguments, so it picks up this subscription (and its answer) instead of starting its own, and
     // the server builds the payload once rather than once over HTTP and again over the socket.
     openLive(threadId)
-    prefetch(threadId, withShared = true, urgent = true)
+    prefetchUrgent(threadId)
   }
 
   private fun openLive(threadId: String) {
@@ -98,7 +101,7 @@ object ThreadPrefetcher {
       }
       // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
       // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
-      if (!savingData()) for (id in missing.take(NETWORK_HYDRATE)) prefetch(id, row = rows[id])
+      if (!savingData()) prefetchBatch(missing.take(NETWORK_HYDRATE).map { it to rows[it] })
     }
   }
 
@@ -111,58 +114,97 @@ object ThreadPrefetcher {
   /** Prefetches a batch of visible or upcoming threads (capped at [MAX_BATCH]). */
   fun prefetchMany(ids: List<String>) {
     if (Session.t.isEmpty() || savingData()) return
-    var queued = 0
+    val wanted = ArrayList<Pair<String, SyncRow?>>()
     for (id in ids) {
-      if (queued >= MAX_BATCH) break
+      if (wanted.size >= MAX_BATCH) break
       if (id.isEmpty()) continue
       val row = ThreadStore[id]
       val cached = ThreadCache.getMeta(id)
-      val stale = cached != null && behind(cached, row)
-      if (cached != null && !stale && isWarm(id)) continue
-      prefetch(id, force = stale, row = row)
-      queued++
+      // Looked at in the last minute: leave it, unless mail arrived in it since.
+      if (isWarm(id) && !(cached != null && behind(cached, row))) continue
+      wanted += id to row
+    }
+    prefetchBatch(wanted)
+  }
+
+  /** The thread under the finger skips the background queue: it may be sitting there behind 20 others. */
+  private fun prefetchUrgent(threadId: String) {
+    if (!urgentInflight.add(threadId)) return
+    recent[threadId] = System.currentTimeMillis()
+    scope.launch {
+      var loaded = false
+      urgentActive.incrementAndGet()
+      try {
+        // Its metadata is on its way over the live query ([openLive]); this warms what the phone already has.
+        urgentGate.withPermit {
+          val meta = ThreadCache.loadMeta(threadId)
+          loaded = meta == null || warmOpenBodies(meta)
+          warmShared(threadId)
+        }
+      } finally {
+        if (!loaded) recent.remove(threadId)
+        urgentActive.decrementAndGet()
+        urgentInflight.remove(threadId)
+      }
     }
   }
 
-  /** [row] is the thread's row in the list, to tell whether the phone's copy is behind it. */
-  private fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false, row: SyncRow? = null) {
-    if (Session.t.isEmpty() || threadId.isEmpty()) return
+  /** Warms threads in the background: from the phone where its copy is current, the rest from the server together. */
+  private fun prefetchBatch(wanted: List<Pair<String, SyncRow?>>) {
+    val mine = wanted.filter { inflight.add(it.first) }
+    if (mine.isEmpty()) return
     val now = System.currentTimeMillis()
-    if (!force && !urgent) {
-      val last = recent[threadId]
-      if (last != null && now - last < COOLDOWN_MS) return
-    }
-    // A thread under the finger skips the background queue: it may be sitting there behind 20 others.
-    if (urgent) {
-      if (!urgentInflight.add(threadId)) return
-    } else if (!inflight.add(threadId)) {
-      return
-    }
-    recent[threadId] = now
-
+    mine.forEach { recent[it.first] = now }
     scope.launch {
-      var loaded = false
-      if (urgent) urgentActive.incrementAndGet()
-      try {
-        if (urgent) {
-          urgentGate.withPermit { loaded = load(threadId, withShared, overHttp = false) }
-        } else {
+      val done = ConcurrentHashMap.newKeySet<String>()
+      suspend fun warm(id: String, meta: JsonObject) {
+        gate.withPermit {
           yieldToUrgent()
-          gate.withPermit {
+          if (warmOpenBodies(meta)) done.add(id)
+        }
+      }
+      try {
+        coroutineScope {
+          val missing = ArrayList<String>()
+          for ((id, row) in mine) {
+            val meta = ThreadCache.loadMeta(id)?.takeUnless { behind(it, row) || linksRanOut(it) }
+            if (meta != null) launch { warm(id, meta) } else missing.add(id)
+          }
+          for (ids in missing.chunked(META_BATCH)) {
             yieldToUrgent()
-            loaded = load(threadId, withShared, row = row)
+            for (meta in fetchMetas(ids)) {
+              val id = meta.s("id")
+              ThreadCache.putMeta(id, meta)
+              launch { warm(id, meta) }
+            }
           }
         }
       } finally {
         // The minute's rest is for threads that are ready. One that failed may be asked for again right away.
-        if (!loaded) recent.remove(threadId)
-        if (urgent) {
-          urgentActive.decrementAndGet()
-          urgentInflight.remove(threadId)
-        } else {
-          inflight.remove(threadId)
+        for ((id, _) in mine) {
+          if (id !in done) recent.remove(id)
+          inflight.remove(id)
         }
       }
+    }
+  }
+
+  /** Several threads in one request, or one by one on a server that doesn't have that function yet. */
+  private suspend fun fetchMetas(ids: List<String>): List<JsonObject> {
+    if (ids.size > 1 && !batchMissing) {
+      try {
+        return Api.q("mail:threadMetaMany", "threadIds" to ids).objs
+      } catch (e: OfflineException) {
+        return emptyList()
+      } catch (e: ConvexException) {
+        batchMissing = true
+      }
+    }
+    return coroutineScope {
+      val few = Semaphore(3)
+      ids.map { id ->
+        async { few.withPermit { runCatching { Api.q("mail:threadMeta", "threadId" to id).obj }.getOrNull() } }
+      }.awaitAll().filterNotNull()
     }
   }
 
@@ -175,23 +217,13 @@ object ThreadPrefetcher {
     }
   }
 
-  /** False when something it needed didn't arrive (no network, say). */
-  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null): Boolean {
-    if (Session.t.isEmpty()) return true
-    val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) || linksRanOut(it) }
-      ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
-        ThreadCache.putMeta(threadId, it)
-      }
-    val warmed = if (meta != null) warmOpenBodies(meta) else !overHttp
-    // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
-    // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
-    if (withShared && ThreadCache.getShared(threadId) == null) {
-      runCatching {
-        val s = Api.q("shared:threadMeta", "threadId" to threadId).obj
-        ThreadCache.putShared(threadId, s)
-      }
-    }
-    return warmed
+  /**
+   * shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for the thread
+   * about to open (Reply reads it), never for a whole list.
+   */
+  private suspend fun warmShared(threadId: String) {
+    if (ThreadCache.getShared(threadId) != null) return
+    runCatching { ThreadCache.putShared(threadId, Api.q("shared:threadMeta", "threadId" to threadId).obj) }
   }
 
   /** The messages ThreadScreen opens: the newest, and every one from the first unread on (capped). */
