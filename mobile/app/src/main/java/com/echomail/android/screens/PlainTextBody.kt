@@ -31,9 +31,29 @@ import com.echomail.android.ui.textStyle
 
 private val PLAIN_LINK_RE = Regex("(https?://[^\\s<>\"'\\)]+|mailto:[^\\s<>\"'\\)]+)", RegexOption.IGNORE_CASE)
 private val COMPLEX_HTML_RE = Regex(
-  "<(?:table|img|style|svg|iframe|form|canvas|video|audio|hr)\\b|background(?:-color)?\\s*:|border\\s*:",
+  "<(?:table|img|style|svg|iframe|form|canvas|video|audio|hr)\\b|\\bbgcolor\\s*=" +
+    // Outlook and Gmail write out the defaults on every paragraph ("border:none", "background:white"): not a design.
+    "|background(?:-color)?\\s*:(?!\\s*(?:white|#fff(?:fff)?|transparent|none|inherit|initial|rgb\\(255, ?255, ?255\\))\\s*(?:!important\\s*)?[;\"'])" +
+    "|border\\s*:(?!\\s*(?:none|0|medium none)(?:\\s+[\\w.]+)*\\s*[;\"'])",
   RegexOption.IGNORE_CASE,
 )
+private val STYLE_RE = Regex("<style\\b[^>]*>([\\s\\S]*?)</style\\s*>", RegexOption.IGNORE_CASE)
+/** What a mail program puts in every message it writes, as opposed to a sender's own design. */
+private val BOILERPLATE_RE = Regex("\\bMso|\\bmso-|gmail_|\\bP\\s*\\{\\s*margin-top:\\s*0", RegexOption.IGNORE_CASE)
+private val HEAD_RE = Regex("<title\\b[\\s\\S]*?</title\\s*>|<head\\b[^>]*>|</head\\s*>|<meta\\b[^>]*>|<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+
+/**
+ * Takes out what a mail program (Outlook, Gmail, Apple Mail) adds to a person's message that changes nothing about
+ * how it reads. A style sheet with anything of the sender's own in it stays, and so does the web page it needs.
+ */
+fun withoutBoilerplate(html: String): String {
+  val body = STYLE_RE.replace(html) {
+    val css = it.groupValues[1]
+    // Newsletters carry Outlook fixes next to their own design, so a background or a frame means it's a design.
+    if (css.isBlank() || (BOILERPLATE_RE.containsMatchIn(css) && !COMPLEX_HTML_RE.containsMatchIn(css))) "" else it.value
+  }
+  return HEAD_RE.replace(body, "")
+}
 
 /**
  * True when an HTML email is simple rich text (paragraphs, bold/italic, links, lists, quotes) with no

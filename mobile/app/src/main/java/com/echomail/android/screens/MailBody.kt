@@ -122,8 +122,8 @@ class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val s
 /** Works out [Rendered] for a body as it was sent. A message whose only remote image was a tracker has none left to hold back. */
 fun render(raw: String, p: Palette, inline: Map<String, String>): Rendered {
   val html = MailClean.clean(raw)
-  val simple = isSimpleHtml(html)
-  if (simple) return Rendered(null, true, false, parseSimpleHtml(html))
+  val plain = withoutBoilerplate(html)
+  if (isSimpleHtml(plain)) return Rendered(null, true, false, parseSimpleHtml(plain))
   return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html), heightGuessDp = HeightGuess.dp(html))
 }
 
