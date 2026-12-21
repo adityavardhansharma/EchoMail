@@ -322,7 +322,7 @@ private fun MailPage(
           val w = pre?.webView ?: WebViewPool.borrow(viewCtx)
           if (pre != null) {
             if (pre.heightDp > 0) reportHeight.value(pre.heightDp)
-            if (pre.painted) markPainted.value()
+            if (pre.painted) markPainted.value() else if (pre.started) w.whenDrawable { markPainted.value() }
             val liveH = w.measuredContentHeightDp()
             if (liveH > 0) reportHeight.value(liveH)
           } else {
@@ -336,7 +336,15 @@ private fun MailPage(
               return true
             }
 
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+              if (url != "about:blank") w.whenDrawable {
+                reportHeight.value(w.measuredContentHeightDp())
+                markPainted.value()
+              }
+            }
+
             override fun onPageCommitVisible(view: WebView, url: String?) {
+              if (url == "about:blank") return
               reportHeight.value(w.measuredContentHeightDp())
               markPainted.value()
             }
@@ -373,7 +381,7 @@ private fun MailPage(
             w.resetHeightTracking()
             painted = false
             revealed = false
-            w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+            w.show(doc)
           }
         },
       )

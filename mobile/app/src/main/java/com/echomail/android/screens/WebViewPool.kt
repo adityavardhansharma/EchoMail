@@ -26,12 +26,15 @@ import kotlin.math.ceil
  */
 object WebViewPool {
   private const val MAX_POOL = 4
+  private const val BASE_URL = "https://mail.echomail.invalid/"
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
   class Prepared(
     val docKey: Int,
     val webView: MailHtmlWebView,
+    /** The page has replaced the blank one, so there is something to draw. */
+    @Volatile var started: Boolean = false,
     @Volatile var painted: Boolean = false,
     @Volatile var heightDp: Int = 0,
   )
@@ -132,7 +135,25 @@ object WebViewPool {
       }
     }
 
+    /**
+     * Runs [then] once what the page holds right now can be drawn. onPageCommitVisible says the same, but only to
+     * the client set at that moment and only for a WebView in a window, so a page loaded ahead never hears it; and
+     * onPageFinished waits for every remote image. A newer load makes an older call void.
+     */
+    fun whenDrawable(then: () -> Unit) {
+      val load = loads
+      androidx.webkit.WebViewCompat.postVisualStateCallback(this, load.toLong()) { if (load == loads && !dead) then() }
+    }
+    private var loads = 0
+
+    /** Loads a message's page. */
+    fun show(doc: String) {
+      loads++
+      loadDataWithBaseURL(BASE_URL, doc, "text/html", "utf-8", null)
+    }
+
     fun resetHeightTracking() {
+      loads++
       removeCallbacks(reportRunnable)
       heightPending = false
       lastReportedHeight = 0
@@ -200,6 +221,10 @@ object WebViewPool {
       if (h > 0) entry.heightDp = h
     }
     w.webViewClient = object : MailClient() {
+      override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+        entry.started = true
+      }
+
       override fun onPageCommitVisible(view: WebView, url: String?) {
         entry.painted = true
         val h = w.measuredContentHeightDp()
@@ -212,7 +237,7 @@ object WebViewPool {
         if (h > 0) entry.heightDp = h
       }
     }
-    w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+    w.show(doc)
   }
 
   /** Adopts an already-prepared WebView if it matches [docKey], else returns null. */
