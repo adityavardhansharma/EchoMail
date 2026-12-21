@@ -549,7 +549,7 @@ private fun Message(
         val text = body?.text
         val id = m.s("id")
         val attCount = m.os("attachments").size
-        val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+        val inline = remember(id, attCount) { com.echomail.android.data.EdgeUrl.inlineOf(m) }
         val rendered = rememberRendered(html, p, inline)
         val hasRemote = rendered?.remote == true
         if (hasRemote && !showImages) {

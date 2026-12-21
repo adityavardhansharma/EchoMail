@@ -147,6 +147,15 @@ object RenderCache {
   fun key(html: String, p: Palette, inline: Map<String, String>): String =
     "${html.length}:${html.hashCode()}:${p.hashCode()}:${inline.hashCode()}"
 
+  /** Builds a prefetched body's page now, off the main thread, so opening it finds the page ready. */
+  fun warm(m: JsonObject, body: Body) {
+    val html = body.html ?: return
+    val p = com.echomail.android.ui.currentPalette
+    val inline = com.echomail.android.data.EdgeUrl.inlineOf(m)
+    val key = key(html, p, inline)
+    if (get(key) == null) put(key, render(html, p, inline))
+  }
+
   private fun size(r: Rendered) = (r.doc?.length ?: 0) + 64
 
   @Synchronized fun get(key: String): Rendered? = map[key]
