@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.echomail.android.screens.WebViewPool
+
 import com.echomail.android.ui.EchoTheme
 import com.echomail.android.ui.Haptics
 
@@ -19,8 +19,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     Haptics.attach(this)
     takeOpen(intent)
-    // Pre-warm Chromium WebViews one per idle pass so opening HTML threads never stalls the UI thread.
-    WebViewPool.prewarm(applicationContext, count = 3)
+
     setContent {
       EchoTheme {
         // Status and gesture bar icons follow the app's own light or dark, not only the system's.

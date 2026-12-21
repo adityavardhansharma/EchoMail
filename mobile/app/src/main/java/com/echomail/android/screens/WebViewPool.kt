@@ -143,21 +143,22 @@ object WebViewPool {
    * Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap.
    * Creating one costs 50-150 ms on the main thread; up to 3 can be preparing at once, so 3 are kept ready.
    */
-  fun prewarm(context: Context, count: Int = 2) {
+  fun prewarm(context: Context, count: Int = 3) {
     val app = context.applicationContext
     appContext = app
+    if (prewarming) return
     val target = count.coerceAtMost(MAX_POOL)
+    prewarming = true
     fun scheduleNext() {
       Looper.myQueue().addIdleHandler {
-        if (pool.size < target) {
-          runCatching { pool.addLast(create(app)) }
-          if (pool.size < target) scheduleNext()
-        }
+        if (pool.size < target) runCatching { pool.addLast(create(app)) }.onFailure { prewarming = false; return@addIdleHandler false }
+        if (pool.size < target) scheduleNext() else prewarming = false
         false
       }
     }
     scheduleNext()
   }
+  private var prewarming = false
 
   /**
    * Starts loading [doc] off-screen in a detached pooled WebView in parallel with the nav slide-in.
