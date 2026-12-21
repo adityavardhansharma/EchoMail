@@ -576,6 +576,7 @@ private fun Message(
               dark = p.dark,
               messageId = id,
               onMailto = onMailto,
+              heightGuessDp = rendered.heightGuessDp,
               onShown = onShown,
             )
           }

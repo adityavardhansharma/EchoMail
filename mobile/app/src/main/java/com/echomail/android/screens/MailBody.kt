@@ -108,13 +108,13 @@ fun rememberBody(m: JsonObject): Body? {
 }
 
 /** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
-class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null)
+class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null, val heightGuessDp: Int = 0)
 
 /** Works out [Rendered] for [html]. */
 fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
   val simple = isSimpleHtml(html)
   if (simple) return Rendered(null, true, false, parseSimpleHtml(html))
-  return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html))
+  return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html), heightGuessDp = HeightGuess.dp(html))
 }
 
 /**
@@ -273,9 +273,10 @@ fun MailWebView(
   messageId: String? = null,
   placeholder: (@Composable () -> Unit)? = null,
   onMailto: (String) -> Unit = {},
+  heightGuessDp: Int = 0,
   onShown: () -> Unit = {},
 ) = androidx.compose.runtime.key(WebViewPool.rendererEpoch) {
-  MailPage(doc, allowImages, dark, modifier, messageId, placeholder, onMailto, onShown)
+  MailPage(doc, allowImages, dark, modifier, messageId, placeholder, onMailto, heightGuessDp, onShown)
 }
 
 @Composable
@@ -287,6 +288,7 @@ private fun MailPage(
   messageId: String? = null,
   placeholder: (@Composable () -> Unit)? = null,
   onMailto: (String) -> Unit = {},
+  heightGuessDp: Int = 0,
   onShown: () -> Unit = {},
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
@@ -334,7 +336,7 @@ private fun MailPage(
     if (!revealed) revealed = true
   }
 
-  val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp
+  val targetHeight = (if (measuredDp > 0) measuredDp else if (heightGuessDp > 0) heightGuessDp else 180).dp
   val showWebView = mounted && revealed
   LaunchedEffect(heightKey, showWebView) { if (showWebView) onShown() }
 
