@@ -69,6 +69,7 @@ class Nav(start: Route) {
   val top: NavEntry get() = entries.last()
 
   fun push(r: Route) {
+    if (r is Route.Thread) com.echomail.android.data.OpenTiming.opened(r.id)
     if (leaving != null) leaving = null
     val e = NavEntry(r, seq++, 0f)
     entries.add(e)
@@ -94,6 +95,7 @@ class Nav(start: Route) {
 
   /** Swaps the top page without a transition, like Focus mode moving to the next thread. */
   fun replace(r: Route) {
+    if (r is Route.Thread) com.echomail.android.data.OpenTiming.opened(r.id)
     val e = NavEntry(r, seq++, 1f)
     entries[entries.lastIndex] = e
   }

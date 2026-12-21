@@ -180,8 +180,11 @@ object ThreadPrefetcher {
     // Fetched together, not one after another: each is its own round trip to the edge.
     coroutineScope {
       for (m in open) {
-        val id = m.s("id")
-        if (id.isNotEmpty() && !BodyCache.has(id)) launch { BodyCache.fetch(m) }
+        if (m.s("id").isEmpty()) continue
+        launch(Dispatchers.Default) {
+          val body = BodyCache.fetch(m) ?: return@launch
+          com.echomail.android.screens.RenderCache.warm(m, body)
+        }
       }
     }
   }

@@ -30,6 +30,7 @@ enum class PhoneSection(val key: String, val title: String, val note: String, va
   Swipes("swipes", "Swipes", "What each lane does, in every place", com.echomail.android.R.drawable.ic_finger),
   Haptics("haptics", "Haptics", "How much the phone buzzes as you swipe", com.echomail.android.R.drawable.ic_gauge),
   Appearance("appearance", "Appearance", "System, light or dark", com.echomail.android.R.drawable.ic_sun),
+  Speed("speed", "Speed", "How fast mail opens on this phone", com.echomail.android.R.drawable.ic_gauge),
 }
 
 @Composable
@@ -38,6 +39,7 @@ fun PhoneSectionPage(s: PhoneSection) {
     PhoneSection.Notifications -> NotificationsPage()
     PhoneSection.Swipes -> SwipesPage()
     PhoneSection.Haptics -> HapticsPage()
+    PhoneSection.Speed -> SpeedPage()
     PhoneSection.Appearance -> {
       com.echomail.android.ui.Segments(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), com.echomail.android.ui.Appearance.mode, { com.echomail.android.ui.Appearance.set(it) }, Modifier.padding(horizontal = 16.dp))
       T("System follows the phone’s dark theme, including its schedule.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = c.inkSoft)
@@ -69,6 +71,21 @@ private fun NotificationsPage() {
   Pill("Android notification settings") {
     ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
   }
+}
+
+/** Tap to visible, for the last opens on this phone. */
+@Composable
+private fun SpeedPage() {
+  val times = com.echomail.android.data.OpenTiming.times
+  val typical = com.echomail.android.data.OpenTiming.percentile(times, 0.5)
+  val slow = com.echomail.android.data.OpenTiming.percentile(times, 0.9)
+  if (typical == null || slow == null) {
+    T("Open a few emails, then come back: this page shows how long they took.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13f, color = c.inkSoft, lineHeight = 19f)
+    return
+  }
+  SettingRow("Typical open", "From the tap until the message is on screen.") { T("$typical ms", size = 15f, mono = true) }
+  SettingRow("Slow open", "Nine in ten opens are faster than this.") { T("$slow ms", size = 15f, mono = true) }
+  T("From the last ${times.size} emails opened. These numbers stay on this phone.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 12.5f, color = c.inkSoft, lineHeight = 18f)
 }
 
 /** Swipes: pick a place, then what each of its four lanes does. */

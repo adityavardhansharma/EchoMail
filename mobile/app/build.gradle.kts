@@ -21,6 +21,7 @@ android {
     // CI passes the run number, so every build is a higher version than the last.
     versionCode = (System.getenv("ECHOMAIL_VERSION_CODE") ?: "1").toInt()
     versionName = System.getenv("ECHOMAIL_VERSION_NAME") ?: "0.0.0-dev"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // The production deployment, like released desktop builds (CLAUDE.md).
     buildConfigField("String", "CONVEX_URL", "\"${System.getenv("ECHOMAIL_CONVEX_URL") ?: "https://silent-echidna-641.convex.cloud"}\"")
     // Resend's OAuth client id (public). Empty = sign-up and reconnect use an API key instead.
@@ -84,4 +85,9 @@ dependencies {
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   debugImplementation("androidx.compose.ui:ui-tooling")
+  testImplementation("junit:junit:4.13.2")
+  debugImplementation("androidx.compose.ui:ui-test-manifest")
+  androidTestImplementation("androidx.test:core-ktx:1.6.1")
+  androidTestImplementation("androidx.test:runner:1.6.2")
+  androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

@@ -120,7 +120,10 @@ fun ThreadScreen(route: Route.Thread) {
   val cachedFlow = remember(route.id) { ThreadCache.observeMeta(route.id) }
   val cachedMeta by cachedFlow.collectAsState()
   androidx.compose.runtime.DisposableEffect(route.id) {
-    onDispose { ThreadCache.releaseObserver(route.id) }
+    onDispose {
+      ThreadCache.releaseObserver(route.id)
+      com.echomail.android.data.OpenTiming.abandoned(route.id)
+    }
   }
   LaunchedEffect(route.id) {
     if (cachedFlow.value == null) ThreadCache.loadMeta(route.id)
@@ -171,6 +174,7 @@ fun ThreadScreen(route: Route.Thread) {
       if (idx >= 0) listOfNotNull(siblings.getOrNull(idx + 1)?.id, siblings.getOrNull(idx - 1)?.id) else emptyList()
     }
     if (upcoming.isNotEmpty()) com.echomail.android.data.ThreadPrefetcher.prefetchMany(upcoming)
+    if (route.focus != null) upcoming.firstOrNull()?.let { preparePage(ctx, it, p) }
   }
   fun next(): SyncRow? {
     val list = route.focus?.let { ThreadStore.select(it) } ?: return null
@@ -320,6 +324,7 @@ fun ThreadScreen(route: Route.Thread) {
               onRetry = { Api.run("Sending again") { Api.m("delivery:retry", "messageId" to id) } },
               onMenu = { menuFor = m; sheet = ThreadSheet.Message },
               onSender = { contactFor = m.o("from").s("address") },
+              onShown = { com.echomail.android.data.OpenTiming.shown(route.id) },
             )
           }
         }
@@ -505,6 +510,7 @@ private fun Message(
   onRetry: () -> Unit,
   onMenu: () -> Unit,
   onSender: () -> Unit,
+  onShown: () -> Unit,
 ) {
   val p = c
   val ctx = LocalContext.current
@@ -543,8 +549,9 @@ private fun Message(
         val html = body?.html
         val text = body?.text
         val id = m.s("id")
-        val attCount = m.os("attachments").size
-        val inline = remember(id, attCount) { m.os("attachments").filter { it.str("contentId") != null && it.str("url") != null }.associate { it.s("contentId").trim('<', '>') to it.s("url") } }
+        // A thread drawn from the phone's copy can carry links that ran out; the live answer replaces those.
+        val held = remember(id) { arrayOfNulls<Map<String, String>>(1) }
+        val inline = remember(m) { com.echomail.android.data.EdgeUrl.keepOrRefresh(held[0], com.echomail.android.data.EdgeUrl.inlineOf(m)).also { held[0] = it } }
         val rendered = rememberRendered(html, p, inline)
         val hasRemote = rendered?.remote == true
         if (hasRemote && !showImages) {
@@ -561,7 +568,7 @@ private fun Message(
         }
         when {
           html != null && rendered == null -> MailBodySkeleton()
-          html != null && rendered!!.simple -> SimpleHtmlBody(html, onMailto = onMailto)
+          html != null && rendered!!.simple -> SimpleHtmlBody(rendered.spanned!!, onMailto = onMailto)
           html != null -> {
             MailWebView(
               doc = rendered!!.doc!!,
@@ -569,10 +576,17 @@ private fun Message(
               dark = p.dark,
               messageId = id,
               onMailto = onMailto,
+              heightGuessDp = rendered.heightGuessDp,
+              onShown = onShown,
             )
           }
           text != null -> PlainTextBody(text, onMailto = onMailto)
           else -> MailBodySkeleton()
+        }
+        // Native bodies are on screen the frame after they're composed; a web page says so itself (MailWebView).
+        if (html?.let { rendered?.simple } ?: (text != null)) LaunchedEffect(id) {
+          androidx.compose.runtime.withFrameNanos { }
+          onShown()
         }
         val atts = m.os("attachments").filter { !it.bool("inline") }
         if (atts.isNotEmpty()) {

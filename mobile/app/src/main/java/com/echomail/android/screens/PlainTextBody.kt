@@ -41,30 +41,27 @@ private val COMPLEX_HTML_RE = Regex(
  */
 fun isSimpleHtml(html: String): Boolean = html.length <= 24_000 && !COMPLEX_HTML_RE.containsMatchIn(html)
 
+/** The slow half of a simple body (the HTML parse), done off the main thread and kept in [RenderCache]. */
+fun parseSimpleHtml(html: String): android.text.Spanned = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT)
+
 /** Native Compose fast-path renderer for simple HTML emails (person-to-person replies, short notices). */
 @Composable
 fun SimpleHtmlBody(
-  html: String,
+  parsed: android.text.Spanned,
   modifier: Modifier = Modifier,
   onMailto: (String) -> Unit = {},
 ) {
   val p = c
   val ctx = LocalContext.current
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
-  // HtmlCompat parsing and span building happen off the main thread; the page is already sliding in.
-  val styled = androidx.compose.runtime.produceState<androidx.compose.ui.text.AnnotatedString?>(null, html, p) {
-    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-      buildSimpleHtml(
-        html = html,
-        palette = p,
-        onUrl = { url -> openLink(ctx, Uri.parse(url)) },
-        onMailto = { mailto.value(it) },
-      )
-    }
-  }.value
-  if (styled == null) {
-    MailBodySkeleton(modifier)
-    return
+  // Only copying spans is left to do here, so the text is there on the first frame with no skeleton before it.
+  val styled = remember(parsed, p) {
+    buildSimpleHtml(
+      spanned = parsed,
+      palette = p,
+      onUrl = { url -> openLink(ctx, Uri.parse(url)) },
+      onMailto = { mailto.value(it) },
+    )
   }
   SelectionContainer(modifier = modifier.fillMaxWidth()) {
     BasicText(
@@ -75,12 +72,12 @@ fun SimpleHtmlBody(
 }
 
 private fun buildSimpleHtml(
-  html: String,
+  spanned: android.text.Spanned,
   palette: Palette,
   onUrl: (String) -> Unit,
   onMailto: (String) -> Unit,
 ): AnnotatedString {
-  val spanned = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT)
+
   val raw = spanned.toString().trimEnd()
   val len = raw.length
   if (len == 0) return AnnotatedString("")

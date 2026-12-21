@@ -12,37 +12,79 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.util.ArrayDeque
 import kotlin.math.ceil
 
 /**
- * A small pool of pre-warmed Chromium WebViews with off-screen parallel pre-loading.
+ * A small pool of Chromium WebViews made ahead of time, so opening a thread never makes one.
  *
- * Calling [prepare] at `t = 0ms` (while the 280ms slide-in runs) loads and lays out the HTML on Chromium's
- * renderer thread off-screen without touching Compose's animating `graphicsLayer`. When the slide settles,
- * [takePrepared] hands over the already-loaded, already-measured WebView in <1 ms.
+ * [prepare] also loads a page into a spare one before anyone asks for it (Focus mode's next thread); showing that
+ * page then takes the WebView over with [takePrepared], already loaded and measured.
  */
 object WebViewPool {
   private const val MAX_POOL = 4
+  private const val BASE_URL = "https://mail.echomail.invalid/"
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
   class Prepared(
     val docKey: Int,
     val webView: MailHtmlWebView,
+    /** The page has replaced the blank one, so there is something to draw. */
+    @Volatile var started: Boolean = false,
     @Volatile var painted: Boolean = false,
     @Volatile var heightDp: Int = 0,
   )
 
-  /**
-   * Pages loading off-screen, by document. One slot meant a thread with two open HTML messages threw away
-   * the first one's page when preparing the second, and the first then loaded from cold after the slide.
-   */
-  private const val MAX_PREPARED = 3
+  /** Pages loaded ahead, by document. One: only the next thread is a sure enough guess to spend a WebView on. */
+  private const val MAX_PREPARED = 1
   private val prepared = LinkedHashMap<Int, Prepared>()
+
+  /**
+   * Bumped when the process that draws web pages goes away. Pages on screen are keyed by it, so they are made
+   * again with a new WebView.
+   */
+  var rendererEpoch by androidx.compose.runtime.mutableIntStateOf(0)
+    private set
+
+  /**
+   * The client every mail WebView has at all times, pooled ones too. Android may kill the page-drawing process to
+   * get memory back (often while the app is in the background), and if any WebView leaves that unhandled the whole
+   * app is killed with it.
+   */
+  open class MailClient : WebViewClient() {
+    final override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+      (view as? MailHtmlWebView)?.dead = true
+      android.util.Log.w("WebViewPool", "page process gone (crashed: ${detail.didCrash()})")
+      rendererGone()
+      return true
+    }
+  }
+
+  /** None of the WebViews work any more (they share one process): drop the spare ones, and redo those on screen. */
+  private fun rendererGone() {
+    val spare = pool.toList() + prepared.values.map { it.webView }
+    if (spare.isEmpty() && epochPending) return
+    pool.clear()
+    prepared.clear()
+    spare.forEach { it.dead = true; runCatching { it.destroy() } }
+    // Each WebView reports the loss on its own; they arrive together and count once.
+    if (!epochPending) {
+      epochPending = true
+      android.os.Handler(Looper.getMainLooper()).post {
+        epochPending = false
+        rendererEpoch++
+      }
+    }
+  }
+  private var epochPending = false
 
   /** Custom WebView that never intercepts vertical scroll gestures and reports exact scaled dp heights. */
   class MailHtmlWebView(context: Context) : WebView(context) {
+    /** Its page process is gone: it can only be destroyed. */
+    var dead = false
     var onContentHeight: ((Int) -> Unit)? = null
     private var lastReportedHeight = 0
     private var heightPending = false
@@ -89,7 +131,25 @@ object WebViewPool {
       }
     }
 
+    /**
+     * Runs [then] once what the page holds right now can be drawn. onPageCommitVisible says the same, but only to
+     * the client set at that moment and only for a WebView in a window, so a page loaded ahead never hears it; and
+     * onPageFinished waits for every remote image. A newer load makes an older call void.
+     */
+    fun whenDrawable(then: () -> Unit) {
+      val load = loads
+      androidx.webkit.WebViewCompat.postVisualStateCallback(this, load.toLong()) { if (load == loads && !dead) then() }
+    }
+    private var loads = 0
+
+    /** Loads a message's page. */
+    fun show(doc: String) {
+      loads++
+      loadDataWithBaseURL(BASE_URL, doc, "text/html", "utf-8", null)
+    }
+
     fun resetHeightTracking() {
+      loads++
       removeCallbacks(reportRunnable)
       heightPending = false
       lastReportedHeight = 0
@@ -100,26 +160,24 @@ object WebViewPool {
    * Pre-warms [count] WebViews one per main-thread idle pass so multi-message threads never cold-create on tap.
    * Creating one costs 50-150 ms on the main thread; up to 3 can be preparing at once, so 3 are kept ready.
    */
-  fun prewarm(context: Context, count: Int = 2) {
+  fun prewarm(context: Context, count: Int = 3) {
     val app = context.applicationContext
     appContext = app
+    if (prewarming) return
     val target = count.coerceAtMost(MAX_POOL)
+    prewarming = true
     fun scheduleNext() {
       Looper.myQueue().addIdleHandler {
-        if (pool.size < target) {
-          runCatching { pool.addLast(create(app)) }
-          if (pool.size < target) scheduleNext()
-        }
+        if (pool.size < target) runCatching { pool.addLast(create(app)) }.onFailure { prewarming = false; return@addIdleHandler false }
+        if (pool.size < target) scheduleNext() else prewarming = false
         false
       }
     }
     scheduleNext()
   }
+  private var prewarming = false
 
-  /**
-   * Starts loading [doc] off-screen in a detached pooled WebView in parallel with the nav slide-in.
-   * Zero impact on the animating Compose tree; by the time the slide ends, HTML is already painted & measured.
-   */
+  /** Loads [doc] into a spare WebView that is in no window yet. Never makes one: that would drop frames. */
   fun prepare(
     context: Context,
     docKey: Int,
@@ -130,7 +188,7 @@ object WebViewPool {
     widthPx: Int,
     heightPx: Int,
   ) {
-    if (prepared.containsKey(docKey)) return
+    if (prepared.containsKey(docKey) || pool.isEmpty()) return
     while (prepared.size >= MAX_PREPARED) {
       val oldest = prepared.keys.first()
       prepared.remove(oldest)?.let { release(it.webView) }
@@ -155,7 +213,11 @@ object WebViewPool {
     w.onContentHeight = { h ->
       if (h > 0) entry.heightDp = h
     }
-    w.webViewClient = object : WebViewClient() {
+    w.webViewClient = object : MailClient() {
+      override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+        entry.started = true
+      }
+
       override fun onPageCommitVisible(view: WebView, url: String?) {
         entry.painted = true
         val h = w.measuredContentHeightDp()
@@ -168,7 +230,7 @@ object WebViewPool {
         if (h > 0) entry.heightDp = h
       }
     }
-    w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+    w.show(doc)
   }
 
   /** Adopts an already-prepared WebView if it matches [docKey], else returns null. */
@@ -178,10 +240,10 @@ object WebViewPool {
     return cur
   }
 
-  /** A page that was prepared but never shown (the thread closed mid-slide): back to the pool now. */
-  fun dropPrepared(docKey: Int) {
-    prepared.remove(docKey)?.let { release(it.webView) }
-  }
+
+
+  /** Whether a page can be shown without making a WebView, which costs 50-150 ms on the main thread. */
+  fun canServe(docKey: Int): Boolean = pool.isNotEmpty() || prepared.containsKey(docKey)
 
   fun borrow(context: Context): MailHtmlWebView {
     val app = context.applicationContext
@@ -197,16 +259,24 @@ object WebViewPool {
     // Immediate cheap detach on the transition frame (0 ms).
     w.onContentHeight = null
     w.resetHeightTracking()
-    w.webViewClient = WebViewClient()
+    w.webViewClient = MailClient()
     w.tag = null
     (w.parent as? ViewGroup)?.removeView(w)
     val app = appContext
     if (app != null) {
       (w.context as? MutableContextWrapper)?.baseContext = app
     }
+    if (w.dead) {
+      runCatching { w.destroy() }
+      return
+    }
     // Defer Chromium IPC teardown off the closing animation frame.
     Looper.myQueue().addIdleHandler {
       runCatching {
+        if (w.dead) {
+          w.destroy()
+          return@runCatching
+        }
         w.stopLoading()
         if (app != null && pool.size < MAX_POOL) {
           w.loadUrl("about:blank")
@@ -233,6 +303,7 @@ object WebViewPool {
   @SuppressLint("SetJavaScriptEnabled")
   private fun create(app: Context): MailHtmlWebView {
     return MailHtmlWebView(MutableContextWrapper(app)).apply {
+      webViewClient = MailClient()
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,

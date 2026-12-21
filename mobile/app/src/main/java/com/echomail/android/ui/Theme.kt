@@ -91,6 +91,11 @@ val LightPalette = Palette(
 
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
+/** The palette on screen, for work done ahead of a composition (building mail pages in the prefetcher). */
+@Volatile
+var currentPalette: Palette = DarkPalette
+  private set
+
 /** The current palette. */
 val c: Palette @Composable get() = LocalPalette.current
 
@@ -109,6 +114,7 @@ val GeistMono = FontFamily(
 fun EchoTheme(content: @Composable () -> Unit) {
   val dark = when (Appearance.mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
   val palette = if (dark) DarkPalette else LightPalette
+  androidx.compose.runtime.SideEffect { currentPalette = palette }
   CompositionLocalProvider(LocalPalette provides palette) { ClampFontScale(content) }
 }
 

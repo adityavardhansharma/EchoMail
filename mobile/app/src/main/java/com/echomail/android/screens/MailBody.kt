@@ -1,12 +1,12 @@
 package com.echomail.android.screens
 
-import android.annotation.SuppressLint
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,14 +29,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.echomail.android.data.BodyCache
 import com.echomail.android.data.bool
+import com.echomail.android.data.objs
 import com.echomail.android.data.s
 import com.echomail.android.data.str
 import com.echomail.android.ui.Palette
@@ -109,12 +108,13 @@ fun rememberBody(m: JsonObject): Body? {
 }
 
 /** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
-class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean)
+class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null, val heightGuessDp: Int = 0)
 
 /** Works out [Rendered] for [html]. */
 fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
   val simple = isSimpleHtml(html)
-  return Rendered(if (simple) null else mailDocument(html, p, inline), simple, hasRemoteImages(html))
+  if (simple) return Rendered(null, true, false, parseSimpleHtml(html))
+  return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html), heightGuessDp = HeightGuess.dp(html))
 }
 
 /**
@@ -147,7 +147,16 @@ object RenderCache {
   fun key(html: String, p: Palette, inline: Map<String, String>): String =
     "${html.length}:${html.hashCode()}:${p.hashCode()}:${inline.hashCode()}"
 
-  private fun size(r: Rendered) = (r.doc?.length ?: 0) + 64
+  /** Builds a prefetched body's page now, off the main thread, so opening it finds the page ready. */
+  fun warm(m: JsonObject, body: Body) {
+    val html = body.html ?: return
+    val p = com.echomail.android.ui.currentPalette
+    val inline = com.echomail.android.data.EdgeUrl.inlineOf(m)
+    val key = key(html, p, inline)
+    if (get(key) == null) put(key, render(html, p, inline))
+  }
+
+  private fun size(r: Rendered) = (r.doc?.length ?: 0) + (r.spanned?.length ?: 0) + 64
 
   @Synchronized fun get(key: String): Rendered? = map[key]
 
@@ -223,10 +232,38 @@ fun MailBodySkeleton(modifier: Modifier = Modifier) {
   }
 }
 
+/** A page's identity, WITHOUT whether images load, so unblocking them updates in place with no reload flash. */
+fun docKeyOf(doc: String, dark: Boolean): Int = doc.hashCode() * 31 + if (dark) 1 else 0
+
+/**
+ * Loads the message a thread will open on into a spare WebView, once its body and page have been fetched. Focus
+ * mode calls it for the next thread: moving there has no slide to load behind, so the page should already exist.
+ */
+suspend fun preparePage(context: Context, threadId: String, p: Palette) {
+  repeat(AHEAD_TRIES) {
+    val m = com.echomail.android.data.ThreadCache.getMeta(threadId)?.get("messages").objs.lastOrNull()
+    val html = m?.let { BodyCache.get(it.s("id")) }?.html
+    if (m != null && html != null) {
+      val rendered = RenderCache.get(RenderCache.key(html, p, com.echomail.android.data.EdgeUrl.inlineOf(m)))
+      if (rendered != null) {
+        val doc = rendered.doc ?: return
+        val metrics = context.resources.displayMetrics
+        val width = metrics.widthPixels - (PAGE_MARGIN_DP * metrics.density).toInt()
+        WebViewPool.prepare(context, docKeyOf(doc, p.dark), doc, m.bool("imagesAllowed"), p.dark, p.base.toArgb(), width, metrics.heightPixels)
+        return
+      }
+    }
+    kotlinx.coroutines.delay(AHEAD_EVERY_MS)
+  }
+}
+private const val AHEAD_TRIES = 20
+private const val AHEAD_EVERY_MS = 300L
+/** Both sides of a thread together (Thread.kt). */
+private const val PAGE_MARGIN_DP = 40
+
 /** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
 private const val SAFETY_REVEAL_MS = 300L
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MailWebView(
   doc: String,
@@ -236,39 +273,44 @@ fun MailWebView(
   messageId: String? = null,
   placeholder: (@Composable () -> Unit)? = null,
   onMailto: (String) -> Unit = {},
+  heightGuessDp: Int = 0,
+  onShown: () -> Unit = {},
+) = androidx.compose.runtime.key(WebViewPool.rendererEpoch) {
+  MailPage(doc, allowImages, dark, modifier, messageId, placeholder, onMailto, heightGuessDp, onShown)
+}
+
+@Composable
+private fun MailPage(
+  doc: String,
+  allowImages: Boolean,
+  dark: Boolean,
+  modifier: Modifier = Modifier,
+  messageId: String? = null,
+  placeholder: (@Composable () -> Unit)? = null,
+  onMailto: (String) -> Unit = {},
+  heightGuessDp: Int = 0,
+  onShown: () -> Unit = {},
 ) {
   val mailto = androidx.compose.runtime.rememberUpdatedState(onMailto)
   val settled = com.echomail.android.ui.LocalNavSettled.current
-  val ctx = LocalContext.current
-  val density = LocalDensity.current.density
   val config = LocalConfiguration.current
   val bgArgb = if (dark) com.echomail.android.ui.DarkPalette.base.toArgb() else com.echomail.android.ui.LightPalette.base.toArgb()
   val widthDp = config.screenWidthDp
-  val widthPx = ((widthDp - 40).coerceAtLeast(240) * density).toInt()
-  val heightPx = (config.screenHeightDp * density).toInt()
-  // Key document identity WITHOUT allowImages so unblocking images updates in-place with zero reload flash.
-  val docKey = remember(doc, dark) { doc.hashCode() * 31 + if (dark) 1 else 0 }
+
+  val docKey = remember(doc, dark) { docKeyOf(doc, dark) }
   val heightKey = remember(messageId, docKey, widthDp) { "${messageId ?: docKey}:$docKey:$widthDp" }
   var measuredDp by remember(heightKey) { mutableIntStateOf(FrameHeightCache.get(heightKey) ?: 0) }
   var painted by remember(heightKey) { mutableStateOf(false) }
   var revealed by remember(heightKey) { mutableStateOf(false) }
 
-  // Parallel off-screen load DURING the 280ms slide-in so HTML is already painted & measured when the slide ends.
-  LaunchedEffect(docKey, settled) {
-    if (!settled) {
-      WebViewPool.prepare(ctx, docKey, doc, allowImages, dark, bgArgb, widthPx, heightPx)
-    }
-  }
-
-  // With several pages preparing at once, one that is never adopted (back pressed mid-slide) must not hold a
-  // WebView, and a load, until something else pushes it out.
-  androidx.compose.runtime.DisposableEffect(docKey) {
-    onDispose { WebViewPool.dropPrepared(docKey) }
-  }
+  // The page goes on screen with the thread and moves in with it. Attaching a ready WebView is cheap; only making
+  // one would drop frames, so with none to spare it waits for the slide to end.
+  val ready = remember(docKey) { WebViewPool.canServe(docKey) }
+  val mounted = settled || ready
 
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
-  LaunchedEffect(heightKey, settled) {
-    if (!settled) return@LaunchedEffect
+  LaunchedEffect(heightKey, mounted) {
+    if (!mounted) return@LaunchedEffect
     kotlinx.coroutines.delay(SAFETY_REVEAL_MS)
     if (!revealed) {
       painted = true
@@ -294,11 +336,12 @@ fun MailWebView(
     if (!revealed) revealed = true
   }
 
-  val targetHeight = if (measuredDp > 0) measuredDp.dp else 180.dp
-  val showWebView = settled && revealed
+  val targetHeight = (if (measuredDp > 0) measuredDp else if (heightGuessDp > 0) heightGuessDp else 180).dp
+  val showWebView = mounted && revealed
+  LaunchedEffect(heightKey, showWebView) { if (showWebView) onShown() }
 
   Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
-    if (settled) {
+    if (mounted) {
       AndroidView(
         modifier = Modifier
           .fillMaxWidth()
@@ -310,21 +353,29 @@ fun MailWebView(
           val w = pre?.webView ?: WebViewPool.borrow(viewCtx)
           if (pre != null) {
             if (pre.heightDp > 0) reportHeight.value(pre.heightDp)
-            if (pre.painted) markPainted.value()
+            if (pre.painted) markPainted.value() else if (pre.started) w.whenDrawable { markPainted.value() }
             val liveH = w.measuredContentHeightDp()
             if (liveH > 0) reportHeight.value(liveH)
           } else {
             w.setBackgroundColor(bgArgb)
           }
           w.onContentHeight = { h -> reportHeight.value(h) }
-          w.webViewClient = object : WebViewClient() {
+          w.webViewClient = object : WebViewPool.MailClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
               val u = request.url
               if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
               return true
             }
 
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+              if (url != "about:blank") w.whenDrawable {
+                reportHeight.value(w.measuredContentHeightDp())
+                markPainted.value()
+              }
+            }
+
             override fun onPageCommitVisible(view: WebView, url: String?) {
+              if (url == "about:blank") return
               reportHeight.value(w.measuredContentHeightDp())
               markPainted.value()
             }
@@ -361,7 +412,7 @@ fun MailWebView(
             w.resetHeightTracking()
             painted = false
             revealed = false
-            w.loadDataWithBaseURL("https://mail.echomail.invalid/", doc, "text/html", "utf-8", null)
+            w.show(doc)
           }
         },
       )
