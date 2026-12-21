@@ -1,10 +1,12 @@
 // Private files: every link is checked for ownership and expires after ~5 minutes (or coarse Edge bucket).
 // Runs in Convex's default V8 runtime (no "use node" cold start).
 import { v } from "convex/values";
-import { action, type ActionCtx } from "./_generated/server";
+import { action, query, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { getBodyHtml, headR2Size, ownsUploadKey, signedUrl, uploadTarget as target, type UploadTarget } from "./lib/storage";
+import { edgeConfig, signImagePass } from "./lib/edgeBlob";
+import { maybeUser } from "./lib/auth";
 import { blobRef } from "./schema";
 
 type Fail = { ok: false; error: string };
@@ -81,6 +83,23 @@ export const attachUpload = action({
       size: realSize,
       contentType: a.contentType,
     });
+  },
+});
+
+/**
+ * Where the Cloudflare Worker is, so an app can connect to it before it has seen a message, and a pass for its image
+ * proxy. Null parts mean "not set up here". EDGE_IMAGE_PROXY turns the proxy on once the Worker that has it is live.
+ */
+export const edgeAccess = query({
+  args: { sessionToken: v.string() },
+  handler: async (ctx, a): Promise<{ origin: string | null; imagePass: string | null } | null> => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const cfg = edgeConfig();
+    return {
+      origin: cfg?.url ?? null,
+      imagePass: process.env.EDGE_IMAGE_PROXY === "1" ? await signImagePass(userId, Date.now(), cfg) : null,
+    };
   },
 });
 
