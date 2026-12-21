@@ -566,7 +566,7 @@ private fun Message(
         }
         when {
           html != null && rendered == null -> MailBodySkeleton()
-          html != null && rendered!!.simple -> SimpleHtmlBody(html, onMailto = onMailto)
+          html != null && rendered!!.simple -> SimpleHtmlBody(rendered.spanned!!, onMailto = onMailto)
           html != null -> {
             MailWebView(
               doc = rendered!!.doc!!,

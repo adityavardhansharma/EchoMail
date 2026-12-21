@@ -109,12 +109,13 @@ fun rememberBody(m: JsonObject): Body? {
 }
 
 /** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
-class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean)
+class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null)
 
 /** Works out [Rendered] for [html]. */
 fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
   val simple = isSimpleHtml(html)
-  return Rendered(if (simple) null else mailDocument(html, p, inline), simple, hasRemoteImages(html))
+  if (simple) return Rendered(null, true, false, parseSimpleHtml(html))
+  return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html))
 }
 
 /**
@@ -156,7 +157,7 @@ object RenderCache {
     if (get(key) == null) put(key, render(html, p, inline))
   }
 
-  private fun size(r: Rendered) = (r.doc?.length ?: 0) + 64
+  private fun size(r: Rendered) = (r.doc?.length ?: 0) + (r.spanned?.length ?: 0) + 64
 
   @Synchronized fun get(key: String): Rendered? = map[key]
 
