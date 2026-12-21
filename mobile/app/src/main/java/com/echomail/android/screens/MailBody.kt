@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,13 +100,21 @@ fun rememberBody(m: JsonObject): Body? {
       BodyCache.get(id) ?: if (included) Body(m.str("text"), m.str("html")) else null,
     )
   }
-  LaunchedEffect(id, included, bodyUrl) {
-    if (body != null && (body?.html != null || !m.bool("bodyInStorage"))) return@LaunchedEffect
-    val loaded = BodyCache.fetch(m)
-    if (loaded != null) body = loaded
+  val online by com.echomail.android.data.Session.convex.online.collectAsState()
+  // Asked again when the connection returns or a fresh link comes, and a few times in between: one lost request
+  // on a train used to leave the skeleton up until the thread was reopened.
+  LaunchedEffect(id, included, bodyUrl, online) {
+    for (wait in RETRY_AFTER_MS) {
+      if (body != null && (body?.html != null || !m.bool("bodyInStorage"))) return@LaunchedEffect
+      kotlinx.coroutines.delay(wait)
+      val loaded = BodyCache.fetch(m)
+      if (loaded != null) body = loaded
+    }
   }
   return body
 }
+
+private val RETRY_AFTER_MS = longArrayOf(0, 1_000, 3_000, 8_000)
 
 /** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
 class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null, val heightGuessDp: Int = 0)

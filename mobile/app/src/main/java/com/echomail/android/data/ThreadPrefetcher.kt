@@ -1,8 +1,11 @@
 package com.echomail.android.data
 
+import android.net.ConnectivityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -27,6 +30,7 @@ object ThreadPrefetcher {
   private const val COOLDOWN_MS = 60_000L
   private const val MAX_BATCH = 20
   private const val NETWORK_HYDRATE = 8
+  private const val MAX_DOWNLOAD = 5
   @Volatile private var hydratedFor: String? = null
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -42,11 +46,19 @@ object ThreadPrefetcher {
   private val inflight = ConcurrentHashMap.newKeySet<String>()
   private val urgentInflight = ConcurrentHashMap.newKeySet<String>()
 
+  /**
+   * Whether the phone's copy of a thread is behind its row in the list. The list is live and the copy isn't: a
+   * reply that arrived since would only be fetched after the tap, body and all.
+   */
+  fun behind(meta: JsonObject, row: SyncRow?): Boolean =
+    row != null && (meta.long("lastMessageAt") < row.lastMessageAt || meta.int("messageCount") < row.messageCount)
+
   /** High-priority prewarm on touch-down (skips threads already warm in RAM to avoid scroll-start storms). */
   fun touch(threadId: String) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
+    Http.warmBlobs()
     val cached = ThreadCache.getMeta(threadId)
-    if (cached != null) {
+    if (cached != null && !behind(cached, ThreadStore[threadId])) {
       scope.launch { warmOpenBodies(cached) }
       return
     }
@@ -76,37 +88,44 @@ object ThreadPrefetcher {
     if (hydratedFor == Session.t) return
     hydratedFor = Session.t
     val targets = ids.take(MAX_BATCH)
+    val rows = targets.associateWith { ThreadStore[it] }
     scope.launch {
       // First pass: warm RAM from SQLite WAL in milliseconds (zero network).
       val missing = ArrayList<String>(targets.size)
       for (id in targets) {
         val meta = ThreadCache.loadMeta(id)
-        if (meta != null) {
-          warmOpenBodies(meta)
-        } else {
-          missing.add(id)
-        }
+        if (meta != null && !behind(meta, rows[id]) && !linksRanOut(meta)) warmOpenBodies(meta) else missing.add(id)
       }
       // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
       // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
-      if (missing.isNotEmpty()) prefetchMany(missing.take(NETWORK_HYDRATE))
+      if (!savingData()) for (id in missing.take(NETWORK_HYDRATE)) prefetch(id, row = rows[id])
     }
   }
 
+  /** Data Saver is on and this network counts data: fetch what is opened, guess at nothing. */
+  private fun savingData(): Boolean = runCatching {
+    val cm = Session.appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
+    cm.isActiveNetworkMetered && cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+  }.getOrDefault(false)
+
   /** Prefetches a batch of visible or upcoming threads (capped at [MAX_BATCH]). */
   fun prefetchMany(ids: List<String>) {
-    if (Session.t.isEmpty()) return
+    if (Session.t.isEmpty() || savingData()) return
     var queued = 0
     for (id in ids) {
       if (queued >= MAX_BATCH) break
       if (id.isEmpty()) continue
-      if (ThreadCache.hasMeta(id) && isWarm(id)) continue
-      prefetch(id, force = false)
+      val row = ThreadStore[id]
+      val cached = ThreadCache.getMeta(id)
+      val stale = cached != null && behind(cached, row)
+      if (cached != null && !stale && isWarm(id)) continue
+      prefetch(id, force = stale, row = row)
       queued++
     }
   }
 
-  fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false) {
+  /** [row] is the thread's row in the list, to tell whether the phone's copy is behind it. */
+  private fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false, row: SyncRow? = null) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
     val now = System.currentTimeMillis()
     if (!force && !urgent) {
@@ -122,18 +141,21 @@ object ThreadPrefetcher {
     recent[threadId] = now
 
     scope.launch {
+      var loaded = false
       if (urgent) urgentActive.incrementAndGet()
       try {
         if (urgent) {
-          urgentGate.withPermit { load(threadId, withShared, overHttp = false) }
+          urgentGate.withPermit { loaded = load(threadId, withShared, overHttp = false) }
         } else {
           yieldToUrgent()
           gate.withPermit {
             yieldToUrgent()
-            load(threadId, withShared)
+            loaded = load(threadId, withShared, row = row)
           }
         }
       } finally {
+        // The minute's rest is for threads that are ready. One that failed may be asked for again right away.
+        if (!loaded) recent.remove(threadId)
         if (urgent) {
           urgentActive.decrementAndGet()
           urgentInflight.remove(threadId)
@@ -153,14 +175,14 @@ object ThreadPrefetcher {
     }
   }
 
-  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true) {
-    if (Session.t.isEmpty()) return
-    val meta = ThreadCache.getMeta(threadId)
-      ?: ThreadCache.loadMeta(threadId)
+  /** False when something it needed didn't arrive (no network, say). */
+  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null): Boolean {
+    if (Session.t.isEmpty()) return true
+    val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) || linksRanOut(it) }
       ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
         ThreadCache.putMeta(threadId, it)
       }
-    if (meta != null) warmOpenBodies(meta)
+    val warmed = if (meta != null) warmOpenBodies(meta) else !overHttp
     // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
     // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
     if (withShared && ThreadCache.getShared(threadId) == null) {
@@ -169,24 +191,49 @@ object ThreadPrefetcher {
         ThreadCache.putShared(threadId, s)
       }
     }
+    return warmed
   }
 
-  private suspend fun warmOpenBodies(meta: JsonObject) {
+  /** The messages ThreadScreen opens: the newest, and every one from the first unread on (capped). */
+  fun openOnes(meta: JsonObject): List<JsonObject> {
     val messages = meta.os("messages")
-    if (messages.isEmpty()) return
-    // The same messages ThreadScreen opens: the newest, and every one from the first unread on (capped).
     val firstUnread = messages.indexOfFirst { it.bool("unread") }
-    val open = messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+    return messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+  }
+
+  /** Whether a body this thread opens on isn't on the phone and its link has run out: only the server can help. */
+  private fun linksRanOut(meta: JsonObject): Boolean = openOnes(meta).any { m ->
+    val url = m.str("bodyUrl")
+    m.bool("bodyInStorage") && url != null && EdgeUrl.expired(url) && !BodyCache.onPhone(m.s("id"))
+  }
+
+  private suspend fun warmOpenBodies(meta: JsonObject): Boolean {
+    val open = openOnes(meta)
     // Fetched together, not one after another: each is its own round trip to the edge.
-    coroutineScope {
-      for (m in open) {
-        if (m.s("id").isEmpty()) continue
-        launch(Dispatchers.Default) {
-          val body = BodyCache.fetch(m) ?: return@launch
+    return coroutineScope {
+      open.filter { it.s("id").isNotEmpty() }.map { m ->
+        async(Dispatchers.Default) {
+          val body = BodyCache.fetch(m) ?: return@async false
           com.echomail.android.screens.RenderCache.warm(m, body)
+          true
         }
-      }
+      }.awaitAll().all { it }
     }
+  }
+
+  /**
+   * For the background check: saves these threads and the bodies they open on to the phone, and returns when they
+   * are written (the process may end right after). Opening the app from the notification then needs no network.
+   */
+  suspend fun download(threadIds: List<String>) {
+    if (Session.t.isEmpty() || savingData()) return
+    for (id in threadIds.take(MAX_DOWNLOAD)) {
+      val meta = runCatching { Api.q("mail:threadMeta", "threadId" to id).obj }.getOrNull() ?: continue
+      ThreadCache.putMeta(id, meta)
+      for (m in openOnes(meta)) BodyCache.fetch(m)
+    }
+    ThreadCache.flush()
+    BodyCache.flush()
   }
 
   private fun isWarm(threadId: String): Boolean {

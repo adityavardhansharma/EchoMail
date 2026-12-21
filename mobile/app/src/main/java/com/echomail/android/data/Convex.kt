@@ -115,7 +115,11 @@ class Convex(private val url: String) {
   private var retry = 0
   private var reconnectJob: Job? = null
   private var watchdog: Job? = null
-  private var paused = false
+  /**
+   * Until the app is on screen (EchoApp's onStart). The new-mail check also starts this process, and it has no use
+   * for a live connection: that would hold the radio up for nobody.
+   */
+  private var paused = true
   private val sessionId = UUID.randomUUID().toString()
   private val chunks = mutableListOf<String>()
 

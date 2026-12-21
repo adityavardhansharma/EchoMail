@@ -111,6 +111,8 @@ object Notifier {
         .build()
       runCatching { nm.notify(threadId.hashCode(), n) }
     }
+    // After the notifications, so a slow network never delays them. Newest first: that's the likely tap.
+    ThreadPrefetcher.download(news.asReversed().map { it.s("threadId") }.distinct())
   }
 }
 

@@ -7,8 +7,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Request
 import java.io.File
@@ -20,6 +23,9 @@ import java.io.File
 object BodyCache {
   private const val MAX_RAM_BYTES = 12 * 1024 * 1024
   private const val MAX_SINGLE_BYTES = MAX_RAM_BYTES / 3
+
+  /** After this long over HTTP/3, ask again over OkHttp rather than leave the message waiting. */
+  private const val QUIC_WAIT_MS = 8_000L
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -37,6 +43,9 @@ object BodyCache {
   @Synchronized fun get(messageId: String): Body? = ram[messageId]
 
   @Synchronized fun has(messageId: String): Boolean = ram.containsKey(messageId)
+
+  /** In memory or saved on the phone, so opening it needs no network. Reads the database: not for the main thread. */
+  fun onPhone(messageId: String): Boolean = has(messageId) || EchoDb.hasBody(messageId)
 
   fun put(messageId: String, body: Body, persist: Boolean = true) {
     val sz = sizeOf(body)
@@ -109,8 +118,10 @@ object BodyCache {
       val loaded = runCatching {
         var html: String? = null
         if (m.bool("bodyInStorage") && url != null) {
-          html = withContext(Dispatchers.IO) {
-            Http.client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+          Http.sawBlobUrl(url)
+          val quic = withTimeoutOrNull(QUIC_WAIT_MS) { Quic.get(url) }
+          html = if (quic != null) quic.takeIf { it.code == 200 }?.text() else withContext(Dispatchers.IO) {
+            Http.bodies.newCall(Request.Builder().url(url).build()).execute().use { r ->
               if (r.isSuccessful) r.body?.string() else null
             }
           }
@@ -133,6 +144,9 @@ object BodyCache {
       synchronized(this) { inflight.remove(id) }
     }
   }
+
+  /** Waits for writes under way to reach the disk. */
+  suspend fun flush() = scope.coroutineContext.job.children.toList().joinAll()
 
   @Synchronized fun clear() {
     ram.clear()

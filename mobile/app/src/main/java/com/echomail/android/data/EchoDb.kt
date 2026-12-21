@@ -107,6 +107,13 @@ object EchoDb {
     }
   }
 
+  fun hasBody(messageId: String): Boolean {
+    val d = db() ?: return false
+    return runCatching {
+      d.rawQuery("SELECT 1 FROM message_bodies WHERE message_id = ?", arrayOf(messageId)).use { it.moveToFirst() }
+    }.getOrDefault(false)
+  }
+
   fun getBody(messageId: String): Body? {
     val d = db() ?: return null
     return runCatching {

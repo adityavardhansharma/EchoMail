@@ -20,6 +20,7 @@ class EchoApp : Application() {
     Prefs.init(this)
     com.echomail.android.data.OpenTiming.init()
     Http.init(this)
+    com.echomail.android.data.Quic.init(this)
     EchoDb.init(this)
     ThreadStore.init(this)
     ThreadCache.init(this)
@@ -33,6 +34,7 @@ class EchoApp : Application() {
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {
         convex.resume()
+        if (Session.token.value != null) Http.warmBlobs()
         // Being in the background empties the WebView pool (onTrimMemory below). Refill it on the way back, in idle
         // moments, or the first email opened after every app switch makes its WebView during the slide.
         com.echomail.android.screens.WebViewPool.prewarm(this@EchoApp)

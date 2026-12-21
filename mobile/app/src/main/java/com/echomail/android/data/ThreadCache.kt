@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -63,6 +65,9 @@ object ThreadCache {
       runCatching { EchoDb.putThreadMeta(threadId, meta.encode()) }
     }
   }
+
+  /** Waits for writes under way to reach the disk. */
+  suspend fun flush() = scope.coroutineContext.job.children.toList().joinAll()
 
   suspend fun loadMeta(threadId: String): JsonObject? {
     getMeta(threadId)?.let { return it }
