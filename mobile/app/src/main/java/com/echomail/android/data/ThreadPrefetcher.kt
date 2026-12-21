@@ -42,11 +42,18 @@ object ThreadPrefetcher {
   private val inflight = ConcurrentHashMap.newKeySet<String>()
   private val urgentInflight = ConcurrentHashMap.newKeySet<String>()
 
+  /**
+   * Whether the phone's copy of a thread is behind its row in the list. The list is live and the copy isn't: a
+   * reply that arrived since would only be fetched after the tap, body and all.
+   */
+  fun behind(meta: JsonObject, row: SyncRow?): Boolean =
+    row != null && (meta.long("lastMessageAt") < row.lastMessageAt || meta.int("messageCount") < row.messageCount)
+
   /** High-priority prewarm on touch-down (skips threads already warm in RAM to avoid scroll-start storms). */
   fun touch(threadId: String) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
     val cached = ThreadCache.getMeta(threadId)
-    if (cached != null) {
+    if (cached != null && !behind(cached, ThreadStore[threadId])) {
       scope.launch { warmOpenBodies(cached) }
       return
     }
@@ -76,20 +83,17 @@ object ThreadPrefetcher {
     if (hydratedFor == Session.t) return
     hydratedFor = Session.t
     val targets = ids.take(MAX_BATCH)
+    val rows = targets.associateWith { ThreadStore[it] }
     scope.launch {
       // First pass: warm RAM from SQLite WAL in milliseconds (zero network).
       val missing = ArrayList<String>(targets.size)
       for (id in targets) {
         val meta = ThreadCache.loadMeta(id)
-        if (meta != null) {
-          warmOpenBodies(meta)
-        } else {
-          missing.add(id)
-        }
+        if (meta != null && !behind(meta, rows[id])) warmOpenBodies(meta) else missing.add(id)
       }
       // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
       // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
-      if (missing.isNotEmpty()) prefetchMany(missing.take(NETWORK_HYDRATE))
+      for (id in missing.take(NETWORK_HYDRATE)) prefetch(id, row = rows[id])
     }
   }
 
@@ -100,13 +104,17 @@ object ThreadPrefetcher {
     for (id in ids) {
       if (queued >= MAX_BATCH) break
       if (id.isEmpty()) continue
-      if (ThreadCache.hasMeta(id) && isWarm(id)) continue
-      prefetch(id, force = false)
+      val row = ThreadStore[id]
+      val cached = ThreadCache.getMeta(id)
+      val stale = cached != null && behind(cached, row)
+      if (cached != null && !stale && isWarm(id)) continue
+      prefetch(id, force = stale, row = row)
       queued++
     }
   }
 
-  fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false) {
+  /** [row] is the thread's row in the list, to tell whether the phone's copy is behind it. */
+  private fun prefetch(threadId: String, force: Boolean = false, withShared: Boolean = false, urgent: Boolean = false, row: SyncRow? = null) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
     val now = System.currentTimeMillis()
     if (!force && !urgent) {
@@ -130,7 +138,7 @@ object ThreadPrefetcher {
           yieldToUrgent()
           gate.withPermit {
             yieldToUrgent()
-            load(threadId, withShared)
+            load(threadId, withShared, row = row)
           }
         }
       } finally {
@@ -153,10 +161,9 @@ object ThreadPrefetcher {
     }
   }
 
-  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true) {
+  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null) {
     if (Session.t.isEmpty()) return
-    val meta = ThreadCache.getMeta(threadId)
-      ?: ThreadCache.loadMeta(threadId)
+    val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) }
       ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
         ThreadCache.putMeta(threadId, it)
       }
