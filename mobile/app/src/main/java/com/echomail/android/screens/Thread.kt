@@ -174,6 +174,7 @@ fun ThreadScreen(route: Route.Thread) {
       if (idx >= 0) listOfNotNull(siblings.getOrNull(idx + 1)?.id, siblings.getOrNull(idx - 1)?.id) else emptyList()
     }
     if (upcoming.isNotEmpty()) com.echomail.android.data.ThreadPrefetcher.prefetchMany(upcoming)
+    if (route.focus != null) upcoming.firstOrNull()?.let { preparePage(ctx, it, p) }
   }
   fun next(): SyncRow? {
     val list = route.focus?.let { ThreadStore.select(it) } ?: return null

@@ -18,11 +18,10 @@ import java.util.ArrayDeque
 import kotlin.math.ceil
 
 /**
- * A small pool of pre-warmed Chromium WebViews with off-screen parallel pre-loading.
+ * A small pool of Chromium WebViews made ahead of time, so opening a thread never makes one.
  *
- * Calling [prepare] at `t = 0ms` (while the 280ms slide-in runs) loads and lays out the HTML on Chromium's
- * renderer thread off-screen without touching Compose's animating `graphicsLayer`. When the slide settles,
- * [takePrepared] hands over the already-loaded, already-measured WebView in <1 ms.
+ * [prepare] also loads a page into a spare one before anyone asks for it (Focus mode's next thread); showing that
+ * page then takes the WebView over with [takePrepared], already loaded and measured.
  */
 object WebViewPool {
   private const val MAX_POOL = 4
@@ -39,11 +38,8 @@ object WebViewPool {
     @Volatile var heightDp: Int = 0,
   )
 
-  /**
-   * Pages loading off-screen, by document. One slot meant a thread with two open HTML messages threw away
-   * the first one's page when preparing the second, and the first then loaded from cold after the slide.
-   */
-  private const val MAX_PREPARED = 3
+  /** Pages loaded ahead, by document. One: only the next thread is a sure enough guess to spend a WebView on. */
+  private const val MAX_PREPARED = 1
   private val prepared = LinkedHashMap<Int, Prepared>()
 
   /**
@@ -181,10 +177,7 @@ object WebViewPool {
   }
   private var prewarming = false
 
-  /**
-   * Starts loading [doc] off-screen in a detached pooled WebView in parallel with the nav slide-in.
-   * Zero impact on the animating Compose tree; by the time the slide ends, HTML is already painted & measured.
-   */
+  /** Loads [doc] into a spare WebView that is in no window yet. Never makes one: that would drop frames. */
   fun prepare(
     context: Context,
     docKey: Int,
@@ -195,7 +188,7 @@ object WebViewPool {
     widthPx: Int,
     heightPx: Int,
   ) {
-    if (prepared.containsKey(docKey)) return
+    if (prepared.containsKey(docKey) || pool.isEmpty()) return
     while (prepared.size >= MAX_PREPARED) {
       val oldest = prepared.keys.first()
       prepared.remove(oldest)?.let { release(it.webView) }
@@ -247,10 +240,7 @@ object WebViewPool {
     return cur
   }
 
-  /** A page that was prepared but never shown (the thread closed mid-slide): back to the pool now. */
-  fun dropPrepared(docKey: Int) {
-    prepared.remove(docKey)?.let { release(it.webView) }
-  }
+
 
   /** Whether a page can be shown without making a WebView, which costs 50-150 ms on the main thread. */
   fun canServe(docKey: Int): Boolean = pool.isNotEmpty() || prepared.containsKey(docKey)

@@ -35,6 +35,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.echomail.android.data.BodyCache
 import com.echomail.android.data.bool
+import com.echomail.android.data.objs
 import com.echomail.android.data.s
 import com.echomail.android.data.str
 import com.echomail.android.ui.Palette
@@ -231,6 +232,35 @@ fun MailBodySkeleton(modifier: Modifier = Modifier) {
   }
 }
 
+/** A page's identity, WITHOUT whether images load, so unblocking them updates in place with no reload flash. */
+fun docKeyOf(doc: String, dark: Boolean): Int = doc.hashCode() * 31 + if (dark) 1 else 0
+
+/**
+ * Loads the message a thread will open on into a spare WebView, once its body and page have been fetched. Focus
+ * mode calls it for the next thread: moving there has no slide to load behind, so the page should already exist.
+ */
+suspend fun preparePage(context: Context, threadId: String, p: Palette) {
+  repeat(AHEAD_TRIES) {
+    val m = com.echomail.android.data.ThreadCache.getMeta(threadId)?.get("messages").objs.lastOrNull()
+    val html = m?.let { BodyCache.get(it.s("id")) }?.html
+    if (m != null && html != null) {
+      val rendered = RenderCache.get(RenderCache.key(html, p, com.echomail.android.data.EdgeUrl.inlineOf(m)))
+      if (rendered != null) {
+        val doc = rendered.doc ?: return
+        val metrics = context.resources.displayMetrics
+        val width = metrics.widthPixels - (PAGE_MARGIN_DP * metrics.density).toInt()
+        WebViewPool.prepare(context, docKeyOf(doc, p.dark), doc, m.bool("imagesAllowed"), p.dark, p.base.toArgb(), width, metrics.heightPixels)
+        return
+      }
+    }
+    kotlinx.coroutines.delay(AHEAD_EVERY_MS)
+  }
+}
+private const val AHEAD_TRIES = 20
+private const val AHEAD_EVERY_MS = 300L
+/** Both sides of a thread together (Thread.kt). */
+private const val PAGE_MARGIN_DP = 40
+
 /** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
 private const val SAFETY_REVEAL_MS = 300L
 
@@ -265,8 +295,7 @@ private fun MailPage(
   val bgArgb = if (dark) com.echomail.android.ui.DarkPalette.base.toArgb() else com.echomail.android.ui.LightPalette.base.toArgb()
   val widthDp = config.screenWidthDp
 
-  // Key document identity WITHOUT allowImages so unblocking images updates in-place with zero reload flash.
-  val docKey = remember(doc, dark) { doc.hashCode() * 31 + if (dark) 1 else 0 }
+  val docKey = remember(doc, dark) { docKeyOf(doc, dark) }
   val heightKey = remember(messageId, docKey, widthDp) { "${messageId ?: docKey}:$docKey:$widthDp" }
   var measuredDp by remember(heightKey) { mutableIntStateOf(FrameHeightCache.get(heightKey) ?: 0) }
   var painted by remember(heightKey) { mutableStateOf(false) }
