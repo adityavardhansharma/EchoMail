@@ -2,6 +2,7 @@
 //
 // Designed for Cloudflare Workers Free Tier (<0.5 ms CPU per request, streaming R2 binding, 0 compression CPU):
 // - GET  /b/<key>?exp=&sig=[&dl=1][&fn=]  Verify HMAC → Edge Cache (canonical key) → R2 binding stream
+// - GET  /i?p=&exp=&sig=&u=               Verify HMAC → a message's remote image, fetched for the phone (images.ts)
 // - PUT  /u/<key>?exp=&max=&ct=&sig=      Verify HMAC → streaming size cap → R2 put → signed upload receipt
 // - POST /admin/delete                    Bearer secret → batch R2 delete (up to 1,000 keys/request)
 //
@@ -9,6 +10,8 @@
 // - Every GET/PUT requires a valid, unexpired HMAC-SHA256 signature from Convex (EDGE_BLOB_SECRET).
 // - Edge Cache keys are only consulted AFTER HMAC verification succeeds.
 // - Responses carry strict nosniff + sandbox CSP headers and never accept or set cookies.
+
+import { fetchImage } from "./images";
 
 interface R2HTTPMetadata {
   contentType?: string;
@@ -186,6 +189,27 @@ async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL):
   return new Response(obj.body, { status: 200, headers: h, encodeBody: "manual" } as ResponseInit);
 }
 
+async function handleImage(env: Env, u: URL): Promise<Response> {
+  const user = u.searchParams.get("p") ?? "";
+  const exp = Number(u.searchParams.get("exp") ?? "0");
+  const sig = u.searchParams.get("sig") ?? "";
+  const fail = (status: number) => new Response(null, { status, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+  if (!user || !Number.isInteger(exp) || exp < Math.floor(Date.now() / 1000) || !sig) return fail(403);
+  if (!safeEqual(await sign(env.EDGE_BLOB_SECRET, `IMG\n${user}\n${exp}`), sig)) return fail(403);
+
+  const got = await fetchImage(u.searchParams.get("u") ?? "", u.hostname);
+  if (!got.ok) return fail(got.status);
+  return new Response(got.body, {
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": got.type,
+      "Cache-Control": "private, max-age=604800, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+}
+
 async function handlePut(req: Request, env: Env, u: URL): Promise<Response> {
   const key = decodeKey(u.pathname.slice(3));
   const exp = Number(u.searchParams.get("exp") ?? "0");
@@ -285,6 +309,7 @@ export default {
     // Lets an app open its connection before it needs anything: no signature, no storage, no body.
     if (req.method === "GET" && u.pathname === "/ping") return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
     if (req.method === "GET" && u.pathname.startsWith("/b/")) return handleGet(req, env, ctx, u);
+    if (req.method === "GET" && u.pathname === "/i") return handleImage(env, u);
     if (req.method === "PUT" && u.pathname.startsWith("/u/")) return handlePut(req, env, u);
     if (req.method === "POST" && u.pathname === "/admin/delete") return handleDelete(req, env);
     return new Response("Not found", { status: 404, headers: CORS_HEADERS });
