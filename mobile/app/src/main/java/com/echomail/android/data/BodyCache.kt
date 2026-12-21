@@ -38,6 +38,9 @@ object BodyCache {
 
   @Synchronized fun has(messageId: String): Boolean = ram.containsKey(messageId)
 
+  /** In memory or saved on the phone, so opening it needs no network. Reads the database: not for the main thread. */
+  fun onPhone(messageId: String): Boolean = has(messageId) || EchoDb.hasBody(messageId)
+
   fun put(messageId: String, body: Body, persist: Boolean = true) {
     val sz = sizeOf(body)
     synchronized(this) {

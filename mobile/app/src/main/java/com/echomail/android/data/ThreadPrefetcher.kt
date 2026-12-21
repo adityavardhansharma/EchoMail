@@ -89,7 +89,7 @@ object ThreadPrefetcher {
       val missing = ArrayList<String>(targets.size)
       for (id in targets) {
         val meta = ThreadCache.loadMeta(id)
-        if (meta != null && !behind(meta, rows[id])) warmOpenBodies(meta) else missing.add(id)
+        if (meta != null && !behind(meta, rows[id]) && !linksRanOut(meta)) warmOpenBodies(meta) else missing.add(id)
       }
       // Second pass: fetch uncached threads over the network, but only the first few. Fetching all 20 (each a
       // threadMeta plus up to 3 bodies) at startup is the storm a first tap ends up waiting behind.
@@ -163,7 +163,7 @@ object ThreadPrefetcher {
 
   private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null) {
     if (Session.t.isEmpty()) return
-    val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) }
+    val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) || linksRanOut(it) }
       ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
         ThreadCache.putMeta(threadId, it)
       }
@@ -178,12 +178,21 @@ object ThreadPrefetcher {
     }
   }
 
-  private suspend fun warmOpenBodies(meta: JsonObject) {
+  /** The messages ThreadScreen opens: the newest, and every one from the first unread on (capped). */
+  fun openOnes(meta: JsonObject): List<JsonObject> {
     val messages = meta.os("messages")
-    if (messages.isEmpty()) return
-    // The same messages ThreadScreen opens: the newest, and every one from the first unread on (capped).
     val firstUnread = messages.indexOfFirst { it.bool("unread") }
-    val open = messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+    return messages.filterIndexed { i, _ -> i == messages.lastIndex || (firstUnread >= 0 && i >= firstUnread) }.takeLast(3)
+  }
+
+  /** Whether a body this thread opens on isn't on the phone and its link has run out: only the server can help. */
+  private fun linksRanOut(meta: JsonObject): Boolean = openOnes(meta).any { m ->
+    val url = m.str("bodyUrl")
+    m.bool("bodyInStorage") && url != null && EdgeUrl.expired(url) && !BodyCache.onPhone(m.s("id"))
+  }
+
+  private suspend fun warmOpenBodies(meta: JsonObject) {
+    val open = openOnes(meta)
     // Fetched together, not one after another: each is its own round trip to the edge.
     coroutineScope {
       for (m in open) {
