@@ -4,6 +4,7 @@ import android.content.Context
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,36 @@ object Http {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
     }
+  }
+
+  private const val BLOB_ORIGIN = "blobOrigin"
+  /** The pool drops idle connections after 5 minutes; asking again before this would find one still open. */
+  private const val WARM_EVERY_MS = 4 * 60_000L
+  @Volatile private var warmedAt = 0L
+  @Volatile private var origin: String? = null
+
+  /** Remembers where bodies come from (threadMeta's links name it), for [warmBlobs]. */
+  fun sawBlobUrl(url: String) {
+    val o = url.toHttpUrlOrNull()?.resolve("/")?.toString() ?: return
+    if (o == origin) return
+    origin = o
+    Prefs.putString(BLOB_ORIGIN, o)
+  }
+
+  /**
+   * Opens a connection to the host bodies come from, before anything is needed from it. DNS, TCP and TLS are three
+   * trips there and back, more than the body itself takes, and on a phone each can be 50-150 ms. The answer doesn't
+   * matter (it's a 404), only the connection left open.
+   */
+  fun warmBlobs() {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (warmedAt != 0L && now - warmedAt < WARM_EVERY_MS) return
+    val o = origin ?: Prefs.string(BLOB_ORIGIN)?.also { origin = it } ?: return
+    warmedAt = now
+    client.newCall(okhttp3.Request.Builder().url(o).cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build()).enqueue(object : okhttp3.Callback {
+      override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { runCatching { response.use { it.body?.bytes() } } }
+      override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { warmedAt = 0L }
+    })
   }
 
   fun clearCache() {

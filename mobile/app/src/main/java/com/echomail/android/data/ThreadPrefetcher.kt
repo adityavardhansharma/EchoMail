@@ -54,6 +54,7 @@ object ThreadPrefetcher {
   /** High-priority prewarm on touch-down (skips threads already warm in RAM to avoid scroll-start storms). */
   fun touch(threadId: String) {
     if (Session.t.isEmpty() || threadId.isEmpty()) return
+    Http.warmBlobs()
     val cached = ThreadCache.getMeta(threadId)
     if (cached != null && !behind(cached, ThreadStore[threadId])) {
       scope.launch { warmOpenBodies(cached) }
