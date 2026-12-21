@@ -282,6 +282,8 @@ export default {
     if (!env.EDGE_BLOB_SECRET) return new Response("Misconfigured", { status: 500 });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
     const u = new URL(req.url);
+    // Lets an app open its connection before it needs anything: no signature, no storage, no body.
+    if (req.method === "GET" && u.pathname === "/ping") return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
     if (req.method === "GET" && u.pathname.startsWith("/b/")) return handleGet(req, env, ctx, u);
     if (req.method === "PUT" && u.pathname.startsWith("/u/")) return handlePut(req, env, u);
     if (req.method === "POST" && u.pathname === "/admin/delete") return handleDelete(req, env);

@@ -105,6 +105,12 @@ describe("Cloudflare R2 Edge Worker", () => {
     }
   });
 
+  it("answers /ping with nothing, for opening a connection early", async () => {
+    const res = await worker.fetch(new Request("https://blobs.example.com/ping"), { BUCKET: fakeBucket(), EDGE_BLOB_SECRET: SECRET }, ctx);
+    expect(res.status).toBe(204);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   it("handles signed PUT upload, enforces max size, and returns a verifiable receipt", async () => {
     const bucket = fakeBucket();
     const env = { BUCKET: bucket, EDGE_BLOB_SECRET: SECRET };
