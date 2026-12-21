@@ -28,6 +28,7 @@ object ThreadStore {
   private const val FIRST_PAGE = 200
   private const val PAGE = 200
   private const val KEEP_ON_PHONE = 600
+  private const val MAX_ARRIVED = 5
   private const val FILE = "threads-v1.json"
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -136,12 +137,21 @@ object ThreadStore {
         runCatching { firstPage(t) }
         continue
       }
+      val arrived = ArrayList<SyncRow>()
       for (c in res.os("changes")) {
-        val row = c.o("row")
-        if (row != null) rows[c.s("id")] = SyncRow.of(row) else rows.remove(c.s("id"))
+        val row = c.o("row")?.let(SyncRow::of)
+        if (row == null) {
+          rows.remove(c.s("id"))
+          continue
+        }
+        val old = rows.put(row.id, row)
+        if (row.unread && row.folder == "inbox" && !row.hidden && row.lastMessageAt > (old?.lastMessageAt ?: 0L)) arrived += row
       }
       head = res.long("head")
       bump()
+      // New mail is what gets opened next, whatever page is in front. Catching up after a day away brings many at
+      // once; the list's own prefetch covers the ones on screen.
+      if (arrived.isNotEmpty()) ThreadPrefetcher.prefetchMany(arrived.sortedByDescending { it.lastMessageAt }.take(MAX_ARRIVED).map { it.id })
     }
   }
 
