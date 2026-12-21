@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -270,6 +271,10 @@ private const val AHEAD_EVERY_MS = 300L
 /** Both sides of a thread together (Thread.kt). */
 private const val PAGE_MARGIN_DP = 40
 
+/** How many screens away a page is dropped, and how close it comes before it's made again. */
+private const val FAR_SCREENS = 2.5f
+private const val NEAR_SCREENS = 1.5f
+
 /** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
 private const val SAFETY_REVEAL_MS = 300L
 
@@ -317,9 +322,14 @@ private fun MailPage(
   val ready = remember(docKey) { WebViewPool.canServe(docKey) }
   val mounted = settled || ready
 
+  // A page far off-screen gives its WebView back and leaves a space of its height: a long thread opened up would
+  // otherwise hold one full-height page per message. It returns well before it scrolls into view.
+  var far by remember(heightKey) { mutableStateOf(false) }
+  val screen = config.screenHeightDp * androidx.compose.ui.platform.LocalDensity.current.density
+
   // Safety reveal: never leave a message invisible if WebView skips onPageCommitVisible.
-  LaunchedEffect(heightKey, mounted) {
-    if (!mounted) return@LaunchedEffect
+  LaunchedEffect(heightKey, mounted, far) {
+    if (!mounted || far) return@LaunchedEffect
     kotlinx.coroutines.delay(SAFETY_REVEAL_MS)
     if (!revealed) {
       painted = true
@@ -349,8 +359,24 @@ private fun MailPage(
   val showWebView = mounted && revealed
   LaunchedEffect(heightKey, showWebView) { if (showWebView) onShown() }
 
-  Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
-    if (mounted) {
+  Box(
+    modifier = modifier.fillMaxWidth().clipToBounds().onLayoutRectChanged(throttleMillis = 100) { r ->
+
+      val b = r.boundsInWindow
+      val away = maxOf(b.top - screen, -b.bottom.toFloat())
+      // Two distances, so a page resting near the line doesn't come and go.
+      val now = away > screen * (if (far) NEAR_SCREENS else FAR_SCREENS)
+      // Only a page whose height is known can be replaced by a space without moving what's below it.
+      if (now != far && (!now || measuredDp > 0)) {
+        far = now
+        if (now) {
+          painted = false
+          revealed = false
+        }
+      }
+    },
+  ) {
+    if (mounted && !far) {
       AndroidView(
         modifier = Modifier
           .fillMaxWidth()
@@ -428,7 +454,7 @@ private fun MailPage(
     } else if (measuredDp > 0) {
       Box(Modifier.fillMaxWidth().height(targetHeight))
     }
-    if (!showWebView) {
+    if (!showWebView && !far) {
       if (placeholder != null) placeholder() else MailBodySkeleton()
     }
   }
