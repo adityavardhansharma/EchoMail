@@ -11,7 +11,7 @@
 // - Edge Cache keys are only consulted AFTER HMAC verification succeeds.
 // - Responses carry strict nosniff + sandbox CSP headers and never accept or set cookies.
 
-import { fetchImage } from "./images";
+import { fetchImage, shrink, type ImagesBinding } from "./images";
 
 interface R2HTTPMetadata {
   contentType?: string;
@@ -41,6 +41,8 @@ interface R2Bucket {
 interface Env {
   BUCKET: R2Bucket;
   EDGE_BLOB_SECRET: string;
+  /** Optional: resizes proxied images (images.ts). */
+  IMAGES?: ImagesBinding;
 }
 
 interface ExecutionContext {
@@ -197,12 +199,21 @@ async function handleImage(env: Env, u: URL): Promise<Response> {
   if (!user || !Number.isInteger(exp) || exp < Math.floor(Date.now() / 1000) || !sig) return fail(403);
   if (!safeEqual(await sign(env.EDGE_BLOB_SECRET, `IMG\n${user}\n${exp}`), sig)) return fail(403);
 
-  const got = await fetchImage(u.searchParams.get("u") ?? "", u.hostname);
+  const src = u.searchParams.get("u") ?? "";
+  let got = await fetchImage(src, u.hostname);
   if (!got.ok) return fail(got.status);
-  return new Response(got.body, {
+  let small: Response | null = null;
+  try {
+    small = await shrink(env.IMAGES, got.body, got.type, Number(u.searchParams.get("w") ?? "0"));
+  } catch {
+    // Too odd or too big for Images, or the monthly allowance is used up. That used the body, so get it again.
+    got = await fetchImage(src, u.hostname);
+    if (!got.ok) return fail(got.status);
+  }
+  return new Response(small ? small.body : got.body, {
     headers: {
       ...CORS_HEADERS,
-      "Content-Type": got.type,
+      "Content-Type": small?.headers.get("Content-Type") ?? got.type,
       "Cache-Control": "private, max-age=604800, immutable",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",

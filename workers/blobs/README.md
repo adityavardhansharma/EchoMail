@@ -22,3 +22,14 @@ Serves EchoMail's private R2 objects (pre-gzipped HTML bodies and attachments) d
    pnpm exec convex env set --prod EDGE_BLOB_SECRET "<same-secret>"
    ```
 5. Add your Worker host to `MAIN_VITE_STORAGE_HOSTS` (and `RENDERER_VITE_EDGE_BLOB_HOST` if using a custom domain) before cutting the desktop release.
+
+## Images in mail (`GET /i`)
+
+The phone app can load a message's remote images through this Worker: the sender sees Cloudflare instead of the
+reader's address. Deploy the Worker first, then turn it on for your Convex deployment:
+
+```bash
+pnpm exec convex env set --prod EDGE_IMAGE_PROXY 1
+```
+
+To also resize them to the phone's screen, uncomment `[images]` in `wrangler.toml` and deploy again.

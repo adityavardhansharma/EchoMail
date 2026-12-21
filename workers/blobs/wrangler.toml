@@ -12,3 +12,8 @@ bucket_name = "echomail-blobs"
 # And set the same EDGE_BLOB_SECRET + EDGE_BLOB_URL on Convex:
 #   pnpm exec convex env set --prod EDGE_BLOB_URL https://blobs.yourdomain.com
 #   pnpm exec convex env set --prod EDGE_BLOB_SECRET <same-secret>
+
+# Optional: makes proxied images (GET /i) no wider than the phone's screen, as WebP. Uses Cloudflare Images, which
+# has a monthly free allowance and then bills per image, so it is off until you want it.
+# [images]
+# binding = "IMAGES"

@@ -40,6 +40,27 @@ function capped(body: ReadableStream<Uint8Array>, max: number): ReadableStream<U
   );
 }
 
+/** The Cloudflare Images binding (optional, see wrangler.toml). */
+export interface ImagesBinding {
+  input(stream: ReadableStream<Uint8Array>): {
+    transform(t: { width: number; fit: "scale-down" }): { output(o: { format: "image/webp"; quality: number }): Promise<{ response(): Response }> };
+  };
+}
+
+/** Few widths, so phones of different sizes share results (Images bills each distinct one). */
+const WIDTHS = [720, 1080, 1440];
+export const widthFor = (asked: number): number => WIDTHS.find((w) => w >= asked) ?? WIDTHS[WIDTHS.length - 1];
+
+/** Formats worth making smaller. GIFs may move and SVGs have no size, so both pass through. */
+const SHRINKABLE = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+
+/** The image as WebP no wider than the screen, or null to send it as it came. */
+export async function shrink(images: ImagesBinding | undefined, body: ReadableStream<Uint8Array>, type: string, asked: number): Promise<Response | null> {
+  if (!images || !SHRINKABLE.has(type) || !(asked > 0)) return null;
+  const out = await images.input(body).transform({ width: widthFor(asked), fit: "scale-down" }).output({ format: "image/webp", quality: 80 });
+  return out.response();
+}
+
 export type Fetched = { ok: true; body: ReadableStream<Uint8Array>; type: string } | { ok: false; status: number };
 
 /** Fetches an image, checking every address on the way: a public host can redirect to a private one. */

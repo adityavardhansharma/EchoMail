@@ -40,6 +40,31 @@ describe("image proxy", () => {
     expect(await fetchImage("https://a.example.com/", "x.com", big)).toEqual({ ok: false, status: 413 });
   });
 
+  it("shrinks photos when Images is bound, and sends the original when that fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => png()));
+    const pass = await signImagePass("u1", Date.now(), CFG);
+    const widths: number[] = [];
+    const images = (broken: boolean) => ({
+      input: () => ({
+        transform: ({ width }: { width: number }) => ({
+          output: async () => {
+            widths.push(width);
+            if (broken) throw new Error("9422");
+            return { response: () => new Response(new Uint8Array([9]), { headers: { "Content-Type": "image/webp" } }) };
+          },
+        }),
+      }),
+    });
+    const at = (e: object) => worker.fetch(new Request(`https://blobs.example.com/i?${pass}&w=1000&u=${encodeURIComponent("https://cdn.example.com/a.png")}`), { ...env, ...e }, ctx);
+    const small = await at({ IMAGES: images(false) });
+    expect(small.headers.get("Content-Type")).toBe("image/webp");
+    expect(new Uint8Array(await small.arrayBuffer())).toEqual(new Uint8Array([9]));
+    const original = await at({ IMAGES: images(true) });
+    expect(original.headers.get("Content-Type")).toBe("image/png");
+    expect(new Uint8Array(await original.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect(widths).toEqual([1080, 1080]);
+  });
+
   it("needs a valid pass, and sends nothing about the reader", async () => {
     const upstream = vi.fn().mockResolvedValue(png());
     vi.stubGlobal("fetch", upstream);
