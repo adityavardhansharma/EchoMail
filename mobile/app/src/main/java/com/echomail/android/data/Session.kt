@@ -46,6 +46,7 @@ object Session {
 
   private fun started(token: String) {
     scope.launch { runCatching { convex.mutation("sessions:touch", args("sessionToken" to token)) } }
+    scope.launch { EdgeAccess.refresh() }
     ThreadStore.start(token)
     meJob?.cancel()
     meJob = scope.launch {
@@ -88,6 +89,7 @@ object Session {
     ThreadPrefetcher.clear()
     EchoDb.clearAll()
     Http.clearCache()
+    EdgeAccess.clear()
     com.echomail.android.screens.FrameHeightCache.clear()
     com.echomail.android.screens.RenderCache.clear()
     com.echomail.android.screens.WebViewPool.trim()

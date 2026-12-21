@@ -118,7 +118,7 @@ object BodyCache {
       val loaded = runCatching {
         var html: String? = null
         if (m.bool("bodyInStorage") && url != null) {
-          Http.sawBlobUrl(url)
+          EdgeAccess.saw(url)
           val quic = withTimeoutOrNull(QUIC_WAIT_MS) { Quic.get(url) }
           html = if (quic != null) quic.takeIf { it.code == 200 }?.text() else withContext(Dispatchers.IO) {
             Http.bodies.newCall(Request.Builder().url(url).build()).execute().use { r ->

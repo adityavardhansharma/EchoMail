@@ -19,6 +19,7 @@ class EchoApp : Application() {
     super.onCreate()
     Prefs.init(this)
     com.echomail.android.data.OpenTiming.init()
+    com.echomail.android.data.EdgeAccess.init()
     Http.init(this)
     com.echomail.android.data.Quic.init(this)
     EchoDb.init(this)
