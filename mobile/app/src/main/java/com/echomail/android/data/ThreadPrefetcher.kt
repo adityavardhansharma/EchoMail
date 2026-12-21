@@ -3,6 +3,8 @@ package com.echomail.android.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -130,18 +132,21 @@ object ThreadPrefetcher {
     recent[threadId] = now
 
     scope.launch {
+      var loaded = false
       if (urgent) urgentActive.incrementAndGet()
       try {
         if (urgent) {
-          urgentGate.withPermit { load(threadId, withShared, overHttp = false) }
+          urgentGate.withPermit { loaded = load(threadId, withShared, overHttp = false) }
         } else {
           yieldToUrgent()
           gate.withPermit {
             yieldToUrgent()
-            load(threadId, withShared, row = row)
+            loaded = load(threadId, withShared, row = row)
           }
         }
       } finally {
+        // The minute's rest is for threads that are ready. One that failed may be asked for again right away.
+        if (!loaded) recent.remove(threadId)
         if (urgent) {
           urgentActive.decrementAndGet()
           urgentInflight.remove(threadId)
@@ -161,13 +166,14 @@ object ThreadPrefetcher {
     }
   }
 
-  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null) {
-    if (Session.t.isEmpty()) return
+  /** False when something it needed didn't arrive (no network, say). */
+  private suspend fun load(threadId: String, withShared: Boolean, overHttp: Boolean = true, row: SyncRow? = null): Boolean {
+    if (Session.t.isEmpty()) return true
     val meta = ThreadCache.loadMeta(threadId)?.takeUnless { behind(it, row) || linksRanOut(it) }
       ?: if (!overHttp) null else runCatching { Api.q("mail:threadMeta", "threadId" to threadId).obj }.getOrNull()?.also {
         ThreadCache.putMeta(threadId, it)
       }
-    if (meta != null) warmOpenBodies(meta)
+    val warmed = if (meta != null) warmOpenBodies(meta) else !overHttp
     // shared:threadMeta rebuilds the whole thread payload again on the server, so it is only warmed for
     // the thread about to open (Reply reads it), inside the same limit, never for a whole list.
     if (withShared && ThreadCache.getShared(threadId) == null) {
@@ -176,6 +182,7 @@ object ThreadPrefetcher {
         ThreadCache.putShared(threadId, s)
       }
     }
+    return warmed
   }
 
   /** The messages ThreadScreen opens: the newest, and every one from the first unread on (capped). */
@@ -191,17 +198,17 @@ object ThreadPrefetcher {
     m.bool("bodyInStorage") && url != null && EdgeUrl.expired(url) && !BodyCache.onPhone(m.s("id"))
   }
 
-  private suspend fun warmOpenBodies(meta: JsonObject) {
+  private suspend fun warmOpenBodies(meta: JsonObject): Boolean {
     val open = openOnes(meta)
     // Fetched together, not one after another: each is its own round trip to the edge.
-    coroutineScope {
-      for (m in open) {
-        if (m.s("id").isEmpty()) continue
-        launch(Dispatchers.Default) {
-          val body = BodyCache.fetch(m) ?: return@launch
+    return coroutineScope {
+      open.filter { it.s("id").isNotEmpty() }.map { m ->
+        async(Dispatchers.Default) {
+          val body = BodyCache.fetch(m) ?: return@async false
           com.echomail.android.screens.RenderCache.warm(m, body)
+          true
         }
-      }
+      }.awaitAll().all { it }
     }
   }
 
