@@ -12,6 +12,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.util.ArrayDeque
 import kotlin.math.ceil
 
@@ -41,8 +43,49 @@ object WebViewPool {
   private const val MAX_PREPARED = 3
   private val prepared = LinkedHashMap<Int, Prepared>()
 
+  /**
+   * Bumped when the process that draws web pages goes away. Pages on screen are keyed by it, so they are made
+   * again with a new WebView.
+   */
+  var rendererEpoch by androidx.compose.runtime.mutableIntStateOf(0)
+    private set
+
+  /**
+   * The client every mail WebView has at all times, pooled ones too. Android may kill the page-drawing process to
+   * get memory back (often while the app is in the background), and if any WebView leaves that unhandled the whole
+   * app is killed with it.
+   */
+  open class MailClient : WebViewClient() {
+    final override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+      (view as? MailHtmlWebView)?.dead = true
+      android.util.Log.w("WebViewPool", "page process gone (crashed: ${detail.didCrash()})")
+      rendererGone()
+      return true
+    }
+  }
+
+  /** None of the WebViews work any more (they share one process): drop the spare ones, and redo those on screen. */
+  private fun rendererGone() {
+    val spare = pool.toList() + prepared.values.map { it.webView }
+    if (spare.isEmpty() && epochPending) return
+    pool.clear()
+    prepared.clear()
+    spare.forEach { it.dead = true; runCatching { it.destroy() } }
+    // Each WebView reports the loss on its own; they arrive together and count once.
+    if (!epochPending) {
+      epochPending = true
+      android.os.Handler(Looper.getMainLooper()).post {
+        epochPending = false
+        rendererEpoch++
+      }
+    }
+  }
+  private var epochPending = false
+
   /** Custom WebView that never intercepts vertical scroll gestures and reports exact scaled dp heights. */
   class MailHtmlWebView(context: Context) : WebView(context) {
+    /** Its page process is gone: it can only be destroyed. */
+    var dead = false
     var onContentHeight: ((Int) -> Unit)? = null
     private var lastReportedHeight = 0
     private var heightPending = false
@@ -155,7 +198,7 @@ object WebViewPool {
     w.onContentHeight = { h ->
       if (h > 0) entry.heightDp = h
     }
-    w.webViewClient = object : WebViewClient() {
+    w.webViewClient = object : MailClient() {
       override fun onPageCommitVisible(view: WebView, url: String?) {
         entry.painted = true
         val h = w.measuredContentHeightDp()
@@ -197,16 +240,24 @@ object WebViewPool {
     // Immediate cheap detach on the transition frame (0 ms).
     w.onContentHeight = null
     w.resetHeightTracking()
-    w.webViewClient = WebViewClient()
+    w.webViewClient = MailClient()
     w.tag = null
     (w.parent as? ViewGroup)?.removeView(w)
     val app = appContext
     if (app != null) {
       (w.context as? MutableContextWrapper)?.baseContext = app
     }
+    if (w.dead) {
+      runCatching { w.destroy() }
+      return
+    }
     // Defer Chromium IPC teardown off the closing animation frame.
     Looper.myQueue().addIdleHandler {
       runCatching {
+        if (w.dead) {
+          w.destroy()
+          return@runCatching
+        }
         w.stopLoading()
         if (app != null && pool.size < MAX_POOL) {
           w.loadUrl("about:blank")
@@ -233,6 +284,7 @@ object WebViewPool {
   @SuppressLint("SetJavaScriptEnabled")
   private fun create(app: Context): MailHtmlWebView {
     return MailHtmlWebView(MutableContextWrapper(app)).apply {
+      webViewClient = MailClient()
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,

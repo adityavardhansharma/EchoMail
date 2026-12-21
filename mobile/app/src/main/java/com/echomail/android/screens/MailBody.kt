@@ -1,12 +1,12 @@
 package com.echomail.android.screens
 
-import android.annotation.SuppressLint
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -236,9 +236,22 @@ fun MailBodySkeleton(modifier: Modifier = Modifier) {
 /** Shows a page that never reported being drawn (WebView can skip onPageCommitVisible while hidden). */
 private const val SAFETY_REVEAL_MS = 300L
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MailWebView(
+  doc: String,
+  allowImages: Boolean,
+  dark: Boolean,
+  modifier: Modifier = Modifier,
+  messageId: String? = null,
+  placeholder: (@Composable () -> Unit)? = null,
+  onMailto: (String) -> Unit = {},
+  onShown: () -> Unit = {},
+) = androidx.compose.runtime.key(WebViewPool.rendererEpoch) {
+  MailPage(doc, allowImages, dark, modifier, messageId, placeholder, onMailto, onShown)
+}
+
+@Composable
+private fun MailPage(
   doc: String,
   allowImages: Boolean,
   dark: Boolean,
@@ -329,7 +342,7 @@ fun MailWebView(
             w.setBackgroundColor(bgArgb)
           }
           w.onContentHeight = { h -> reportHeight.value(h) }
-          w.webViewClient = object : WebViewClient() {
+          w.webViewClient = object : WebViewPool.MailClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
               val u = request.url
               if (u.scheme == "mailto") mailto.value(u.schemeSpecificPart.substringBefore('?')) else openLink(view.context, u)
