@@ -25,7 +25,8 @@ import kotlin.math.ceil
  */
 object WebViewPool {
   private const val MAX_POOL = 4
-  private const val BASE_URL = "https://mail.echomail.invalid/"
+  const val PAGE_HOST = "mail.echomail.invalid"
+  private const val BASE_URL = "https://$PAGE_HOST/"
   private val pool = ArrayDeque<MailHtmlWebView>(MAX_POOL)
   private var appContext: Context? = null
 
@@ -55,6 +56,8 @@ object WebViewPool {
    * app is killed with it.
    */
   open class MailClient : WebViewClient() {
+    final override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) = RemoteImages.answer(request)
+
     final override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
       (view as? MailHtmlWebView)?.dead = true
       android.util.Log.w("WebViewPool", "page process gone (crashed: ${detail.didCrash()})")

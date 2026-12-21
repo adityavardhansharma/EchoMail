@@ -103,6 +103,20 @@ export async function signEdgePut(
   return u.toString();
 }
 
+/** Image passes last one to two weeks, so an image's address (and the phone's copy of it) stays the same for days. */
+export const EDGE_IMAGE_BUCKET_SEC = 7 * 86400;
+
+/**
+ * A pass for the Worker's image proxy: `<url>/i?<pass>&u=<image>`. It names the user, so only signed-in people can
+ * fetch through it, and holds for any image: the addresses are inside mail the phone already has.
+ */
+export async function signImagePass(userId: string, nowMs = Date.now(), cfg: EdgeConfig | null = edgeConfig()): Promise<string | null> {
+  if (!cfg) return null;
+  const exp = (Math.floor(nowMs / 1000 / EDGE_IMAGE_BUCKET_SEC) + 2) * EDGE_IMAGE_BUCKET_SEC;
+  const sig = await signPayload(cfg.secret, `IMG\n${userId}\n${exp}`);
+  return new URLSearchParams({ p: userId, exp: String(exp), sig }).toString();
+}
+
 export type UploadReceipt = {
   key: string;
   size: number;

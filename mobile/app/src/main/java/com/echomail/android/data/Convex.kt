@@ -35,7 +35,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** A function failed on the server. [message] is the sentence to show; [data] is ConvexError data, if any. */
-class ConvexException(message: String, val data: JsonElement? = null) : Exception(message)
+open class ConvexException(message: String, val data: JsonElement? = null) : Exception(message)
+
+/** The request never got an answer. */
+class OfflineException : ConvexException("No connection. Check your internet and try again.")
 
 /** What a live query holds: nothing yet, a value, or the server's error. */
 sealed interface Live {
@@ -364,7 +367,7 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont 
   enqueue(object : Callback {
     override fun onResponse(call: Call, response: Response) = cont.resume(response)
     override fun onFailure(call: Call, e: IOException) {
-      if (!cont.isCancelled) cont.resumeWithException(ConvexException("No connection. Check your internet and try again."))
+      if (!cont.isCancelled) cont.resumeWithException(OfflineException())
     }
   })
   cont.invokeOnCancellation { runCatching { cancel() } }

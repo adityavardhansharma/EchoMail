@@ -318,6 +318,29 @@ export const threadMeta = query({
   },
 });
 
+/** Enough for the threads on a phone's screen, few enough to stay well inside a query's read limits. */
+const META_MANY_MAX = 8;
+
+/**
+ * threadMeta for several threads at once, for prefetching a list: one trip instead of one per thread. Threads that
+ * are gone or aren't yours are left out. One-shot use: subscribing to it would re-send all of them on any change.
+ */
+export const threadMetaMany = query({
+  args: { sessionToken: v.string(), threadIds: v.array(v.id("threads")) },
+  handler: async (ctx, a) => {
+    const userId = await maybeUser(ctx, a.sessionToken);
+    if (!userId) return null;
+    const ids = [...new Set(a.threadIds)].slice(0, META_MANY_MAX);
+    const all = await Promise.all(
+      ids.map(async (id) => {
+        const t = await ownedThread(ctx, userId, id);
+        return t ? threadPayload(ctx, t, { bodies: false, inlineSmallBodies: true }) : null;
+      }),
+    );
+    return all.filter((x) => x !== null);
+  },
+});
+
 /** One message's inline body. Never changes once written; big HTML is in storage (fetch via files.blobUrls). */
 export const body = query({
   args: { sessionToken: v.string(), messageId: v.id("messages") },

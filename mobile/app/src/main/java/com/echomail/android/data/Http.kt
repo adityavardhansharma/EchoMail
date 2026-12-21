@@ -8,7 +8,6 @@ import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -67,30 +66,20 @@ object Http {
     }
   }
 
-  private const val BLOB_ORIGIN = "blobOrigin"
   /** The pool drops idle connections after 5 minutes; asking again before this would find one still open. */
   private const val WARM_EVERY_MS = 4 * 60_000L
   private val warming = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   @Volatile private var warmedAt = 0L
-  @Volatile private var origin: String? = null
-
-  /** Remembers where bodies come from (threadMeta's links name it), for [warmBlobs]. */
-  fun sawBlobUrl(url: String) {
-    val o = url.toHttpUrlOrNull()?.resolve("/")?.toString() ?: return
-    if (o == origin) return
-    origin = o
-    Prefs.putString(BLOB_ORIGIN, o)
-  }
 
   /**
    * Opens a connection to the host bodies come from, before anything is needed from it. DNS, TCP and TLS are three
-   * trips there and back, more than the body itself takes, and on a phone each can be 50-150 ms. The answer doesn't
-   * matter (it's a 404), only the connection left open.
+   * trips there and back, more than the body itself takes, and on a phone each can be 50-150 ms. The answer is
+   * empty; what matters is the connection left open.
    */
   fun warmBlobs() {
     val now = android.os.SystemClock.elapsedRealtime()
     if (warmedAt != 0L && now - warmedAt < WARM_EVERY_MS) return
-    val o = origin ?: Prefs.string(BLOB_ORIGIN)?.also { origin = it } ?: return
+    val o = EdgeAccess.origin?.let { "$it/ping" } ?: return
     warmedAt = now
     if (Quic.available) {
       warming.launch { if (Quic.get(o) == null) warmedAt = 0L }

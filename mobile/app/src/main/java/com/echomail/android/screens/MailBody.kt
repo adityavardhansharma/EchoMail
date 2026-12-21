@@ -119,8 +119,9 @@ private val RETRY_AFTER_MS = longArrayOf(0, 1_000, 3_000, 8_000)
 /** How a message's HTML renders: a simple native body, or a WebView page ([doc]); and whether it holds remote images. */
 class Rendered(val doc: String?, val simple: Boolean, val remote: Boolean, val spanned: android.text.Spanned? = null, val heightGuessDp: Int = 0)
 
-/** Works out [Rendered] for [html]. */
-fun render(html: String, p: Palette, inline: Map<String, String>): Rendered {
+/** Works out [Rendered] for a body as it was sent. A message whose only remote image was a tracker has none left to hold back. */
+fun render(raw: String, p: Palette, inline: Map<String, String>): Rendered {
+  val html = MailClean.clean(raw)
   val simple = isSimpleHtml(html)
   if (simple) return Rendered(null, true, false, parseSimpleHtml(html))
   return Rendered(mailDocument(html, p, inline), false, hasRemoteImages(html), heightGuessDp = HeightGuess.dp(html))
@@ -188,7 +189,7 @@ object RenderCache {
 }
 
 private val REMOTE_IMG_RE = Regex("<img[^>]+src=[\"']https?:", RegexOption.IGNORE_CASE)
-private val SCRIPT_RE = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+
 private val TEXT_URL_RE = Regex("(https?://[^\\s<]+)")
 
 fun hasRemoteImages(html: String): Boolean = REMOTE_IMG_RE.containsMatchIn(html)
@@ -203,7 +204,6 @@ fun hasRemoteImages(html: String): Boolean = REMOTE_IMG_RE.containsMatchIn(html)
 fun mailDocument(html: String, p: Palette, inline: Map<String, String>): String {
   var body = html
   for ((cid, url) in inline) body = body.replace("cid:$cid", url)
-  body = SCRIPT_RE.replace(body, "")
   val bg = css(p.base)
   val ink = css(p.ink)
   val link = css(p.inkSoft)

@@ -2,6 +2,7 @@
 //
 // Designed for Cloudflare Workers Free Tier (<0.5 ms CPU per request, streaming R2 binding, 0 compression CPU):
 // - GET  /b/<key>?exp=&sig=[&dl=1][&fn=]  Verify HMAC → Edge Cache (canonical key) → R2 binding stream
+// - GET  /i?p=&exp=&sig=&u=               Verify HMAC → a message's remote image, fetched for the phone (images.ts)
 // - PUT  /u/<key>?exp=&max=&ct=&sig=      Verify HMAC → streaming size cap → R2 put → signed upload receipt
 // - POST /admin/delete                    Bearer secret → batch R2 delete (up to 1,000 keys/request)
 //
@@ -9,6 +10,8 @@
 // - Every GET/PUT requires a valid, unexpired HMAC-SHA256 signature from Convex (EDGE_BLOB_SECRET).
 // - Edge Cache keys are only consulted AFTER HMAC verification succeeds.
 // - Responses carry strict nosniff + sandbox CSP headers and never accept or set cookies.
+
+import { fetchImage, shrink, type ImagesBinding } from "./images";
 
 interface R2HTTPMetadata {
   contentType?: string;
@@ -38,6 +41,8 @@ interface R2Bucket {
 interface Env {
   BUCKET: R2Bucket;
   EDGE_BLOB_SECRET: string;
+  /** Optional: resizes proxied images (images.ts). */
+  IMAGES?: ImagesBinding;
 }
 
 interface ExecutionContext {
@@ -116,6 +121,15 @@ function contentDisposition(filename: string, download: boolean): string {
   return `${download ? "attachment" : "inline"}; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+/**
+ * The edge cache, where it exists. On *.workers.dev the Cache API silently does nothing, so there it would only
+ * cost a lookup and a second copy of every body streamed through the Worker. A custom domain turns it on.
+ */
+function edgeCache(u: URL): Cache | undefined {
+  if (u.hostname.endsWith(".workers.dev")) return undefined;
+  return typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+}
+
 async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL): Promise<Response> {
   const key = decodeKey(u.pathname.slice(3));
   const exp = Number(u.searchParams.get("exp") ?? "0");
@@ -132,7 +146,7 @@ async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL):
   }
 
   // Canonical edge cache key (never exposed without valid HMAC above).
-  const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cache = edgeCache(u);
   const cacheUrl = new URL(`https://echomail-blob-cache.internal/b/${key}`);
   if (dl === "1") cacheUrl.searchParams.set("dl", "1");
   if (fn) cacheUrl.searchParams.set("fn", fn);
@@ -175,6 +189,36 @@ async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL):
   }
 
   return new Response(obj.body, { status: 200, headers: h, encodeBody: "manual" } as ResponseInit);
+}
+
+async function handleImage(env: Env, u: URL): Promise<Response> {
+  const user = u.searchParams.get("p") ?? "";
+  const exp = Number(u.searchParams.get("exp") ?? "0");
+  const sig = u.searchParams.get("sig") ?? "";
+  const fail = (status: number) => new Response(null, { status, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+  if (!user || !Number.isInteger(exp) || exp < Math.floor(Date.now() / 1000) || !sig) return fail(403);
+  if (!safeEqual(await sign(env.EDGE_BLOB_SECRET, `IMG\n${user}\n${exp}`), sig)) return fail(403);
+
+  const src = u.searchParams.get("u") ?? "";
+  let got = await fetchImage(src, u.hostname);
+  if (!got.ok) return fail(got.status);
+  let small: Response | null = null;
+  try {
+    small = await shrink(env.IMAGES, got.body, got.type, Number(u.searchParams.get("w") ?? "0"));
+  } catch {
+    // Too odd or too big for Images, or the monthly allowance is used up. That used the body, so get it again.
+    got = await fetchImage(src, u.hostname);
+    if (!got.ok) return fail(got.status);
+  }
+  return new Response(small ? small.body : got.body, {
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": small?.headers.get("Content-Type") ?? got.type,
+      "Cache-Control": "private, max-age=604800, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
 }
 
 async function handlePut(req: Request, env: Env, u: URL): Promise<Response> {
@@ -273,7 +317,10 @@ export default {
     if (!env.EDGE_BLOB_SECRET) return new Response("Misconfigured", { status: 500 });
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
     const u = new URL(req.url);
+    // Lets an app open its connection before it needs anything: no signature, no storage, no body.
+    if (req.method === "GET" && u.pathname === "/ping") return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
     if (req.method === "GET" && u.pathname.startsWith("/b/")) return handleGet(req, env, ctx, u);
+    if (req.method === "GET" && u.pathname === "/i") return handleImage(env, u);
     if (req.method === "PUT" && u.pathname.startsWith("/u/")) return handlePut(req, env, u);
     if (req.method === "POST" && u.pathname === "/admin/delete") return handleDelete(req, env);
     return new Response("Not found", { status: 404, headers: CORS_HEADERS });

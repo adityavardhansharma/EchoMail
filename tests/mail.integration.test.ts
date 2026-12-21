@@ -188,6 +188,15 @@ run("Phase 1 mail on a live deployment", () => {
     expect(await (await fetch(signed.urls[pdf.id])).text()).toBe("PDFDATA");
   });
 
+  it("gives several threads at once, the same as one at a time", async () => {
+    const one = await client.query(api.mail.threadMeta, { sessionToken: token, threadId });
+    const many = await client.query(api.mail.threadMetaMany, { sessionToken: token, threadIds: [threadId, threadId] });
+    expect(many).toEqual([one]);
+    expect(await client.query(api.mail.threadMetaMany, { sessionToken: "nobody", threadIds: [threadId] })).toBeNull();
+    expect(await client.query(api.files.edgeAccess, { sessionToken: "nobody" })).toBeNull();
+    expect(await client.query(api.files.edgeAccess, { sessionToken: token })).toEqual({ origin: null, imagePass: null });
+  });
+
   it("stores a redelivered email once and drops mail for unknown addresses", async () => {
     await deliver("email.received", { email_id: `em_1_${suffix}` });
     await receive({ id: `em_x_${suffix}`, from: "spam@x.io", to: [`nobody@${domain}`], subject: "hi", message_id: `<x-${suffix}@x.io>`, text: "hi", headers: {} });

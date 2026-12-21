@@ -85,6 +85,32 @@ describe("Cloudflare R2 Edge Worker", () => {
     expect(bad.status).toBe(403);
   });
 
+  it("uses the edge cache on a custom domain and leaves it alone on workers.dev", async () => {
+    const calls: string[] = [];
+    const g = globalThis as { caches?: unknown };
+    const before = g.caches;
+    g.caches = { default: { match: async () => (calls.push("match"), undefined), put: async () => void calls.push("put") } };
+    try {
+      const bucket = fakeBucket();
+      bucket.store.set("body/u1/abc123", { bytes: new TextEncoder().encode("hi") });
+      const env = { BUCKET: bucket, EDGE_BLOB_SECRET: SECRET };
+      const dev = await signEdgeGet("body/u1/abc123", {}, { ...CFG, url: "https://echomail-blobs.someone.workers.dev" });
+      expect(await (await worker.fetch(new Request(dev!), env, ctx)).text()).toBe("hi");
+      expect(calls).toEqual([]);
+      const custom = await signEdgeGet("body/u1/abc123", {}, CFG);
+      expect(await (await worker.fetch(new Request(custom!), env, ctx)).text()).toBe("hi");
+      expect(calls).toEqual(["match", "put"]);
+    } finally {
+      g.caches = before;
+    }
+  });
+
+  it("answers /ping with nothing, for opening a connection early", async () => {
+    const res = await worker.fetch(new Request("https://blobs.example.com/ping"), { BUCKET: fakeBucket(), EDGE_BLOB_SECRET: SECRET }, ctx);
+    expect(res.status).toBe(204);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   it("handles signed PUT upload, enforces max size, and returns a verifiable receipt", async () => {
     const bucket = fakeBucket();
     const env = { BUCKET: bucket, EDGE_BLOB_SECRET: SECRET };

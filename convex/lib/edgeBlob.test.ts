@@ -6,6 +6,7 @@ import {
   gzipBytes,
   signEdgeGet,
   signEdgePut,
+  signImagePass,
   signUploadReceipt,
   verifyUploadReceipt,
 } from "./edgeBlob";
@@ -27,6 +28,17 @@ describe("edgeBlob signing and compression", () => {
     const uDl = await signEdgeGet("att/u1/xyz", { filename: "a.pdf", download: true, nowMs: 1_770_000_000_000 }, CFG);
     expect(uInline).not.toBe(uDl);
     expect(new URL(uDl!).searchParams.get("dl")).toBe("1");
+  });
+
+  it("gives one image pass per user and week", async () => {
+    const t0 = 1_770_000_000_000;
+    const a = await signImagePass("u1", t0, CFG);
+    expect(await signImagePass("u1", t0 + 60_000, CFG)).toBe(a);
+    expect(await signImagePass("u2", t0, CFG)).not.toBe(a);
+    const exp = Number(new URLSearchParams(a!).get("exp"));
+    expect(exp - t0 / 1000).toBeGreaterThan(7 * 86400);
+    expect(exp - t0 / 1000).toBeLessThanOrEqual(14 * 86400);
+    expect(await signImagePass("u1", t0, null)).toBeNull();
   });
 
   it("signs PUT URLs with max size and content type", async () => {
