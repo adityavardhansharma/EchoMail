@@ -179,6 +179,8 @@ fun MainScreen(route: Route.Main) {
   val shell = LocalShell.current
   val version by ThreadStore.version.collectAsState()
   val ready by ThreadStore.ready.collectAsState()
+  // Tells Android when the app is really usable, which is what it compiles ahead for next time.
+  androidx.activity.compose.ReportDrawnWhen { ready }
   val place = Places.place
   val settings = live("settings:get")?.obj
   val viewMode = settings.str("viewMode") ?: "classic"
