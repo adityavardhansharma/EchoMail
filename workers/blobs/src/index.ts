@@ -116,6 +116,15 @@ function contentDisposition(filename: string, download: boolean): string {
   return `${download ? "attachment" : "inline"}; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+/**
+ * The edge cache, where it exists. On *.workers.dev the Cache API silently does nothing, so there it would only
+ * cost a lookup and a second copy of every body streamed through the Worker. A custom domain turns it on.
+ */
+function edgeCache(u: URL): Cache | undefined {
+  if (u.hostname.endsWith(".workers.dev")) return undefined;
+  return typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+}
+
 async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL): Promise<Response> {
   const key = decodeKey(u.pathname.slice(3));
   const exp = Number(u.searchParams.get("exp") ?? "0");
@@ -132,7 +141,7 @@ async function handleGet(req: Request, env: Env, ctx: ExecutionContext, u: URL):
   }
 
   // Canonical edge cache key (never exposed without valid HMAC above).
-  const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cache = edgeCache(u);
   const cacheUrl = new URL(`https://echomail-blob-cache.internal/b/${key}`);
   if (dl === "1") cacheUrl.searchParams.set("dl", "1");
   if (fn) cacheUrl.searchParams.set("fn", fn);
