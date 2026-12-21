@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -191,7 +192,8 @@ fun MainScreen(route: Route.Main) {
   var pending by remember { mutableStateOf<List<String>>(emptyList()) }
   var tab by remember { mutableStateOf<String?>(null) }
   val expanded = remember { mutableStateListOf<String>() }
-  val listState = rememberLazyListState()
+  // Rows half a screen ahead are composed between frames instead of on the frame that scrolls them in.
+  val listState = rememberLazyListState(cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f) })
 
   // Rows slide only right after the user's own edit (a swipe, Done, opening a bundle). Changes that arrive from
   // sync while scrolling must not animate: rows gliding to new places mid-scroll read as the list moving against
@@ -225,14 +227,19 @@ fun MainScreen(route: Route.Main) {
   } else emptyList()
   val splitQuery = tab?.takeIf { it.startsWith("split:") }?.let { id -> splits.firstOrNull { "split:" + it.s("id") == id }?.s("query") }
   val splitRows = splitQuery?.let { q -> rememberSearch(q) }
-  val shown = when {
-    splitRows != null -> splitRows
-    tab != null && tab != "all" && viewMode == "tabs" -> rows.filter { it.kind.key == tab }
-    else -> rows
+  // The rows are the same list object until one of them changes, so all that hangs off them is worked out once per
+  // real change, not on every sync answer and every recomposition.
+  val shown = remember(splitRows, rows, tab, viewMode) {
+    when {
+      splitRows != null -> splitRows
+      tab != null && tab != "all" && viewMode == "tabs" -> rows.filter { it.kind.key == tab }
+      else -> rows
+    }
   }
 
   val title = Places.senderInbox?.second ?: Places.label ?: if (place == Place.Inbox) (Places.addressLabel ?: "Inbox") else place.label
-  val unread = shown.count { it.unread }
+  val unread = remember(shown) { shown.count { it.unread } }
+  val streams = remember(shown, viewMode) { if (viewMode == "streams") shown.groupBy { it.kind } else emptyMap() }
   val subtitle = when (place) {
     Place.Inbox -> "$unread unread · ${if (Places.addressId == null) "All inboxes" else "one inbox"}"
     Place.Snoozed -> plural(shown.size, "thread") + " · back when it’s time"
@@ -400,7 +407,7 @@ fun MainScreen(route: Route.Main) {
       }
       if (place == Place.Inbox && viewMode == "streams" && tab == null && splitRows == null) {
         Kind.entries.forEach { k ->
-          val group = shown.filter { it.kind == k }
+          val group = streams[k].orEmpty()
           if (group.isNotEmpty()) {
             item("h-${k.key}", contentType = "caption") { Caption("${k.label} · ${group.count { it.unread }} unread") }
             rowItems(group, place, selSet, ::open, ::toggle, ::onAct, moving)

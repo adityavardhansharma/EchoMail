@@ -49,9 +49,44 @@ object ThreadStore {
   /** Bumps on the user's own edits only (not sync), so lists animate those and nothing else. */
   val edits = MutableStateFlow(0)
 
-  private data class SelectKey(val box: Box, val addressId: String?, val label: String?)
+  internal data class SelectKey(val box: Box, val addressId: String?, val label: String?) {
+    /** Whether [r] is listed there. */
+    fun has(r: SyncRow): Boolean {
+      val inPlace = when (box) {
+        Box.Pinned -> r.starred && r.folder != "trash" && r.folder != "spam"
+        Box.Sent -> r.sentAt > 0 && r.folder != "trash"
+        Box.Drafts -> false
+        Box.Inbox -> r.folder == "inbox" && !r.hidden
+        else -> r.folder == box.key
+      }
+      return inPlace && (addressId == null || r.addressId == addressId) && (label == null || label in r.labels)
+    }
+
+    /** Whether a row going from [old] to [new] changes this list. */
+    fun touchedBy(old: SyncRow?, new: SyncRow?): Boolean = old != new && ((old != null && has(old)) || (new != null && has(new)))
+  }
   private val selectCache = HashMap<SelectKey, List<SyncRow>>()
+  private val unreadCache = HashMap<SelectKey, Int>()
   private var labelsCache: List<String>? = null
+
+  /**
+   * Every change to a row goes through here. Only the lists it is in (or was in) are worked out again; the others
+   * keep the very same list object, so the pages showing them have nothing to redo.
+   */
+  private fun put(id: String, new: SyncRow?): SyncRow? {
+    val old = if (new != null) rows.put(id, new) else rows.remove(id)
+    if (old == new) return old
+    selectCache.keys.removeAll { it.touchedBy(old, new) }
+    unreadCache.keys.removeAll { it.touchedBy(old, new) }
+    if (old?.labels != new?.labels) labelsCache = null
+    return old
+  }
+
+  private fun forgetLists() {
+    selectCache.clear()
+    unreadCache.clear()
+    labelsCache = null
+  }
 
   fun init(context: Context) {
     file = File(context.filesDir, FILE)
@@ -86,6 +121,7 @@ object ThreadStore {
   fun clear() {
     stop()
     rows.clear()
+    forgetLists()
     head = 0
     cursor = null
     complete = false
@@ -101,6 +137,7 @@ object ThreadStore {
       if (list.isEmpty()) null else Pair(saved.long("head"), list)
     } ?: return
     rows.clear()
+    forgetLists()
     parsed.second.forEach { rows[it.id] = it }
     head = parsed.first
     ready.value = true
@@ -112,6 +149,7 @@ object ThreadStore {
     val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to FIRST_PAGE, "cursor" to JsonNull))) as JsonObject
     if (t != token) return
     rows.clear()
+    forgetLists()
     res.os("page").forEach { val r = SyncRow.of(it); rows[r.id] = r }
     head = res.long("head")
     complete = res.bool("isDone")
@@ -141,10 +179,10 @@ object ThreadStore {
       for (c in res.os("changes")) {
         val row = c.o("row")?.let(SyncRow::of)
         if (row == null) {
-          rows.remove(c.s("id"))
+          put(c.s("id"), null)
           continue
         }
-        val old = rows.put(row.id, row)
+        val old = put(row.id, row)
         if (row.unread && row.folder == "inbox" && !row.hidden && row.lastMessageAt > (old?.lastMessageAt ?: 0L)) arrived += row
       }
       head = res.long("head")
@@ -165,7 +203,7 @@ object ThreadStore {
       runCatching {
         val res = Session.convex.query("sync:snapshot", args("sessionToken" to t, "paginationOpts" to args("numItems" to PAGE, "cursor" to c))) as JsonObject
         if (t == token) {
-          res.os("page").forEach { val r = SyncRow.of(it); if (!rows.containsKey(r.id)) rows[r.id] = r }
+          res.os("page").forEach { val r = SyncRow.of(it); if (!rows.containsKey(r.id)) put(r.id, r) }
           complete = res.bool("isDone")
           cursor = res.str("continueCursor")
           bump()
@@ -178,8 +216,6 @@ object ThreadStore {
   val canLoadOlder: Boolean get() = !complete && cursor != null
 
   private fun bump(save: Boolean = true) {
-    selectCache.clear()
-    labelsCache = null
     _version.value++
     if (!save) return
     saveJob?.cancel()
@@ -203,37 +239,29 @@ object ThreadStore {
 
   /** Optimistic edit: shows at once; the server's change replaces it. */
   fun patch(ids: Collection<String>, animate: Boolean = true, edit: (SyncRow) -> SyncRow) {
-    for (id in ids) rows[id]?.let { rows[id] = edit(it) }
+    for (id in ids) rows[id]?.let { put(id, edit(it)) }
     bump()
     if (animate) edits.value++
   }
 
   fun restore(list: Collection<SyncRow>) {
-    list.forEach { rows[it.id] = it }
+    list.forEach { put(it.id, it) }
     bump()
     edits.value++
   }
 
-  /** The rows of one place, newest first. Memoized per store version to avoid redundant sorts on the main thread. */
+  /** The rows of one place, newest first. The same list object until one of its rows changes. */
   fun select(box: Box, addressId: String? = null, label: String? = null): List<SyncRow> {
     val key = SelectKey(box, addressId, label)
     selectCache[key]?.let { return it }
-    val out = rows.values.filter { r ->
-      val inPlace = when (box) {
-        Box.Pinned -> r.starred && r.folder != "trash" && r.folder != "spam"
-        Box.Sent -> r.sentAt > 0 && r.folder != "trash"
-        Box.Drafts -> false
-        Box.Inbox -> r.folder == "inbox" && !r.hidden
-        else -> r.folder == box.key
-      }
-      inPlace && (addressId == null || r.addressId == addressId) && (label == null || label in r.labels)
-    }
+    val out = rows.values.filter(key::has)
     val sorted = if (box == Box.Sent) out.sortedByDescending { it.sentAt } else out.sortedByDescending { it.lastMessageAt }
     selectCache[key] = sorted
     return sorted
   }
 
-  fun hasUnread(box: Box, addressId: String? = null): Boolean = select(box, addressId).any { it.unread }
-  fun unread(box: Box, addressId: String? = null) = select(box, addressId).count { it.unread }
+  fun hasUnread(box: Box, addressId: String? = null): Boolean = unread(box, addressId) > 0
+  fun unread(box: Box, addressId: String? = null): Int =
+    unreadCache.getOrPut(SelectKey(box, addressId, null)) { select(box, addressId).count { it.unread } }
   fun labels(): List<String> = labelsCache ?: rows.values.flatMap { it.labels }.distinct().sorted().also { labelsCache = it }
 }
